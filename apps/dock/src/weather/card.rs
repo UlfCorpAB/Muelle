@@ -532,6 +532,7 @@ mod tests {
                                     material,
                                     light,
                                     glass,
+                                    transparency: 50,
                                 },
                                 scale,
                                 revision: 0,

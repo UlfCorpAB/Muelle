@@ -3,6 +3,8 @@
 
 #[path = "gfx/backdrop.rs"]
 mod backdrop;
+#[path = "gfx/vibrancy.rs"]
+mod vibrancy;
 #[path = "gfx/weather.rs"]
 mod weather;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -149,6 +151,8 @@ pub struct Gfx {
     _d2d: ID2D1Device,
     dwrite: IDWriteFactory,
     on_error: Option<fn(&anyhow::Error)>,
+    /// See `Gfx::backdrop`.
+    vibrancy: vibrancy::Factories,
 }
 
 impl Gfx {
@@ -194,6 +198,7 @@ impl Gfx {
             _d2d: d2d,
             dwrite: unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? },
             on_error: None,
+            vibrancy: vibrancy::Factories::default(),
         })
     }
 

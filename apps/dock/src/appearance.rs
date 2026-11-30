@@ -1,7 +1,9 @@
 //! The theme Settings chose for the dock, the menu bar and their menus and
-//! panels. `Auto`, frosted and liquid glass follow Windows' light or dark mode;
-//! explicit light/dark and the clear palette keep their chosen tone.
-//! The menu bar takes the dock's theme unless it was given its own (#54).
+//! panels: frosted or liquid glass, light, dark or following Windows' mode,
+//! and how see-through the dock and the bar are. Older themes (automatic,
+//! light, dark, clear) are migrated by `muelle_config` and still resolve as
+//! they always did here. The menu bar takes the dock's glass unless it was
+//! given its own (#54); the mode and transparency are shared.
 //!
 //! It is process state, like the Windows theme it replaces: everything that
 //! draws reads `current()` when it builds, and a change rebuilds through the
@@ -9,7 +11,7 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use muelle_config::Appearance;
+use muelle_config::{Appearance, AppearanceMode, DEFAULT_TRANSPARENCY};
 use muelle_shell::system::{transparency_enabled, uses_light_theme};
 
 /// What the glass is made of.
@@ -40,16 +42,25 @@ pub struct Look {
     pub light: bool,
     /// See `system::transparency_enabled`: without it every material is solid.
     pub glass: bool,
+    /// How see-through the dock and the menu bar are, 0 (solid) to 100
+    /// (almost clear); 50 is how macOS draws them. Menus and panels keep
+    /// their own density so that their text stays readable.
+    pub transparency: u8,
 }
 
-static CHOICE: AtomicU8 = AtomicU8::new(Appearance::Auto as u8);
+static CHOICE: AtomicU8 = AtomicU8::new(Appearance::Frosted as u8);
+static MODE: AtomicU8 = AtomicU8::new(AppearanceMode::Auto as u8);
+#[allow(clippy::cast_possible_truncation)]
+static TRANSPARENCY: AtomicU8 = AtomicU8::new(DEFAULT_TRANSPARENCY as u8);
 /// The menu bar's own theme, or `SAME` for the dock's.
 static MENU_BAR_CHOICE: AtomicU8 = AtomicU8::new(SAME);
 /// Stored for "the menu bar takes the dock's theme": no theme has this value.
 const SAME: u8 = u8::MAX;
 
-pub fn set(choice: Appearance) {
+pub fn set(choice: Appearance, mode: AppearanceMode, transparency: u8) {
     CHOICE.store(choice as u8, Ordering::Relaxed);
+    MODE.store(mode as u8, Ordering::Relaxed);
+    TRANSPARENCY.store(transparency.min(100), Ordering::Relaxed);
 }
 
 /// The menu bar's own theme; `None` gives it the dock's.
@@ -81,29 +92,64 @@ fn decode(stored: u8) -> Appearance {
         .unwrap_or_default()
 }
 
+const MODES: [AppearanceMode; 3] = [
+    AppearanceMode::Light,
+    AppearanceMode::Dark,
+    AppearanceMode::Auto,
+];
+
+fn decode_mode(stored: u8) -> AppearanceMode {
+    MODES
+        .into_iter()
+        .find(|mode| *mode as u8 == stored)
+        .unwrap_or_default()
+}
+
+/// `mode` applies to the two glasses Settings offers; the older themes keep
+/// the tone they always had.
 #[must_use]
-pub fn resolve(choice: Appearance, system_light: bool, glass: bool) -> Look {
+pub fn resolve(
+    choice: Appearance,
+    mode: AppearanceMode,
+    system_light: bool,
+    glass: bool,
+    transparency: u8,
+) -> Look {
+    let chosen_light = match mode {
+        AppearanceMode::Auto => system_light,
+        AppearanceMode::Light => true,
+        AppearanceMode::Dark => false,
+    };
     let (material, light) = match choice {
         Appearance::Auto => (Material::Standard, system_light),
         Appearance::Light => (Material::Standard, true),
         Appearance::Dark => (Material::Standard, false),
-        Appearance::Frosted => (Material::Frosted, system_light),
+        Appearance::Frosted => (Material::Frosted, chosen_light),
         Appearance::Clear => (Material::Clear, false),
-        Appearance::LiquidGlass => (Material::LiquidGlass, system_light),
+        Appearance::LiquidGlass => (Material::LiquidGlass, chosen_light),
     };
     Look {
         material,
         light,
         glass,
+        transparency: transparency.min(100),
     }
 }
 
 fn look_of(choice: Appearance) -> Look {
-    let system_light = matches!(
+    let mode = decode_mode(MODE.load(Ordering::Relaxed));
+    let follows_windows = match choice {
+        Appearance::Auto => true,
+        Appearance::Frosted | Appearance::LiquidGlass => mode == AppearanceMode::Auto,
+        Appearance::Light | Appearance::Dark | Appearance::Clear => false,
+    };
+    resolve(
         choice,
-        Appearance::Auto | Appearance::Frosted | Appearance::LiquidGlass
-    ) && uses_light_theme();
-    resolve(choice, system_light, transparency_enabled())
+        mode,
+        follows_windows && uses_light_theme(),
+        transparency_enabled(),
+        TRANSPARENCY.load(Ordering::Relaxed),
+    )
 }
 
 /// The dock's look, and its menus' and panels'.
@@ -130,16 +176,18 @@ pub fn light() -> bool {
 mod tests {
     use super::*;
 
+    const AUTO: AppearanceMode = AppearanceMode::Auto;
+
     #[test]
     fn explicit_palettes_remain_independent_of_windows() {
         for system_light in [true, false] {
             assert_eq!(
-                resolve(Appearance::Auto, system_light, true).light,
+                resolve(Appearance::Auto, AUTO, system_light, true, 50).light,
                 system_light
             );
-            assert!(resolve(Appearance::Light, system_light, true).light);
+            assert!(resolve(Appearance::Light, AUTO, system_light, true, 50).light);
             for dark in [Appearance::Dark, Appearance::Clear] {
-                assert!(!resolve(dark, system_light, true).light);
+                assert!(!resolve(dark, AUTO, system_light, true, 50).light);
             }
         }
     }
@@ -148,7 +196,7 @@ mod tests {
     fn frosted_follows_windows_palette_and_preserves_the_transparency_policy() {
         for light in [false, true] {
             for glass in [false, true] {
-                let look = resolve(Appearance::Frosted, light, glass);
+                let look = resolve(Appearance::Frosted, AUTO, light, glass, 50);
                 assert_eq!(look.material, Material::Frosted);
                 assert_eq!(look.light, light);
                 assert_eq!(look.glass, glass);
@@ -161,14 +209,36 @@ mod tests {
         for light in [false, true] {
             for glass in [false, true] {
                 assert_eq!(
-                    resolve(Appearance::LiquidGlass, light, glass),
+                    resolve(Appearance::LiquidGlass, AUTO, light, glass, 30),
                     Look {
                         material: Material::LiquidGlass,
                         light,
                         glass,
+                        transparency: 30,
                     }
                 );
             }
+        }
+    }
+
+    #[test]
+    fn an_explicit_mode_overrides_windows_for_both_glasses() {
+        for glass_theme in [Appearance::Frosted, Appearance::LiquidGlass] {
+            for system_light in [false, true] {
+                assert!(resolve(glass_theme, AppearanceMode::Light, system_light, true, 50).light);
+                assert!(!resolve(glass_theme, AppearanceMode::Dark, system_light, true, 50).light);
+            }
+        }
+        assert_eq!(
+            resolve(Appearance::Frosted, AUTO, true, true, 250).transparency,
+            100
+        );
+    }
+
+    #[test]
+    fn every_mode_decodes_as_itself() {
+        for mode in MODES {
+            assert_eq!(decode_mode(mode as u8), mode);
         }
     }
 

@@ -309,6 +309,8 @@ struct Look {
     light: bool,
     /// See `system::transparency_enabled`.
     glass: bool,
+    /// See `appearance::Look::transparency`.
+    transparency: u8,
     app_name: String,
     /// The app in front is on another display: its name shows dimmed here,
     /// as macOS does on the menu bars of the other displays.
@@ -349,6 +351,7 @@ impl Look {
             material: self.material,
             light: self.light,
             glass: self.glass,
+            transparency: self.transparency,
         })
     }
     fn panel_content_height(&self) -> f32 {
@@ -2694,6 +2697,7 @@ impl MenuBar {
             material: appearance.material,
             light: appearance.light,
             glass: appearance.glass,
+            transparency: appearance.transparency,
             app_name: self.app_name.clone(),
             dim_app: !self.mirrors.is_empty()
                 && self
@@ -3026,6 +3030,7 @@ impl MenuBar {
             material: look.material,
             light: look.light,
             glass: look.glass,
+            transparency: look.transparency,
         })
         .fills(gfx)?;
         for brush in &fills {
@@ -7202,6 +7207,7 @@ mod island_tests {
                 material: Material::Standard,
                 light,
                 glass,
+                transparency: 50,
             });
             let geometry = IslandGeometry {
                 left: 90.0,

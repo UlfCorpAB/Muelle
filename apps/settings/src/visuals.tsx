@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import type { Appearance, DockDensity, DockPosition, GenieSpeed, IslandStyle, MascotCharacter } from "./config";
+import type { AppearanceMode, DockDensity, DockPosition, GenieSpeed, Glass, IslandStyle, MascotCharacter } from "./config";
 import { MASCOT_PALETTE, MASCOT_SPRITES } from "./mascots";
 import claudeLogo from "./assets/usage/claude.svg";
 import codexLogo from "./assets/usage/codex.svg";
@@ -62,26 +62,62 @@ export function DockPreview({ position, iconSize, wallpaper, density = "normal" 
   </span>;
 }
 
-type Theme = Exclude<Appearance, "auto">;
+/** A value of the glass at `transparency` (0 to 100): `solid` at 0, `usual`
+ * (how macOS draws it) at 50 and `clear` at 100. Mirrors the dock's
+ * `at_transparency`, with the same numbers below, so the preview matches. */
+function veil(transparency: number, solid: number, usual: number, clear: number): number {
+  const t = Math.min(Math.max(transparency, 0), 100) / 50;
+  return t <= 1 ? solid + (usual - solid) * t : usual + (clear - usual) * (t - 1);
+}
 
-/** One theme's bar and dock over the wallpaper. Each layer carries its own
+const alpha = (value: number) => (value / 255).toFixed(3);
+
+/** The dock's and the bar's tints, edges and frost (see `Theme::new`). */
+function glassStyle(glass: Glass, dark: boolean, transparency: number): CSSProperties {
+  const at = (solid: number, usual: number, clear: number) => alpha(veil(transparency, solid, usual, clear));
+  if (glass === "frosted") {
+    return (dark
+      ? { "--ink": "rgba(255, 255, 255, .92)", "--bar": `rgba(26, 26, 28, ${at(245, 148, 36)})`,
+        "--dock": `rgba(28, 28, 31, ${at(240, 122, 26)})`, "--edge": "rgba(0, 0, 0, .4)",
+        "--rim": "rgba(255, 255, 255, .15)", "--blur": "blur(5px) saturate(1.7)" }
+      : { "--ink": "rgba(0, 0, 0, .72)", "--bar": `rgba(247, 247, 250, ${at(245, 140, 31)})`,
+        "--dock": `rgba(247, 247, 250, ${at(240, 112, 15)})`, "--edge": "rgba(0, 0, 0, .1)",
+        "--rim": "rgba(255, 255, 255, .42)", "--blur": "blur(5px) saturate(1.7)" }) as CSSProperties;
+  }
+  // Liquid glass is frosted lightly: less blur as it grows clearer.
+  const frost = veil(transparency, 255, dark ? 217 : 209, dark ? 128 : 115) / 255;
+  const blur = `blur(${(frost * 4).toFixed(1)}px) saturate(${dark ? 1.35 : 1.45})`;
+  return (dark
+    ? { "--ink": "rgba(255, 255, 255, .92)", "--bar": `rgba(0, 0, 5, ${at(235, 102, 0)})`,
+      "--dock": `rgba(0, 0, 5, ${at(230, 77, 10)})`, "--rim": "rgba(255, 255, 255, .6)",
+      "--glow": "rgba(255, 255, 255, .1)", "--blur": blur }
+    : { "--ink": "rgba(0, 0, 0, .72)", "--bar": `rgba(255, 255, 255, ${at(235, 92, 0)})`,
+      "--dock": `rgba(255, 255, 255, ${at(230, 31, 0)})`, "--rim": "rgba(255, 255, 255, .95)",
+      "--glow": "rgba(255, 255, 255, .22)", "--blur": blur }) as CSSProperties;
+}
+
+/** One look's bar and dock over the wallpaper. Each layer carries its own
  * wallpaper: a clipped layer cannot blur what lies outside it. */
-function ThemeLayer({ theme, wallpaper, half, dark }: { theme: Theme; wallpaper: string | null; half?: boolean; dark?: boolean }) {
-  return <span className="theme-layer" data-theme={theme} data-half={half ? "" : undefined} data-dark={dark ? "" : undefined}>
+function ThemeLayer({ glass, dark, transparency, wallpaper, half }: {
+  glass: Glass; dark: boolean; transparency: number; wallpaper: string | null; half?: boolean;
+}) {
+  return <span className="theme-layer" data-glass={glass} data-half={half ? "" : undefined}
+    style={glassStyle(glass, dark, transparency)}>
     {wallpaper ? <img className="preview-wallpaper" src={wallpaper} alt="" /> : null}
     <span className="theme-bar"><i /><i /><i /><b /></span>
     <span className="theme-dock">{MINI_ICONS}</span>
   </span>;
 }
 
-/** CSS material previews. Adaptive choices show both Windows palettes. */
-export function ThemePreview({ appearance, wallpaper }: { appearance: Appearance; wallpaper: string | null }) {
+/** CSS material previews. The automatic mode shows both Windows palettes. */
+export function ThemePreview({ glass, mode, transparency, wallpaper }: {
+  glass: Glass; mode: AppearanceMode; transparency: number; wallpaper: string | null;
+}) {
   return <span className="preview-screen preview-theme">
-    {appearance === "auto"
-      ? <><ThemeLayer theme="light" wallpaper={wallpaper} /><ThemeLayer theme="dark" wallpaper={wallpaper} half /></>
-      : appearance === "frosted" || appearance === "liquidGlass"
-      ? <><ThemeLayer theme={appearance} wallpaper={wallpaper} /><ThemeLayer theme={appearance} wallpaper={wallpaper} half dark /></>
-      : <ThemeLayer theme={appearance} wallpaper={wallpaper} />}
+    {mode === "auto"
+      ? <><ThemeLayer glass={glass} dark={false} transparency={transparency} wallpaper={wallpaper} />
+        <ThemeLayer glass={glass} dark transparency={transparency} wallpaper={wallpaper} half /></>
+      : <ThemeLayer glass={glass} dark={mode === "dark"} transparency={transparency} wallpaper={wallpaper} />}
   </span>;
 }
 

@@ -3,13 +3,14 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  type Appearance,
+  type AppearanceMode,
   type Config,
   type DockPosition,
   type DockDensity,
   type DockAutoHideSpeed,
   type DockHidingMode,
   type GenieSpeed,
+  type Glass,
   type MascotCharacter,
   type IslandStyle,
   type Language,
@@ -17,6 +18,8 @@ import {
   type WindowsPreferences,
   ICON_SIZE,
   DOCK_EDGE_GAP,
+  TRANSPARENCY,
+  glassOf,
   MAX_MAGNIFIED_SIZE,
   checkUpdate,
   defaultConfig,
@@ -293,10 +296,10 @@ export function App() {
       .catch(() => setFailed(true));
   }, [confirmingReset, update]);
 
-  const appearance = config?.appearance ?? "auto";
+  const appearanceMode = config?.appearanceMode ?? "auto";
   useEffect(() => {
-    getCurrentWindow().setTheme(windowTheme(appearance)).catch(() => { });
-  }, [appearance]);
+    getCurrentWindow().setTheme(windowTheme(appearanceMode)).catch(() => { });
+  }, [appearanceMode]);
 
   if (!config) return <div className="window" />;
   const language = resolveLanguage(config.language, config.language === "auto" ? navigator.language : "");
@@ -325,10 +328,17 @@ export function App() {
   if (config.dockMonitor && !selectedDisplay) {
     monitorChoices.push({ value: config.dockMonitor, label: t.dockMonitorDisconnected });
   }
-  const themeChoices = THEMES.map((theme) => ({
-    value: theme,
-    label: themeName(t, theme),
-    preview: <ThemePreview appearance={theme} wallpaper={wallpaper} />,
+  const glass = glassOf(config.appearance);
+  const transparency = config.transparency ?? TRANSPARENCY.usual;
+  const glassChoices = GLASSES.map((choice) => ({
+    value: choice,
+    label: glassName(t, choice),
+    preview: <ThemePreview glass={choice} mode={appearanceMode} transparency={transparency} wallpaper={wallpaper} />,
+  }));
+  const modeChoices = MODES.map((mode) => ({
+    value: mode,
+    label: modeName(t, mode),
+    preview: <ThemePreview glass={glass} mode={mode} transparency={transparency} wallpaper={wallpaper} />,
   }));
   const appWindow = getCurrentWindow();
   const waiting = pendingUpdate(updateState);
@@ -428,13 +438,30 @@ export function App() {
           {section === "appearance" ? (
             <>
               <Card>
-                <VisualChoices<Appearance>
+                <VisualChoices<Glass>
                   label={ownMenuBarTheme ? t.themeDock : t.theme}
-                  columns={3}
-                  value={config.appearance ?? "auto"}
-                  options={themeChoices}
+                  columns={2}
+                  value={glass}
+                  options={glassChoices}
                   onChange={(appearance) => update({ appearance })}
                 />
+                <VisualChoices<AppearanceMode>
+                  label={t.themeMode}
+                  columns={3}
+                  value={appearanceMode}
+                  options={modeChoices}
+                  onChange={(mode) => update({ appearanceMode: mode })}
+                />
+                <Row label={t.transparency} hint={t.transparencyHint}>
+                  <Slider
+                    label={t.transparency}
+                    unit="%"
+                    value={transparency}
+                    min={TRANSPARENCY.min}
+                    max={TRANSPARENCY.max}
+                    onChange={(value) => update({ transparency: value })}
+                  />
+                </Row>
                 <p className="card-note row-hint">{ownMenuBarTheme ? t.themeDockHint : t.themeHint}</p>
                 <Row icon={<SettingIcon name="menu" />} label={t.menuBarThemeSame} hint={t.menuBarThemeSameHint}>
                   <Toggle
@@ -442,16 +469,16 @@ export function App() {
                     checked={!ownMenuBarTheme}
                     // Turning it off starts from the dock's theme, so nothing
                     // changes on screen until another theme is chosen.
-                    onChange={(same) => update({ menuBarAppearance: same ? null : config.appearance ?? "auto" })}
+                    onChange={(same) => update({ menuBarAppearance: same ? null : glass })}
                   />
                 </Row>
                 <SubRow label={t.menuBarTheme} stacked open={ownMenuBarTheme}>
-                  <VisualChoices<Appearance>
+                  <VisualChoices<Glass>
                     label={t.menuBarTheme}
                     hideLabel
-                    columns={3}
-                    value={config.menuBarAppearance ?? config.appearance ?? "auto"}
-                    options={themeChoices}
+                    columns={2}
+                    value={glassOf(config.menuBarAppearance ?? config.appearance)}
+                    options={glassChoices}
                     onChange={(menuBarAppearance) => update({ menuBarAppearance })}
                   />
                 </SubRow>
@@ -843,28 +870,27 @@ function updateHint(t: Texts, state: UpdateState, version: string): string {
 
 const SECTIONS: readonly SectionId[] = ["appearance", "dock", "windows", "menubar", "system"];
 
-const THEMES: readonly Appearance[] = ["auto", "light", "dark", "frosted", "clear", "liquidGlass"];
+const GLASSES: readonly Glass[] = ["frosted", "liquidGlass"];
+const MODES: readonly AppearanceMode[] = ["auto", "light", "dark"];
 
-function themeName(t: Texts, theme: Appearance): string {
-  switch (theme) {
+function glassName(t: Texts, glass: Glass): string {
+  return glass === "frosted" ? t.themeFrosted : t.themeLiquidGlass;
+}
+
+function modeName(t: Texts, mode: AppearanceMode): string {
+  switch (mode) {
     case "auto":
       return t.themeAuto;
     case "light":
       return t.themeLight;
     case "dark":
       return t.themeDark;
-    case "frosted":
-      return t.themeFrosted;
-    case "clear":
-      return t.themeClear;
-    case "liquidGlass":
-      return t.themeLiquidGlass;
   }
 }
 
-/** Material presets style the shell; only explicit light/dark override Windows' app theme. */
-const windowTheme = (theme: Appearance) =>
-  theme === "light" || theme === "dark" ? theme : null;
+/** An explicit light or dark mode sets this window's too; automatic follows Windows. */
+const windowTheme = (mode: AppearanceMode) =>
+  mode === "light" || mode === "dark" ? mode : null;
 
 function sectionTitle(t: Texts, section: SectionId): string {
   switch (section) {

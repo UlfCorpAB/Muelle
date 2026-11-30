@@ -1125,6 +1125,7 @@ mod tests {
                             material,
                             light,
                             glass,
+                            transparency: 50,
                         };
                         draw_popup_background(
                             &gfx,
@@ -1139,7 +1140,7 @@ mod tests {
                         assert_eq!(backdrops, usize::from(glass));
                         assert_eq!(
                             gradients,
-                            2 * usize::from(material == Material::LiquidGlass && glass)
+                            usize::from(material == Material::LiquidGlass && glass)
                         );
                         assert_eq!(colors.len(), 1);
                         assert_eq!(colors[0].A == 255, !glass);
@@ -1230,6 +1231,7 @@ mod tests {
                     material: crate::appearance::Material::Standard,
                     light: false,
                     glass: true,
+                    transparency: 50,
                 },
                 Placement::Below,
             )?;

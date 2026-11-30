@@ -28,6 +28,7 @@ fn mount(app: &mut App, edge: DockEdge) -> Result<(POINT, POINT)> {
         material: Material::Frosted,
         light: false,
         glass: false,
+        transparency: 50,
     };
     let scene = Scene::build(
         &app.gfx,

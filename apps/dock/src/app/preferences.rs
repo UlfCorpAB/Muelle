@@ -178,7 +178,11 @@ impl App {
             self.assets_for = None;
         }
         // The dock and the menu bar key their looks on it: `refresh` redraws both.
-        crate::appearance::set(config.appearance);
+        crate::appearance::set(
+            config.appearance,
+            config.appearance_mode,
+            config.transparency_percent(),
+        );
         crate::appearance::set_menu_bar(config.menu_bar_appearance);
         if !config.genie {
             self.restore_transitions();

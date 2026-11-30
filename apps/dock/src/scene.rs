@@ -47,20 +47,51 @@ pub struct Theme {
     sheen: u8,
     /// The rim's brightness at its corners and sides (see `GlassSurface`).
     rim: [u8; 4],
+    /// A hairline just outside the rim, darker than the glass, as macOS
+    /// draws around its frosted dock. Fully transparent for none.
+    outline: Color,
+    /// A wider, fainter light just inside the rim: the thickness of liquid
+    /// glass. All zero for none.
+    glow: [u8; 4],
+    /// How much of what shows through is the blurred backdrop rather than
+    /// the sharp desktop (255: all of it). Liquid glass is frosted lightly.
+    frost: u8,
+    /// Saturation of what shows through, in percent (100: unchanged): the
+    /// vibrancy of macOS glass (see `Gfx::backdrop`).
+    vibrancy: u8,
+    /// Corner radius as a share of the dock's depth.
+    roundness: f32,
     separator: Color,
     shadow: Color,
     indicator: Color,
 }
 
-/// Highlights at opposing edges and a quiet centre approximate curved glass.
+/// Highlights at opposing edges and a quiet centre approximate curved glass:
+/// light where it enters the glass and where it leaves it, nothing between.
 /// These compositor stops are allocated only when a surface is built.
-const LENS_COATING: [(f32, Color); 5] = [
-    (0.0, rgba(255, 255, 255, 76)),
-    (0.22, rgba(255, 255, 255, 12)),
-    (0.48, rgba(255, 255, 255, 0)),
-    (0.76, rgba(0, 0, 0, 24)),
-    (1.0, rgba(255, 255, 255, 48)),
-];
+fn lens_coating(light: bool) -> [(f32, Color); 4] {
+    let (top, bottom) = if light { (51, 26) } else { (26, 13) };
+    [
+        (0.0, rgba(255, 255, 255, top)),
+        (0.22, rgba(255, 255, 255, 0)),
+        (0.75, rgba(255, 255, 255, 0)),
+        (1.0, rgba(255, 255, 255, bottom)),
+    ]
+}
+
+/// A value of the glass at `transparency` (0 to 100): `solid` at 0, `usual`
+/// (how macOS draws it) at 50 and `clear` at 100, in a straight line between.
+fn at_transparency(transparency: u8, solid: u8, usual: u8, clear: u8) -> u8 {
+    let t = f32::from(transparency.min(100)) / 50.0;
+    let (from, to, along) = if t <= 1.0 {
+        (solid, usual, t)
+    } else {
+        (usual, clear, t - 1.0)
+    };
+    (f32::from(from) + (f32::from(to) - f32::from(from)) * along)
+        .round()
+        .clamp(0.0, 255.0) as u8
+}
 
 impl Theme {
     pub fn group_style(self) -> crate::gfx::GroupStyle {
@@ -87,33 +118,65 @@ impl Theme {
     }
     /// Without `look.glass` (Windows transparency off, or energy saver on)
     /// every material is solid, as macOS draws it with "Reduce transparency".
+    ///
+    /// Frosted glass is the macOS dock up to Sequoia: a strong, saturated
+    /// blur under a light or dark veil, a dark hairline outside and a light
+    /// one inside. Liquid glass is macOS Tahoe's: lightly frosted and nearly
+    /// clear, rounder, lit along its rim, with a wider glow inside it.
     pub fn new(look: Look) -> Self {
         let Look {
             material,
             light,
             glass,
+            transparency,
         } = look;
         let pick = |clear: Color, solid: Color| if glass { clear } else { solid };
+        let veil =
+            |solid: u8, usual: u8, clear: u8| at_transparency(transparency, solid, usual, clear);
         let tint = match (material, light) {
             (Material::Standard, true) => pick(rgba(255, 255, 255, 46), rgba(226, 226, 228, 255)),
             (Material::Standard, false) => pick(rgba(28, 28, 30, 82), rgba(44, 44, 46, 255)),
-            (Material::Frosted, true) => pick(rgba(250, 251, 253, 104), rgba(236, 238, 242, 255)),
-            (Material::Frosted, false) => pick(rgba(34, 38, 46, 144), rgba(40, 44, 52, 255)),
-            (Material::Clear, _) => pick(rgba(255, 255, 255, 14), rgba(38, 40, 46, 255)),
-            (Material::LiquidGlass, true) => {
-                pick(rgba(245, 249, 255, 36), rgba(230, 234, 240, 255))
+            (Material::Frosted, true) => pick(
+                rgba(247, 247, 250, veil(240, 112, 15)),
+                rgba(236, 238, 242, 255),
+            ),
+            (Material::Frosted, false) => {
+                pick(rgba(28, 28, 31, veil(240, 122, 26)), rgba(40, 44, 52, 255))
             }
-            (Material::LiquidGlass, false) => pick(rgba(22, 28, 38, 68), rgba(34, 40, 50, 255)),
+            (Material::Clear, _) => pick(rgba(255, 255, 255, 14), rgba(38, 40, 46, 255)),
+            (Material::LiquidGlass, true) => pick(
+                rgba(255, 255, 255, veil(230, 31, 0)),
+                rgba(230, 234, 240, 255),
+            ),
+            (Material::LiquidGlass, false) => {
+                pick(rgba(0, 0, 5, veil(230, 77, 10)), rgba(34, 40, 50, 255))
+            }
         };
         let (sheen, rim) = match (material, light) {
             (Material::Standard, _) => (38, [150, 40, 30, 105]),
-            (Material::Frosted, true) => (46, [190, 60, 50, 135]),
-            (Material::Frosted, false) => (30, [115, 35, 28, 90]),
+            (Material::Frosted, true) => (0, [107; 4]),
+            (Material::Frosted, false) => (0, [38; 4]),
             // All the light is on the edge, like a lens.
             (Material::Clear, _) => (56, [235, 80, 60, 190]),
             (Material::LiquidGlass, _) if !glass => (0, [100, 30, 25, 70]),
-            (Material::LiquidGlass, true) => (76, [245, 95, 25, 220]),
-            (Material::LiquidGlass, false) => (60, [220, 70, 20, 185]),
+            (Material::LiquidGlass, true) => (0, [242, 102, 56, 191]),
+            (Material::LiquidGlass, false) => (0, [153, 51, 26, 107]),
+        };
+        let outline = match (material, light) {
+            (Material::Frosted, true) => rgba(0, 0, 0, 26),
+            (Material::Frosted, false) => rgba(0, 0, 0, 102),
+            _ => rgba(0, 0, 0, 0),
+        };
+        let glow = match (material, light) {
+            (Material::LiquidGlass, true) if glass => [77, 20, 10, 56],
+            (Material::LiquidGlass, false) if glass => [41, 10, 5, 26],
+            _ => [0; 4],
+        };
+        let (frost, vibrancy) = match (material, light) {
+            (Material::Frosted, _) => (255, 170),
+            (Material::LiquidGlass, true) => (veil(255, 209, 115), 145),
+            (Material::LiquidGlass, false) => (veil(255, 217, 128), 135),
+            (Material::Standard | Material::Clear, _) => (255, 100),
         };
         let panel_tint = match (material, light) {
             // A single translucent coating over the native blur. Do not add
@@ -126,6 +189,7 @@ impl Theme {
             (Material::LiquidGlass, true) => pick(rgba(245, 249, 255, 132), tint),
             (Material::LiquidGlass, false) => pick(rgba(26, 32, 42, 120), tint),
         };
+        let glass_material = matches!(material, Material::Frosted | Material::LiquidGlass);
         Self {
             light,
             glass,
@@ -134,15 +198,26 @@ impl Theme {
             panel_tint,
             sheen,
             rim,
-            separator: if light {
-                rgba(0, 0, 0, 56)
-            } else {
-                rgba(255, 255, 255, 64)
+            outline,
+            glow,
+            frost,
+            vibrancy,
+            roundness: match material {
+                Material::Frosted => 0.30,
+                Material::LiquidGlass => 0.44,
+                Material::Standard | Material::Clear => 0.36,
             },
-            shadow: if light {
-                rgba(0, 0, 0, 56)
-            } else {
-                rgba(0, 0, 0, 96)
+            separator: match (glass_material, light) {
+                (true, true) => rgba(0, 0, 0, 41),
+                (true, false) => rgba(255, 255, 255, 51),
+                (false, true) => rgba(0, 0, 0, 56),
+                (false, false) => rgba(255, 255, 255, 64),
+            },
+            shadow: match (glass_material, light) {
+                (true, true) => rgba(0, 0, 0, 40),
+                (true, false) => rgba(0, 0, 0, 77),
+                (false, true) => rgba(0, 0, 0, 56),
+                (false, false) => rgba(0, 0, 0, 96),
             },
             indicator: if light {
                 rgba(0, 0, 0, 170)
@@ -156,20 +231,37 @@ impl Theme {
     /// and the status items stay readable over any wallpaper.
     pub(crate) fn for_bar(look: Look) -> Self {
         let pick = |clear: Color, solid: Color| if look.glass { clear } else { solid };
+        let veil = |solid: u8, usual: u8, clear: u8| {
+            at_transparency(look.transparency, solid, usual, clear)
+        };
         let tint = match (look.material, look.light) {
             (Material::Standard, true) => pick(rgba(255, 255, 255, 110), rgba(236, 236, 238, 255)),
             (Material::Standard, false) => pick(rgba(24, 24, 26, 120), rgba(36, 36, 38, 255)),
-            (Material::Frosted, true) => pick(rgba(250, 251, 253, 136), rgba(238, 240, 244, 255)),
-            (Material::Frosted, false) => pick(rgba(28, 32, 40, 184), rgba(38, 42, 50, 255)),
-            (Material::Clear, _) => pick(rgba(0, 0, 0, 38), rgba(30, 32, 38, 255)),
-            (Material::LiquidGlass, true) => {
-                pick(rgba(245, 249, 255, 112), rgba(236, 240, 246, 255))
+            (Material::Frosted, true) => pick(
+                rgba(247, 247, 250, veil(245, 140, 31)),
+                rgba(238, 240, 244, 255),
+            ),
+            (Material::Frosted, false) => {
+                pick(rgba(26, 26, 28, veil(245, 148, 36)), rgba(38, 42, 50, 255))
             }
-            (Material::LiquidGlass, false) => pick(rgba(22, 28, 38, 136), rgba(30, 36, 46, 255)),
+            (Material::Clear, _) => pick(rgba(0, 0, 0, 38), rgba(30, 32, 38, 255)),
+            (Material::LiquidGlass, true) => pick(
+                rgba(255, 255, 255, veil(235, 92, 0)),
+                rgba(236, 240, 246, 255),
+            ),
+            (Material::LiquidGlass, false) => {
+                pick(rgba(0, 0, 5, veil(235, 102, 0)), rgba(30, 36, 46, 255))
+            }
+        };
+        let theme = Self::new(look);
+        let frost = match look.material {
+            Material::LiquidGlass => veil(255, 217, 77),
+            _ => theme.frost,
         };
         Self {
             tint,
-            ..Self::new(look)
+            frost,
+            ..theme
         }
     }
 
@@ -185,7 +277,7 @@ impl Theme {
         // the buffer after adding the optional coating.
         let mut fills = Vec::with_capacity(4);
         if self.glass {
-            fills.push(c.CreateHostBackdropBrush()?.cast()?);
+            fills.push(gfx.backdrop(self.vibrancy, self.frost)?);
         }
         fills.push(c.CreateColorBrushWithColor(self.tint)?.cast()?);
         if self.lens {
@@ -194,7 +286,7 @@ impl Theme {
             coating.SetStartPoint(start)?;
             coating.SetEndPoint(end)?;
             let stops = coating.ColorStops()?;
-            for (at, color) in LENS_COATING {
+            for (at, color) in lens_coating(self.light) {
                 stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, color)?)?;
             }
             fills.push(coating.cast()?);
@@ -213,10 +305,14 @@ impl Theme {
 
     /// All custom popups share the owner's material and text-panel translucency.
     /// No second context-menu palette; Windows' solid fallback is preserved.
+    /// Their text must stay readable: they keep the plain native blur, whatever
+    /// the dock's transparency.
     pub(crate) fn for_popup_look(look: Look) -> Self {
         let theme = Self::new(look);
         Self {
             tint: theme.panel_tint,
+            frost: 255,
+            vibrancy: 100,
             ..theme
         }
     }
@@ -234,15 +330,15 @@ impl Theme {
             tint: self.panel_tint,
             // Keep the native blur visible without a second milky coating.
             sheen: if self.lens { self.sheen } else { 0 },
+            frost: 255,
+            vibrancy: 100,
             ..*self
         };
         let material = GlassSurface::build(gfx, panel, radius, stroke, DockEdge::Bottom)?;
         material.glass.SetSize(size)?;
         material.outline.SetSize(size)?;
         material.rim.SetSize(size)?;
-        material
-            .rim_geometry
-            .SetSize(v2(size.X - stroke, size.Y - stroke))?;
+        material.edges.resize(size)?;
         let root = gfx.compositor.CreateContainerVisual()?;
         root.SetSize(size)?;
         root.Children()?.InsertAtTop(&material.glass)?;
@@ -251,13 +347,28 @@ impl Theme {
     }
 }
 
+/// The rounded lines drawn along the glass's edge, each inset from it: they
+/// follow the glass as it grows and shrinks with magnification.
+pub(crate) struct Edges(Vec<(CompositionRoundedRectangleGeometry, f32)>);
+
+impl Edges {
+    /// Sizes every line for glass of `size`.
+    pub(crate) fn resize(&self, size: Vector2) -> Result<()> {
+        for (geometry, shrink) in &self.0 {
+            geometry.SetSize(v2((size.X - shrink).max(0.0), (size.Y - shrink).max(0.0)))?;
+        }
+        Ok(())
+    }
+}
+
 /// The material is shared so dock and preview panels follow the same theme
 /// and opaque fallback when Windows transparency is disabled.
 struct GlassSurface {
     glass: ContainerVisual,
     outline: CompositionRoundedRectangleGeometry,
+    /// The lines along the edge (outline, rim, glow), in one shape visual.
     rim: ShapeVisual,
-    rim_geometry: CompositionRoundedRectangleGeometry,
+    edges: Edges,
 }
 
 impl GlassSurface {
@@ -292,29 +403,61 @@ impl GlassSurface {
             glass.Children()?.InsertAtTop(&fill)?;
         }
 
-        let rim_brush = c.CreateLinearGradientBrush()?;
-        rim_brush.SetStartPoint(v2(0.0, 0.0))?;
-        rim_brush.SetEndPoint(v2(1.0, 1.0))?;
-        rim_brush.SetInterpolationSpace(CompositionColorSpace::RgbLinear)?;
-        let stops = rim_brush.ColorStops()?;
-        for (at, alpha) in [0.0, 0.35, 0.65, 1.0].into_iter().zip(theme.rim) {
-            stops.Append(
-                &c.CreateColorGradientStopWithOffsetAndColor(at, rgba(255, 255, 255, alpha))?,
-            )?;
-        }
-        let rim_geometry = c.CreateRoundedRectangleGeometry()?;
-        rim_geometry.SetOffset(v2(stroke / 2.0, stroke / 2.0))?;
-        rim_geometry.SetCornerRadius(v2(radius - stroke / 2.0, radius - stroke / 2.0))?;
-        let rim_shape = c.CreateSpriteShapeWithGeometry(&rim_geometry)?;
-        rim_shape.SetStrokeBrush(&rim_brush)?;
-        rim_shape.SetStrokeThickness(stroke)?;
         let rim = c.CreateShapeVisual()?;
-        rim.Shapes()?.Append(&rim_shape)?;
+        let mut edges = Vec::with_capacity(3);
+        // One line `inset` from the edge, `width` wide, in `brush`.
+        let mut line = |inset: f32, width: f32, brush: &CompositionBrush| -> Result<()> {
+            let geometry = c.CreateRoundedRectangleGeometry()?;
+            let middle = inset + width / 2.0;
+            geometry.SetOffset(v2(middle, middle))?;
+            let corner = (radius - middle).max(0.0);
+            geometry.SetCornerRadius(v2(corner, corner))?;
+            let shape = c.CreateSpriteShapeWithGeometry(&geometry)?;
+            shape.SetStrokeBrush(brush)?;
+            shape.SetStrokeThickness(width)?;
+            rim.Shapes()?.Append(&shape)?;
+            edges.push((geometry, 2.0 * middle));
+            Ok(())
+        };
+        // Lit along the dock's depth (from the side away from the screen
+        // edge) for liquid glass; corner to corner for the others.
+        let (start, end) = if theme.lens {
+            reflection_axis(edge)
+        } else {
+            (v2(0.0, 0.0), v2(1.0, 1.0))
+        };
+        let gradient = |alphas: [u8; 4]| -> Result<CompositionBrush> {
+            let brush = c.CreateLinearGradientBrush()?;
+            brush.SetStartPoint(start)?;
+            brush.SetEndPoint(end)?;
+            brush.SetInterpolationSpace(CompositionColorSpace::RgbLinear)?;
+            let stops = brush.ColorStops()?;
+            for (at, alpha) in [0.0, 0.35, 0.65, 1.0].into_iter().zip(alphas) {
+                stops.Append(
+                    &c.CreateColorGradientStopWithOffsetAndColor(at, rgba(255, 255, 255, alpha))?,
+                )?;
+            }
+            Ok(brush.cast()?)
+        };
+        let mut inset = 0.0;
+        if theme.outline.A > 0 {
+            line(
+                0.0,
+                stroke,
+                &c.CreateColorBrushWithColor(theme.outline)?
+                    .cast::<CompositionBrush>()?,
+            )?;
+            inset = stroke;
+        }
+        line(inset, stroke, &gradient(theme.rim)?)?;
+        if theme.glow != [0; 4] {
+            line(inset + stroke, 2.0 * stroke, &gradient(theme.glow)?)?;
+        }
         Ok(Self {
             glass,
             outline,
             rim,
-            rim_geometry,
+            edges: Edges(edges),
         })
     }
 }
@@ -520,6 +663,7 @@ mod attention_tests {
                     material: crate::appearance::Material::Standard,
                     light: true,
                     glass: true,
+                    transparency: 50,
                 }),
                 scale,
                 frame: DockFrame::new(DockEdge::Bottom, (0.0, 0.0), layout.height),
@@ -606,6 +750,7 @@ mod attention_tests {
                     material: crate::appearance::Material::Standard,
                     light: true,
                     glass: true,
+                    transparency: 50,
                 }),
                 scale,
                 frame: DockFrame::new(DockEdge::Bottom, (0.0, 0.0), layout.height),
@@ -694,6 +839,7 @@ mod attention_tests {
                             material,
                             light,
                             glass: true,
+                            transparency: 50,
                         }),
                         scale,
                         frame: DockFrame::new(DockEdge::Bottom, (0.0, 0.0), layout.height),
@@ -801,13 +947,12 @@ pub struct Scene {
     pub root: ContainerVisual,
     frame: DockFrame,
     height: f32,
-    stroke: f32,
     label_gap: f32,
     indicator_size: f32,
     indicator_y: f32,
     frames: [Visual; 3],
     outline: CompositionRoundedRectangleGeometry,
-    rim_geometry: CompositionRoundedRectangleGeometry,
+    edges: Edges,
     content: ContainerVisual,
     /// Frame drawn around the icon a dragged app would join.
     merge: ShapeVisual,
@@ -859,7 +1004,7 @@ impl Scene {
             frame,
             ..
         } = *input;
-        let radius = layout.height * 0.36;
+        let radius = layout.height * theme.roundness;
 
         let root = c.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(v2(1.0, 1.0))?;
@@ -882,7 +1027,7 @@ impl Scene {
             glass,
             outline,
             rim,
-            rim_geometry,
+            edges,
         } = GlassSurface::build(gfx, theme, radius, stroke, frame.edge)?;
         layers.InsertAtTop(&glass)?;
         layers.InsertAtTop(&rim)?;
@@ -962,13 +1107,12 @@ impl Scene {
             root,
             frame,
             height: layout.height,
-            stroke,
             label_gap: 8.0 * scale,
             indicator_size,
             indicator_y: layout.height - indicator_size - (2.0 * scale).round(),
             frames: [shadow_host.cast()?, glass.cast()?, rim.cast()?],
             outline,
-            rim_geometry,
+            edges,
             content,
             merge,
             merge_geometry,
@@ -1099,8 +1243,7 @@ impl Scene {
             frame.SetOffset(offset)?;
         }
         self.outline.SetSize(size)?;
-        self.rim_geometry
-            .SetSize(v2(size.X - self.stroke, size.Y - self.stroke))?;
+        self.edges.resize(size)?;
 
         for (index, rect) in state.rects.iter().enumerate() {
             let Rect {

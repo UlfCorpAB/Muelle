@@ -159,9 +159,15 @@ pub struct Config {
     /// computer, new versions are downloaded and installed without asking.
     pub auto_update: bool,
     pub language: Language,
-    /// The look of the dock, the menu bar and their menus and panels.
-    /// `Auto` (the default) follows Windows' light or dark mode.
+    /// The glass of the dock, the menu bar and their menus and panels:
+    /// `Frosted` or `LiquidGlass`. Older themes read as one of them with a
+    /// mode (see `sanitized`).
     pub appearance: Appearance,
+    /// Light or dark glass, or `Auto` to follow Windows' mode.
+    pub appearance_mode: AppearanceMode,
+    /// How see-through the dock and the menu bar are: 0 is solid, 100 is
+    /// almost clear, and 50 (the default) is how macOS draws them.
+    pub transparency: u32,
     /// A theme of its own for the menu bar and its menus and panels (issue
     /// #54). `None`, the default, gives it the dock's `appearance`.
     pub menu_bar_appearance: Option<Appearance>,
@@ -335,6 +341,39 @@ pub enum Appearance {
     Auto,
 }
 
+/// Light or dark glass, for either material. `Auto` follows Windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppearanceMode {
+    Light,
+    Dark,
+    /// Also what a mode added by a newer version reads as (serde needs this
+    /// fallback last).
+    #[default]
+    #[serde(other)]
+    Auto,
+}
+
+impl Appearance {
+    /// The theme as the current Settings offers it: frosted or liquid glass,
+    /// with the mode an older theme implied. The automatic, light and dark
+    /// themes were frosted glass in all but name; Clear was always dark.
+    #[must_use]
+    pub const fn migrated(self, mode: AppearanceMode) -> (Self, AppearanceMode) {
+        match self {
+            Self::Auto | Self::Frosted => (Self::Frosted, mode),
+            Self::Light => (Self::Frosted, AppearanceMode::Light),
+            Self::Dark => (Self::Frosted, AppearanceMode::Dark),
+            Self::Clear => (Self::LiquidGlass, AppearanceMode::Dark),
+            Self::LiquidGlass => (Self::LiquidGlass, mode),
+        }
+    }
+}
+
+/// See `Config::transparency`.
+pub const DEFAULT_TRANSPARENCY: u32 = 50;
+pub const MAX_TRANSPARENCY: u32 = 100;
+
 pub const ICON_SIZE_RANGE: (u32, u32) = (24, 96);
 pub const DOCK_EDGE_GAP_RANGE: (u32, u32) = (0, 32);
 pub const MAX_MAGNIFIED_SIZE: u32 = 160;
@@ -487,6 +526,12 @@ impl Config {
             .filter(|target| !target.is_empty());
         self.weather_location = self.weather_location.filter(|location| location.valid());
         self.weather_city = self.weather_city.filter(WeatherCity::valid);
+        (self.appearance, self.appearance_mode) = self.appearance.migrated(self.appearance_mode);
+        // The menu bar shares the dock's mode; its own theme keeps only the glass.
+        self.menu_bar_appearance = self
+            .menu_bar_appearance
+            .map(|theme| theme.migrated(self.appearance_mode).0);
+        self.transparency = self.transparency.min(MAX_TRANSPARENCY);
         self.weather_auto_city = self.weather_auto_city.filter(|city| {
             city.valid()
                 && self.weather_location.is_some_and(|loc| {
@@ -494,6 +539,12 @@ impl Config {
                 })
         });
         self
+    }
+
+    /// `transparency` as a percentage, whatever the file said.
+    #[must_use]
+    pub fn transparency_percent(&self) -> u8 {
+        u8::try_from(self.transparency.min(MAX_TRANSPARENCY)).unwrap_or(50)
     }
 
     /// Scale of the icon under the cursor (1.0 = no magnification).
@@ -560,7 +611,9 @@ impl Default for Config {
             check_updates: true,
             auto_update: true,
             language: Language::Auto,
-            appearance: Appearance::Auto,
+            appearance: Appearance::Frosted,
+            appearance_mode: AppearanceMode::Auto,
+            transparency: DEFAULT_TRANSPARENCY,
             menu_bar_appearance: None,
             shortcuts_folder: None,
         }
@@ -1368,13 +1421,56 @@ mod tests {
     #[test]
     fn the_appearance_follows_windows_unless_chosen() {
         // Files from before the setting, and themes from newer versions.
-        for json in [r#"{}"#, r#"{"appearance":"sepia"}"#] {
-            let config: Config = serde_json::from_str(json).unwrap_or_default();
-            assert_eq!(config.appearance, Appearance::Auto);
+        for json in [
+            r#"{}"#,
+            r#"{"appearance":"sepia"}"#,
+            r#"{"appearance":"auto"}"#,
+        ] {
+            let config = serde_json::from_str::<Config>(json)
+                .unwrap_or_default()
+                .sanitized();
+            assert_eq!(config.appearance, Appearance::Frosted);
+            assert_eq!(config.appearance_mode, AppearanceMode::Auto);
+            assert_eq!(config.transparency, DEFAULT_TRANSPARENCY);
         }
         let frosted: Config =
             serde_json::from_str(r#"{"appearance":"frosted"}"#).unwrap_or_default();
         assert_eq!(frosted.appearance, Appearance::Frosted);
+    }
+
+    #[test]
+    fn older_themes_become_a_glass_and_a_mode() {
+        for (old, glass, mode) in [
+            ("light", Appearance::Frosted, AppearanceMode::Light),
+            ("dark", Appearance::Frosted, AppearanceMode::Dark),
+            ("frosted", Appearance::Frosted, AppearanceMode::Auto),
+            ("clear", Appearance::LiquidGlass, AppearanceMode::Dark),
+            ("liquidGlass", Appearance::LiquidGlass, AppearanceMode::Auto),
+            ("aurora", Appearance::LiquidGlass, AppearanceMode::Auto),
+        ] {
+            let config = serde_json::from_str::<Config>(&format!(r#"{{"appearance":"{old}"}}"#))
+                .unwrap_or_default()
+                .sanitized();
+            assert_eq!(
+                (config.appearance, config.appearance_mode),
+                (glass, mode),
+                "{old}"
+            );
+            // Already migrated: saving and loading again changes nothing.
+            assert_eq!(config.clone().sanitized(), config);
+        }
+        let chosen = serde_json::from_str::<Config>(
+            r#"{"appearance":"liquidGlass","appearanceMode":"light","transparency":80,"menuBarAppearance":"dark"}"#,
+        )
+        .unwrap_or_default()
+        .sanitized();
+        assert_eq!(chosen.appearance_mode, AppearanceMode::Light);
+        assert_eq!(chosen.transparency, 80);
+        assert_eq!(chosen.menu_bar_appearance, Some(Appearance::Frosted));
+        let clamped = serde_json::from_str::<Config>(r#"{"transparency":250}"#)
+            .unwrap_or_default()
+            .sanitized();
+        assert_eq!(clamped.transparency, MAX_TRANSPARENCY);
     }
 
     #[test]

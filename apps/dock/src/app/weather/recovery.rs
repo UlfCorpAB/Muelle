@@ -131,6 +131,7 @@ mod tests {
             material: Material::Frosted,
             light: false,
             glass: false,
+            transparency: 50,
         };
         app.weather.card = Some(Card::new(
             &app.gfx,

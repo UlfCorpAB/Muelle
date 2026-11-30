@@ -154,6 +154,7 @@ fn measure_weather_retained_ui_in_release() -> Result<()> {
             material: Material::Frosted,
             light: false,
             glass: true,
+            transparency: 50,
         },
         language: Language::Es,
         revision: 1,

@@ -2,24 +2,39 @@
 
 use anyhow::Result;
 use windows::{
-    UI::Composition::{CompositionBackdropBrush, ContainerVisual, SpriteVisual},
-    core::Interface,
+    UI::Composition::{
+        CompositionBackdropBrush, CompositionEffectBrush, ContainerVisual, SpriteVisual,
+    },
+    core::{Interface, h},
 };
 
 use super::Gfx;
 
 impl Gfx {
     /// Rebinds only existing host backdrop brushes, including nested popup
-    /// surfaces. All backdrop brushes in Muelle are host brushes. Solid themes
-    /// allocate no replacement brushes. Called only on a change event.
+    /// surfaces and the backdrop inside the glass's vibrancy effect (see
+    /// `Gfx::backdrop`). All backdrop brushes in Muelle are host brushes.
+    /// Solid themes allocate no replacement brushes. Called only on a change
+    /// event.
     pub fn refresh_backdrops(&self, root: &ContainerVisual) -> Result<usize> {
         let mut refreshed = 0;
         if let Ok(sprite) = root.cast::<SpriteVisual>()
             && let Ok(brush) = sprite.Brush()
-            && brush.cast::<CompositionBackdropBrush>().is_ok()
         {
-            sprite.SetBrush(&self.compositor.CreateHostBackdropBrush()?)?;
-            refreshed += 1;
+            if brush.cast::<CompositionBackdropBrush>().is_ok() {
+                sprite.SetBrush(&self.compositor.CreateHostBackdropBrush()?)?;
+                refreshed += 1;
+            } else if let Ok(effect) = brush.cast::<CompositionEffectBrush>()
+                && effect
+                    .GetSourceParameter(h!("backdrop"))
+                    .is_ok_and(|source| source.cast::<CompositionBackdropBrush>().is_ok())
+            {
+                effect.SetSourceParameter(
+                    h!("backdrop"),
+                    &self.compositor.CreateHostBackdropBrush()?,
+                )?;
+                refreshed += 1;
+            }
         }
         for child in root.Children()? {
             if let Ok(container) = child.cast::<ContainerVisual>() {

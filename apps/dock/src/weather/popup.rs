@@ -487,6 +487,7 @@ mod tests {
                                 material,
                                 light,
                                 glass,
+                                transparency: 50,
                             },
                             language: Language::Es,
                             revision: 1,

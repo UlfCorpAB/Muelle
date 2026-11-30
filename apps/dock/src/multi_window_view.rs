@@ -940,6 +940,7 @@ mod tests {
                             material,
                             light,
                             glass,
+                            transparency: 50,
                         })
                     },
                 )

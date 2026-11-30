@@ -204,7 +204,11 @@ pub fn run() -> Result<()> {
         muelle_config::migrate_legacy_folder();
         let config = load_config();
         strings::set_language(config.language);
-        crate::appearance::set(config.appearance);
+        crate::appearance::set(
+            config.appearance,
+            config.appearance_mode,
+            config.transparency_percent(),
+        );
         crate::appearance::set_menu_bar(config.menu_bar_appearance);
         let roster = roster_from(&config);
         let auto_hide = config.auto_hide;

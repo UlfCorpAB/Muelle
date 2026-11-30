@@ -9,8 +9,13 @@ export type DockDensity = "compact" | "normal" | "spacious";
 export type DockAutoHideSpeed = "smooth" | "normal" | "fast";
 /** View of the existing two settings; saved atomically as a mutually exclusive pair. */
 export type DockHidingMode = "visible" | "automatic" | "intelligent";
-/** `auto` follows Windows' light or dark mode. */
+/** As stored. Settings offers only the two glasses; the older themes are
+ * migrated to one of them, with a mode, when the file is loaded. */
 export type Appearance = "auto" | "light" | "dark" | "frosted" | "clear" | "liquidGlass";
+/** The glass of the dock and the menu bar. */
+export type Glass = "frosted" | "liquidGlass";
+/** Light or dark glass; `auto` follows Windows. */
+export type AppearanceMode = "auto" | "light" | "dark";
 export interface WeatherLocation { latitudeE2: number; longitudeE2: number; updatedAt: number }
 export interface LocatedWeather extends WeatherLocation { city?: WeatherCity | null }
 export type WeatherLocationMode = "auto" | "city";
@@ -70,6 +75,9 @@ export interface Config {
   autoUpdate: boolean;
   language: Language;
   appearance: Appearance;
+  appearanceMode?: AppearanceMode;
+  /** How see-through the dock and the menu bar are: 0 solid, 100 almost clear, 50 like macOS. */
+  transparency?: number;
   /** The menu bar's own theme; null (or missing) gives it the dock's. */
   menuBarAppearance: Appearance | null;
   /** The folder shown at the right of the dock, whose contents open as a menu. */
@@ -77,6 +85,11 @@ export interface Config {
 }
 
 export const ICON_SIZE = { min: 24, max: 96 } as const;
+export const TRANSPARENCY = { min: 0, max: 100, usual: 50 } as const;
+
+/** The glass a stored theme draws as (see `Appearance::migrated`). */
+export const glassOf = (theme: Appearance | null | undefined): Glass =>
+  theme === "liquidGlass" || theme === "clear" ? "liquidGlass" : "frosted";
 export const DOCK_EDGE_GAP = { min: 0, max: 32 } as const;
 export const MAX_MAGNIFIED_SIZE = 160;
 

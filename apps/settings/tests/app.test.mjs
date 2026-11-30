@@ -632,68 +632,92 @@ test("returning to Settings reflects dock removals without overwriting local edi
   } finally { unmount(); }
 });
 
-test("the theme picker offers every theme with a preview, saves only the choice and themes Settings", async () => {
-  const themes = ["auto", "light", "dark", "frosted", "clear", "liquidGlass"];
+test("the glass picker offers frosted and liquid glass with previews and saves only the choice", async () => {
   for (const language of Object.keys(texts)) {
     const view = fixture("appearance", { language });
     const picker = [...elements(view.body())].find((node) => node.props.label === texts[language].theme);
-    assert.deepEqual(picker.props.options.map((option) => option.value), themes);
+    assert.deepEqual(picker.props.options.map((option) => option.value), ["frosted", "liquidGlass"]);
     assert.ok(picker.props.options.every((option) => option.preview && option.label));
-    assert.equal(picker.props.value, "auto");
+    // The automatic theme of older files is frosted glass in all but name.
+    assert.equal(picker.props.value, "frosted");
+    const modes = [...elements(view.body())].find((node) => node.props.label === texts[language].themeMode);
+    assert.deepEqual(modes.props.options.map((option) => option.value), ["auto", "light", "dark"]);
+    assert.ok(modes.props.options.every((option) => option.preview && option.label));
+    assert.equal(modes.props.value, "auto");
   }
   const view = fixture("appearance");
   const unmount = await view.mount();
   try {
     assert.deepEqual(view.themes, [null], "automatic follows Windows");
-    view.change(texts.en.theme, "frosted");
-    view.fire(60);
-    await settle();
-    assert.deepEqual(view.calls, [{ appearance: "frosted" }]);
-    // An old file without the setting reads as automatic.
-    const old = fixture("appearance", { appearance: undefined });
-    const picker = [...elements(old.body())].find((node) => node.props.label === texts.en.theme);
-    assert.equal(picker.props.value, "auto");
-  } finally { unmount(); }
-});
-
-test("material presets follow the Windows app theme instead of forcing Settings light or dark", async () => {
-  for (const appearance of ["auto", "frosted", "clear", "liquidGlass", "light", "dark"]) {
-    const view = fixture("appearance", { appearance });
-    const unmount = await view.mount();
-    try {
-      assert.deepEqual(view.themes, [appearance === "light" || appearance === "dark" ? appearance : null], appearance);
-      assert.deepEqual(view.calls, [], "following Windows must not rewrite user preferences");
-    } finally { unmount(); }
-  }
-});
-
-test("the frosted preview explains its adaptive palette without adding another preference", () => {
-  const view = fixture("appearance", { appearance: "frosted" });
-  const picker = [...elements(view.body())].find((node) => node.props.label === texts.en.theme);
-  const frosted = picker.props.options.find((option) => option.value === "frosted");
-  assert.equal(frosted.detail, texts.en.themeAutoDetail);
-  const html = renderToStaticMarkup(frosted.preview);
-  assert.equal((html.match(/data-theme="frosted"/g) ?? []).length, 2);
-  assert.match(html, /data-dark=""/);
-  assert.match(html, /data-half=""/);
-});
-
-test("Liquid Glass replaces Aurora and previews both palettes for the dock and menu bar", async () => {
-  const view = fixture("appearance");
-  const picker = [...elements(view.body())].find((node) => node.props.label === texts.en.theme);
-  assert.ok(!picker.props.options.some((option) => option.value === "aurora"));
-  const liquid = picker.props.options.find((option) => option.value === "liquidGlass");
-  assert.equal(liquid.detail, texts.en.themeAutoDetail);
-  const html = renderToStaticMarkup(liquid.preview);
-  assert.equal((html.match(/data-theme="liquidGlass"/g) ?? []).length, 2);
-  assert.match(html, /data-dark=""/);
-  const unmount = await view.mount();
-  try {
     view.change(texts.en.theme, "liquidGlass");
     view.fire(60);
     await settle();
     assert.deepEqual(view.calls, [{ appearance: "liquidGlass" }]);
-    assert.ok(view.themes.every((theme) => theme === null));
+    for (const [old, glass] of [[undefined, "frosted"], ["light", "frosted"], ["dark", "frosted"], ["clear", "liquidGlass"]]) {
+      const file = fixture("appearance", { appearance: old });
+      const picker = [...elements(file.body())].find((node) => node.props.label === texts.en.theme);
+      assert.equal(picker.props.value, glass, String(old));
+    }
+  } finally { unmount(); }
+});
+
+test("only an explicit light or dark mode sets Settings' own window theme", async () => {
+  for (const appearanceMode of [undefined, "auto", "light", "dark"]) {
+    for (const appearance of ["frosted", "liquidGlass"]) {
+      const view = fixture("appearance", { appearance, appearanceMode });
+      const unmount = await view.mount();
+      try {
+        const expected = appearanceMode === "light" || appearanceMode === "dark" ? appearanceMode : null;
+        assert.deepEqual(view.themes, [expected], String(appearanceMode));
+        assert.deepEqual(view.calls, [], "following Windows must not rewrite user preferences");
+      } finally { unmount(); }
+    }
+  }
+  const view = fixture("appearance");
+  const unmount = await view.mount();
+  try {
+    view.change(texts.en.themeMode, "dark");
+    view.fire(60);
+    await settle();
+    assert.deepEqual(view.calls, [{ appearanceMode: "dark" }]);
+  } finally { unmount(); }
+});
+
+test("the automatic mode previews both palettes and an explicit one only its own", () => {
+  const view = fixture("appearance", { appearance: "frosted" });
+  const glasses = [...elements(view.body())].find((node) => node.props.label === texts.en.theme);
+  const frosted = renderToStaticMarkup(glasses.props.options.find((option) => option.value === "frosted").preview);
+  assert.equal((frosted.match(/data-glass="frosted"/g) ?? []).length, 2);
+  assert.match(frosted, /data-half=""/);
+  const modes = [...elements(view.body())].find((node) => node.props.label === texts.en.themeMode);
+  for (const mode of ["light", "dark"]) {
+    const html = renderToStaticMarkup(modes.props.options.find((option) => option.value === mode).preview);
+    assert.equal((html.match(/data-glass="frosted"/g) ?? []).length, 1, mode);
+    assert.doesNotMatch(html, /data-half=""/);
+  }
+});
+
+test("Liquid Glass replaces Aurora and Clear, and transparency is a percentage the previews follow", async () => {
+  // Each fixture installs its own timers: compare the previews before the one that saves.
+  const preview = (transparency) => {
+    const nodes = [...elements(fixture("appearance", { transparency }).body())];
+    const glasses = nodes.find((node) => node.props.label === texts.en.theme);
+    return renderToStaticMarkup(glasses.props.options.find((option) => option.value === "frosted").preview);
+  };
+  assert.notEqual(preview(0), preview(100), "the previews show the chosen transparency");
+  const view = fixture("appearance", { appearanceMode: "light" });
+  const picker = [...elements(view.body())].find((node) => node.props.label === texts.en.theme);
+  assert.ok(!picker.props.options.some((option) => ["aurora", "clear", "auto", "light", "dark"].includes(option.value)));
+  const liquid = renderToStaticMarkup(picker.props.options.find((option) => option.value === "liquidGlass").preview);
+  assert.equal((liquid.match(/data-glass="liquidGlass"/g) ?? []).length, 1);
+  const slider = [...elements(view.body())].find((node) => node.props.label === texts.en.transparency && "min" in node.props);
+  assert.deepEqual([slider.props.value, slider.props.min, slider.props.max, slider.props.unit], [50, 0, 100, "%"]);
+  const unmount = await view.mount();
+  try {
+    view.change(texts.en.transparency, 80);
+    view.fire(60);
+    await settle();
+    assert.deepEqual(view.calls, [{ transparency: 80 }]);
   } finally { unmount(); }
 });
 

@@ -118,7 +118,8 @@ impl IGraphicsEffectD2D1Interop_Impl for ColorMatrix_Impl {
 
 /// Effect factories already made, by vibrancy and frost: a theme uses at
 /// most two, and the menu bar rebuilds every minute for its clock.
-#[derive(Default)]
+/// A copy of `Gfx` starts with the same factories (they are shared COM objects).
+#[derive(Clone, Default)]
 pub(super) struct Factories(RefCell<Vec<((u8, u8), CompositionEffectFactory)>>);
 
 impl Gfx {

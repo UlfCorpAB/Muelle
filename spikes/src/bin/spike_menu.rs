@@ -173,6 +173,7 @@ fn main() -> anyhow::Result<()> {
                 material: appearance::Material::Standard,
                 light: !dark,
                 glass: muelle_shell::system::transparency_enabled(),
+                transparency: 50,
             },
             menu::Placement::Above,
         );

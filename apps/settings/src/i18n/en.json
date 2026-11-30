@@ -30,6 +30,8 @@
   "themeMode": "Mode",
   "transparency": "Transparency",
   "transparencyHint": "How see-through the Dock and the menu bar are. At 50% they look as they do on macOS.",
+  "cornerRadius": "Corner radius",
+  "cornerRadiusHint": "How round the Dock's corners are. 100% makes its ends fully round.",
   "themeDock": "Dock theme",
   "themeDockHint": "Glass looks solid with Windows transparency off or energy saver on.",
   "menuBarThemeSame": "Same theme for the menu bar",

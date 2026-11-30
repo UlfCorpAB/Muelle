@@ -558,6 +558,8 @@ struct Bounce {
 #[derive(PartialEq)]
 struct StageKey {
     edge_gap: u32,
+    /// See `Config::dock_corner_radius`.
+    corner_radius: u32,
     screen: RECT,
     /// The screen edge the dock sits on.
     edge: DockEdge,

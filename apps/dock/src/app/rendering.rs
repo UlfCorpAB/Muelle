@@ -182,6 +182,7 @@ impl App {
         let edge = self.position();
         let key = StageKey {
             edge_gap: self.config.dock_edge_gap,
+            corner_radius: self.config.dock_corner_radius,
             screen: monitor.screen,
             edge,
             top_inset: self.menu_bar_inset(monitor.screen, edge),
@@ -229,7 +230,7 @@ impl App {
             ..Metrics::DEFAULT
         }
         .scaled(scale);
-        let theme = Theme::new(key.look);
+        let theme = Theme::new(key.look).with_roundness(self.config.dock_roundness());
         let px = |logical: f32| (logical * scale).round();
         let screen = monitor.screen;
         let screen_width = (screen.right - screen.left) as f32;

@@ -721,6 +721,26 @@ test("Liquid Glass replaces Aurora and Clear, and transparency is a percentage t
   } finally { unmount(); }
 });
 
+test("the corner radius is one percentage for both glasses, macOS's by default, and the previews follow it", async () => {
+  const radius = (dockCornerRadius) => {
+    const nodes = [...elements(fixture("appearance", { dockCornerRadius }).body())];
+    const glasses = nodes.find((node) => node.props.label === texts.en.theme);
+    return glasses.props.options.map((option) => renderToStaticMarkup(option.preview).match(/--radius:([\d.]+)px/)?.[1]);
+  };
+  assert.deepEqual(radius(undefined), ["4.50", "4.50"], "frosted and liquid share the default");
+  assert.deepEqual(radius(100), ["7.50", "7.50"]);
+  const view = fixture("appearance");
+  const slider = [...elements(view.body())].find((node) => node.props.label === texts.en.cornerRadius && "min" in node.props);
+  assert.deepEqual([slider.props.value, slider.props.min, slider.props.max, slider.props.unit], [60, 0, 100, "%"]);
+  const unmount = await view.mount();
+  try {
+    view.change(texts.en.cornerRadius, 35);
+    view.fire(60);
+    await settle();
+    assert.deepEqual(view.calls, [{ dockCornerRadius: 35 }]);
+  } finally { unmount(); }
+});
+
 test("the menu bar shares the dock theme until given its own, which saves on its own key", async () => {
   for (const language of Object.keys(texts)) {
     const view = fixture("appearance", { language, appearance: "liquidGlass", menuBarAppearance: undefined });

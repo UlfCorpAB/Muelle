@@ -59,7 +59,8 @@ pub struct Theme {
     /// Saturation of what shows through, in percent (100: unchanged): the
     /// vibrancy of macOS glass (see `Gfx::backdrop`).
     vibrancy: u8,
-    /// Corner radius as a share of the dock's depth.
+    /// Corner radius as a share of the dock's depth (see
+    /// `Config::dock_corner_radius`): the same for every material.
     roundness: f32,
     separator: Color,
     shadow: Color,
@@ -78,6 +79,9 @@ fn lens_coating(light: bool) -> [(f32, Color); 4] {
         (1.0, rgba(255, 255, 255, bottom)),
     ]
 }
+
+/// The macOS dock's corners: 30% of its depth (see `Config::dock_corner_radius`).
+const DEFAULT_ROUNDNESS: f32 = 0.30;
 
 /// A value of the glass at `transparency` (0 to 100): `solid` at 0, `usual`
 /// (how macOS draws it) at 50 and `clear` at 100, in a straight line between.
@@ -122,7 +126,8 @@ impl Theme {
     /// Frosted glass is the macOS dock up to Sequoia: a strong, saturated
     /// blur under a light or dark veil, a dark hairline outside and a light
     /// one inside. Liquid glass is macOS Tahoe's: lightly frosted and nearly
-    /// clear, rounder, lit along its rim, with a wider glow inside it.
+    /// clear, lit along its rim, with a wider glow inside it. Both take the
+    /// corner radius Settings chose (see `with_roundness`).
     pub fn new(look: Look) -> Self {
         let Look {
             material,
@@ -202,11 +207,7 @@ impl Theme {
             glow,
             frost,
             vibrancy,
-            roundness: match material {
-                Material::Frosted => 0.30,
-                Material::LiquidGlass => 0.44,
-                Material::Standard | Material::Clear => 0.36,
-            },
+            roundness: DEFAULT_ROUNDNESS,
             separator: match (glass_material, light) {
                 (true, true) => rgba(0, 0, 0, 41),
                 (true, false) => rgba(255, 255, 255, 51),
@@ -224,6 +225,15 @@ impl Theme {
             } else {
                 rgba(255, 255, 255, 215)
             },
+        }
+    }
+
+    /// The dock's corners at `roundness` of its depth (0.5: fully round ends).
+    #[must_use]
+    pub fn with_roundness(self, roundness: f32) -> Self {
+        Self {
+            roundness: roundness.clamp(0.0, 0.5),
+            ..self
         }
     }
 

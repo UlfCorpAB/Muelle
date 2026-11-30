@@ -98,11 +98,13 @@ function glassStyle(glass: Glass, dark: boolean, transparency: number): CSSPrope
 
 /** One look's bar and dock over the wallpaper. Each layer carries its own
  * wallpaper: a clipped layer cannot blur what lies outside it. */
-function ThemeLayer({ glass, dark, transparency, wallpaper, half }: {
-  glass: Glass; dark: boolean; transparency: number; wallpaper: string | null; half?: boolean;
+function ThemeLayer({ glass, dark, transparency, corner, wallpaper, half }: {
+  glass: Glass; dark: boolean; transparency: number; corner: number; wallpaper: string | null; half?: boolean;
 }) {
+  // The mini dock is 15px deep: its corners as the dock's (see `Config::dock_roundness`).
+  const radius = `${((Math.min(Math.max(corner, 0), 100) / 200) * 15).toFixed(2)}px`;
   return <span className="theme-layer" data-glass={glass} data-half={half ? "" : undefined}
-    style={glassStyle(glass, dark, transparency)}>
+    style={{ ...glassStyle(glass, dark, transparency), "--radius": radius } as CSSProperties}>
     {wallpaper ? <img className="preview-wallpaper" src={wallpaper} alt="" /> : null}
     <span className="theme-bar"><i /><i /><i /><b /></span>
     <span className="theme-dock">{MINI_ICONS}</span>
@@ -110,14 +112,14 @@ function ThemeLayer({ glass, dark, transparency, wallpaper, half }: {
 }
 
 /** CSS material previews. The automatic mode shows both Windows palettes. */
-export function ThemePreview({ glass, mode, transparency, wallpaper }: {
-  glass: Glass; mode: AppearanceMode; transparency: number; wallpaper: string | null;
+export function ThemePreview({ glass, mode, transparency, corner, wallpaper }: {
+  glass: Glass; mode: AppearanceMode; transparency: number; corner: number; wallpaper: string | null;
 }) {
+  const layer = { glass, transparency, corner, wallpaper };
   return <span className="preview-screen preview-theme">
     {mode === "auto"
-      ? <><ThemeLayer glass={glass} dark={false} transparency={transparency} wallpaper={wallpaper} />
-        <ThemeLayer glass={glass} dark transparency={transparency} wallpaper={wallpaper} half /></>
-      : <ThemeLayer glass={glass} dark={mode === "dark"} transparency={transparency} wallpaper={wallpaper} />}
+      ? <><ThemeLayer {...layer} dark={false} /><ThemeLayer {...layer} dark half /></>
+      : <ThemeLayer {...layer} dark={mode === "dark"} />}
   </span>;
 }
 

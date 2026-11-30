@@ -78,6 +78,8 @@ export interface Config {
   appearanceMode?: AppearanceMode;
   /** How see-through the dock and the menu bar are: 0 solid, 100 almost clear, 50 like macOS. */
   transparency?: number;
+  /** How round the dock's corners are: 0 square, 100 fully round ends, 60 like macOS. */
+  dockCornerRadius?: number;
   /** The menu bar's own theme; null (or missing) gives it the dock's. */
   menuBarAppearance: Appearance | null;
   /** The folder shown at the right of the dock, whose contents open as a menu. */
@@ -86,6 +88,7 @@ export interface Config {
 
 export const ICON_SIZE = { min: 24, max: 96 } as const;
 export const TRANSPARENCY = { min: 0, max: 100, usual: 50 } as const;
+export const CORNER_RADIUS = { min: 0, max: 100, usual: 60 } as const;
 
 /** The glass a stored theme draws as (see `Appearance::migrated`). */
 export const glassOf = (theme: Appearance | null | undefined): Glass =>

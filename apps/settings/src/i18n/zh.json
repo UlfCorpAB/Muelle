@@ -30,6 +30,8 @@
   "themeMode": "模式",
   "transparency": "透明度",
   "transparencyHint": "程序坞和菜单栏的通透程度。50% 时与 macOS 一致。",
+  "cornerRadius": "圆角半径",
+  "cornerRadiusHint": "程序坞四角的圆润程度。100% 时两端为完整的半圆。",
   "themeDock": "程序坞主题",
   "themeDockHint": "Windows 关闭透明效果或开启节能模式时，玻璃会变为不透明。",
   "menuBarThemeSame": "菜单栏使用相同主题",

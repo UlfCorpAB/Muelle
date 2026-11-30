@@ -30,6 +30,8 @@
   "themeMode": "Modo",
   "transparency": "Transparencia",
   "transparencyHint": "Cuánto se ve a través del Dock y de la barra superior. Al 50 % se ven como en macOS.",
+  "cornerRadius": "Radio de las esquinas",
+  "cornerRadiusHint": "Cuán redondeadas son las esquinas del Dock. Al 100 % sus extremos son totalmente redondos.",
   "themeDock": "Tema del dock",
   "themeDockHint": "El cristal se ve sólido sin transparencia de Windows o con ahorro de energía.",
   "menuBarThemeSame": "Mismo tema en la barra superior",

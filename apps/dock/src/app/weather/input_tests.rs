@@ -75,6 +75,7 @@ fn mount(app: &mut App, edge: DockEdge) -> Result<(POINT, POINT)> {
     app.stage = Some(Stage {
         key: StageKey {
             edge_gap: 8,
+            corner_radius: muelle_config::DEFAULT_DOCK_CORNER_RADIUS,
             screen,
             edge,
             top_inset: 0,

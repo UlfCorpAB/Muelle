@@ -30,6 +30,8 @@
   "themeMode": "الوضع",
   "transparency": "الشفافية",
   "transparencyHint": "مدى شفافية Dock وشريط القوائم. عند 50٪ يبدوان كما في macOS.",
+  "cornerRadius": "نصف قطر الزوايا",
+  "cornerRadiusHint": "مدى استدارة زوايا Dock. عند 100٪ تصبح أطرافه مستديرة بالكامل.",
   "themeDock": "سمة Dock",
   "themeDockHint": "يصبح الزجاج معتمًا عند تعطيل شفافية Windows أو تشغيل توفير الطاقة.",
   "menuBarThemeSame": "نفس السمة لشريط القوائم",

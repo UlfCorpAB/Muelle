@@ -583,9 +583,9 @@ input:focus-visible {
    hairline outside and a light one inside; liquid rounder, lit along its rim
    with a glow inside it. Tints and frost come from `glassStyle`. */
 .theme-layer[data-glass] .theme-bar { background: var(--bar); }
-.theme-layer[data-glass="frosted"] .theme-dock { border-radius: 5px; background: var(--dock);
+.theme-layer[data-glass="frosted"] .theme-dock { border-radius: var(--radius, 4.5px); background: var(--dock);
   box-shadow: 0 0 0 .5px var(--edge), inset 0 0 0 .5px var(--rim), 0 2px 5px rgba(0, 0, 0, .16); }
-.theme-layer[data-glass="liquidGlass"] .theme-dock { border-radius: 7.5px;
+.theme-layer[data-glass="liquidGlass"] .theme-dock { border-radius: var(--radius, 4.5px);
   background: linear-gradient(180deg, rgba(255, 255, 255, .2), transparent 22%, transparent 75%, rgba(255, 255, 255, .1)), var(--dock);
   box-shadow: inset 0 .5px 0 .25px var(--rim), inset 0 0 0 .5px color-mix(in srgb, var(--rim) 45%, transparent), inset 0 0 0 2px var(--glow), 0 2px 5px rgba(0, 0, 0, .14); }
 

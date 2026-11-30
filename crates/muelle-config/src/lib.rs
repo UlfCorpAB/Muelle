@@ -68,6 +68,9 @@ pub struct Config {
     pub dock_monitor: Option<String>,
     /// Distance from the chosen screen edge, in logical pixels.
     pub dock_edge_gap: u32,
+    /// How round the dock's corners are, in percent: 0 is square, 100 makes
+    /// its ends fully round, 60 (the default) is the macOS dock's.
+    pub dock_corner_radius: u32,
     pub dock_density: DockDensity,
     pub dock_auto_hide_speed: DockAutoHideSpeed,
     pub show_start: bool,
@@ -376,6 +379,9 @@ pub const MAX_TRANSPARENCY: u32 = 100;
 
 pub const ICON_SIZE_RANGE: (u32, u32) = (24, 96);
 pub const DOCK_EDGE_GAP_RANGE: (u32, u32) = (0, 32);
+/// See `Config::dock_corner_radius`.
+pub const DEFAULT_DOCK_CORNER_RADIUS: u32 = 60;
+pub const MAX_DOCK_CORNER_RADIUS: u32 = 100;
 pub const MAX_MAGNIFIED_SIZE: u32 = 160;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -532,6 +538,7 @@ impl Config {
             .menu_bar_appearance
             .map(|theme| theme.migrated(self.appearance_mode).0);
         self.transparency = self.transparency.min(MAX_TRANSPARENCY);
+        self.dock_corner_radius = self.dock_corner_radius.min(MAX_DOCK_CORNER_RADIUS);
         self.weather_auto_city = self.weather_auto_city.filter(|city| {
             city.valid()
                 && self.weather_location.is_some_and(|loc| {
@@ -539,6 +546,12 @@ impl Config {
                 })
         });
         self
+    }
+
+    /// The dock's corner radius as a share of its depth: half of it at 100%.
+    #[must_use]
+    pub fn dock_roundness(&self) -> f32 {
+        self.dock_corner_radius.min(MAX_DOCK_CORNER_RADIUS) as f32 / 200.0
     }
 
     /// `transparency` as a percentage, whatever the file said.
@@ -571,6 +584,7 @@ impl Default for Config {
             icon_size: 48,
             dock_monitor: None,
             dock_edge_gap: 8,
+            dock_corner_radius: DEFAULT_DOCK_CORNER_RADIUS,
             magnification: true,
             dock_position: DockPosition::Bottom,
             dock_density: DockDensity::Normal,
@@ -1471,6 +1485,20 @@ mod tests {
             .unwrap_or_default()
             .sanitized();
         assert_eq!(clamped.transparency, MAX_TRANSPARENCY);
+    }
+
+    #[test]
+    fn the_dock_corners_default_to_the_macos_shape_and_stay_in_range() {
+        let config = serde_json::from_str::<Config>("{}")
+            .unwrap_or_default()
+            .sanitized();
+        assert_eq!(config.dock_corner_radius, DEFAULT_DOCK_CORNER_RADIUS);
+        assert!((config.dock_roundness() - 0.30).abs() < 1e-6);
+        let round = serde_json::from_str::<Config>(r#"{"dockCornerRadius":400}"#)
+            .unwrap_or_default()
+            .sanitized();
+        assert_eq!(round.dock_corner_radius, MAX_DOCK_CORNER_RADIUS);
+        assert!((round.dock_roundness() - 0.5).abs() < 1e-6);
     }
 
     #[test]

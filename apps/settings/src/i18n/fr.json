@@ -30,6 +30,8 @@
   "themeMode": "Mode",
   "transparency": "Transparence",
   "transparencyHint": "Le degré de transparence du Dock et de la barre de menus. À 50 %, ils sont comme sur macOS.",
+  "cornerRadius": "Rayon des coins",
+  "cornerRadiusHint": "L'arrondi des coins du Dock. À 100 %, ses extrémités sont entièrement arrondies.",
   "themeDock": "Thème du Dock",
   "themeDockHint": "Le verre devient opaque sans transparence Windows ou en économie d’énergie.",
   "menuBarThemeSame": "Même thème pour la barre de menus",

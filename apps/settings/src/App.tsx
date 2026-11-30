@@ -19,6 +19,7 @@ import {
   ICON_SIZE,
   DOCK_EDGE_GAP,
   TRANSPARENCY,
+  CORNER_RADIUS,
   glassOf,
   MAX_MAGNIFIED_SIZE,
   checkUpdate,
@@ -330,15 +331,16 @@ export function App() {
   }
   const glass = glassOf(config.appearance);
   const transparency = config.transparency ?? TRANSPARENCY.usual;
+  const corner = config.dockCornerRadius ?? CORNER_RADIUS.usual;
   const glassChoices = GLASSES.map((choice) => ({
     value: choice,
     label: glassName(t, choice),
-    preview: <ThemePreview glass={choice} mode={appearanceMode} transparency={transparency} wallpaper={wallpaper} />,
+    preview: <ThemePreview glass={choice} mode={appearanceMode} transparency={transparency} corner={corner} wallpaper={wallpaper} />,
   }));
   const modeChoices = MODES.map((mode) => ({
     value: mode,
     label: modeName(t, mode),
-    preview: <ThemePreview glass={glass} mode={mode} transparency={transparency} wallpaper={wallpaper} />,
+    preview: <ThemePreview glass={glass} mode={mode} transparency={transparency} corner={corner} wallpaper={wallpaper} />,
   }));
   const appWindow = getCurrentWindow();
   const waiting = pendingUpdate(updateState);
@@ -460,6 +462,16 @@ export function App() {
                     min={TRANSPARENCY.min}
                     max={TRANSPARENCY.max}
                     onChange={(value) => update({ transparency: value })}
+                  />
+                </Row>
+                <Row label={t.cornerRadius} hint={t.cornerRadiusHint}>
+                  <Slider
+                    label={t.cornerRadius}
+                    unit="%"
+                    value={corner}
+                    min={CORNER_RADIUS.min}
+                    max={CORNER_RADIUS.max}
+                    onChange={(value) => update({ dockCornerRadius: value })}
                   />
                 </Row>
                 <p className="card-note row-hint">{ownMenuBarTheme ? t.themeDockHint : t.themeHint}</p>

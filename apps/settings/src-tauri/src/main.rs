@@ -215,7 +215,8 @@ struct Progress {
     total: Option<u64>,
 }
 
-const RELEASES: &str = "https://github.com/crafter-station/Muelle/releases/";
+/// This copy updates from its own fork, UlfCorpAB/Muelle.
+const RELEASES: &str = "https://github.com/UlfCorpAB/Muelle/releases/";
 
 /// The update manifest is not signed (only the installer is), so the only
 /// link it may open is a release page of this repository.

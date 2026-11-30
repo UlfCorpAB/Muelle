@@ -1,11 +1,12 @@
 name: Test build
 
-# Builds an unsigned installer from any branch, to try a change on a real
-# Windows PC before it is released. Download it from the run's page under
-# "Artifacts". Windows SmartScreen will warn about it: More info → Run anyway.
+# Builds an unsigned installer from any branch but main (main publishes
+# updates instead, see publish-update.yml), to try an experiment on a real
+# Windows PC. Download it from the run's page under "Artifacts". Windows
+# SmartScreen will warn about it: More info → Run anyway.
 on:
   push:
-    branches: ['**']
+    branches-ignore: [main]
   workflow_dispatch:
 
 permissions:

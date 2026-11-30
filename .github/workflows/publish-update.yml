@@ -1,0 +1,115 @@
+name: Publish update
+
+# Every push to main becomes an update that Settings offers (and, with
+# automatic updates on, installs on its own). Versions are the upstream
+# version plus this workflow's run number: 0.1.28-ulf.1, 0.1.28-ulf.2, …
+# Needs two repository secrets, made once: TAURI_SIGNING_PRIVATE_KEY and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Settings only installs updates signed
+# with that key (its public half is in tauri.conf.json).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-update
+  cancel-in-progress: false
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/settings/pnpm-lock.yaml
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check the signing key is set up
+        shell: pwsh
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:KEY -or -not $env:PASSWORD) {
+            throw 'Add the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD secrets (Settings → Secrets and variables → Actions).'
+          }
+
+      - name: Number this version
+        shell: pwsh
+        run: |
+          $base = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).packages |
+            Where-Object name -eq 'muelle' | Select-Object -ExpandProperty version
+          $base = $base -replace '-.*$', ''
+          $version = "$base-ulf.$env:GITHUB_RUN_NUMBER"
+          $toml = Get-Content Cargo.toml -Raw
+          $toml = ([regex]'(?m)^version = "[^"]*"').Replace($toml, "version = `"$version`"", 1)
+          Set-Content -NoNewline -Encoding utf8NoBOM Cargo.toml $toml
+          "VERSION=$version" >> $env:GITHUB_ENV
+          Write-Host "Version $version"
+
+      - name: Install settings dependencies
+        working-directory: apps/settings
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the signed installer
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: ./scripts/build-installer.ps1
+
+      - name: Check the update signature as Settings will
+        shell: pwsh
+        run: |
+          python -m pip install --quiet cryptography
+          $setup = "target/release/bundle/nsis/Muelle_${env:VERSION}_x64-setup.exe"
+          python scripts/verify_update_signature.py $setup "$setup.sig"
+          if ($LASTEXITCODE) { throw 'the update signature does not match tauri.conf.json' }
+
+      # latest.json is what Settings reads to find the newest version.
+      - name: Prepare release files
+        shell: pwsh
+        run: |
+          $nsis = 'target/release/bundle/nsis'
+          $setup = "Muelle_${env:VERSION}_x64-setup.exe"
+          $tag = "v$env:VERSION"
+          $repo = "https://github.com/$env:GITHUB_REPOSITORY"
+          $manifest = [ordered]@{
+            version   = $env:VERSION
+            notes     = "$repo/releases/tag/$tag"
+            pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            platforms = [ordered]@{
+              'windows-x86_64' = [ordered]@{
+                signature = (Get-Content "$nsis/$setup.sig" -Raw).Trim()
+                url       = "$repo/releases/download/$tag/$setup"
+              }
+            }
+          }
+          New-Item -ItemType Directory -Force upload | Out-Null
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM upload/latest.json
+          Copy-Item "$nsis/$setup" upload/
+          Copy-Item "$nsis/$setup.sig" upload/
+          Copy-Item "$nsis/$setup" upload/Muelle-Setup.exe
+          git log -1 --format=%B | Set-Content -Encoding utf8NoBOM notes.md
+          "TAG=$tag" >> $env:GITHUB_ENV
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A re-run of the same run number replaces its release.
+          gh release view $env:TAG 2>$null
+          if (-not $LASTEXITCODE) { gh release delete $env:TAG --cleanup-tag --yes }
+          gh release create $env:TAG (Get-ChildItem upload).FullName `
+            --target $env:GITHUB_SHA --latest --notes-file notes.md --title "Muelle $env:VERSION"
+          if ($LASTEXITCODE) { throw 'gh release create failed' }

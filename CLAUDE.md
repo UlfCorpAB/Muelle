@@ -1,0 +1,106 @@
+# Muelle (UlfCorpAB fork): notes for Claude
+
+This is the owner's personal fork of [crafter-station/Muelle](https://github.com/crafter-station/Muelle)
+(MIT), a macOS-style dock and menu bar for Windows, in Rust, with a Tauri + React Settings app.
+Read this first; it picks up where earlier work (in a claude.ai chat) left off.
+
+## Working with the owner
+
+- New to Git, GitHub and build tooling: explain steps plainly and do the Git work yourself.
+- Usage matters to them: keep investigations focused, don't poll builds or CI in a loop.
+- They judge looks and feel on their own Windows PC and send screenshots. Ask for one when
+  tuning visuals rather than guessing.
+- A message ending in `//simp` wants a very short reply.
+- Commit as `UlfCorpAB` (`356274124+UlfCorpAB@users.noreply.github.com`). They are the only
+  person working on this fork: commit straight to `main` unless asked otherwise.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `apps/dock` | The dock and menu bar (`muelle.exe`): Windows.UI.Composition, Direct2D |
+| `apps/settings` | Settings (`muelle-settings.exe`): Tauri, React UI in `src/`, Rust in `src-tauri/` |
+| `crates/muelle-config` | `config.json` in `%APPDATA%\Muelle`; `sanitized()` migrates and clamps on load |
+| `crates/muelle-core` | Platform-independent layout, magnification, springs |
+| `crates/muelle-shell` | Windows shell integration; `log::line` writes `%LOCALAPPDATA%\Muelle\muelle.log` |
+| `spikes` | Experiments that include dock sources with `#[path]`: keep them compiling too |
+
+## Building and checking locally (Windows)
+
+Needs Rust (stable, MSVC, via rustup), Visual Studio Build Tools with the C++ workload,
+Node 24 and pnpm 11. The Settings app embeds its built front end, so build that first.
+
+```powershell
+cd apps\settings; pnpm install; pnpm build; cd ..\..
+cargo build -p muelle                      # the dock
+# Try it: stop the installed dock first, then run yours
+& "$env:LOCALAPPDATA\Programs\Muelle\muelle.exe" --quit
+.\target\debug\muelle.exe                  # reads the same %APPDATA%\Muelle\config.json
+# Afterwards: --quit it, and start the installed one again
+```
+
+`muelle --restore` gives the Windows taskbar back if a dock dies badly.
+
+Before pushing, what CI runs (`.github/workflows/ci.yml`):
+
+```powershell
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cd apps\settings; pnpm test; pnpm build
+```
+
+## Releasing to the owner's PC
+
+- Every push to `main` runs **Publish update** (`.github/workflows/publish-update.yml`):
+  version `<upstream version>-ulf.<run number>` (e.g. `0.1.28-ulf.4`), installer signed for
+  the updater, signature checked by `scripts/verify_update_signature.py`, GitHub release with
+  `latest.json`. Settings then offers the update (and installs it daily on its own when
+  automatic updates are on). Takes about 7 minutes.
+- Pushes that change only Markdown files do not publish (`paths-ignore`).
+- Other branches run **Test build**: an unsigned installer as a run artifact.
+- The updater points at this fork (`apps/settings/src-tauri/tauri.conf.json`, and `RELEASES`
+  in `src-tauri/src/main.rs`) and trusts only this fork's key. Its private half is in the
+  repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+  (the owner keeps a copy). Never commit key material.
+- Direct link to the newest installer:
+  https://github.com/UlfCorpAB/Muelle/releases/latest/download/Muelle-Setup.exe
+- Official upstream releases no longer reach the owner; merge upstream by hand when asked.
+
+## What this fork has changed so far
+
+1. **Smoother magnification** (`apps/dock/src/app/input.rs` `aim`, `FOCUS_OMEGA` in `app.rs`):
+   the magnification wave follows the pointer through a critically damped spring stepped
+   per display refresh, so icons accelerate and decelerate like macOS. Drawn positions use
+   `focus`; hit testing uses the real `cursor`.
+2. **Updates from this fork** (see above).
+3. **macOS glass themes** for the dock and menu bar:
+   - Settings → Appearance: Theme (Frosted Glass = macOS up to Sequoia, Liquid Glass =
+     Tahoe), Mode (Automatic/Light/Dark), Transparency 0–100% (50 = the macOS look),
+     Corner radius 0–100% (100 = fully round ends; default 60 = 30% of the dock's depth,
+     the same for both glasses).
+   - Config: `appearance` (`frosted`/`liquidGlass`), `appearanceMode`, `transparency`,
+     `dockCornerRadius`. Older themes (auto/light/dark/clear) migrate in
+     `Appearance::migrated`, called from `Config::sanitized`.
+   - Dock side: `apps/dock/src/appearance.rs` (process state → `Look`, which carries
+     `transparency`), `apps/dock/src/scene.rs` (`Theme::new`/`for_bar` hold all the
+     numbers: tints via `at_transparency`, hairlines `outline`/`rim`/`glow`, `frost`,
+     `vibrancy`, `roundness`; `GlassSurface` draws the edge lines), and
+     `apps/dock/src/gfx/vibrancy.rs` (a Direct2D colour-matrix composition effect over the
+     host backdrop: saturation, and partial frost for liquid glass; falls back to the plain
+     backdrop and logs "vibrancia no disponible" if Windows refuses it).
+   - Menus and pop-ups keep the plain blur and their own density, whatever the slider.
+   - The Settings previews (`apps/settings/src/visuals.tsx`, `glassStyle`) mirror the dock's
+     numbers: change both together.
+   - The looks were designed with an offline simulation, never seen on Windows by Claude.
+
+## Open items
+
+- `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never
+  offered it, check the Actions tab and fix the build first.
+- Tune the glass from the owner's screenshots. Knobs: tint alphas in `Theme::new`/`for_bar`
+  (`veil(solid, usual, clear)`), `vibrancy` (saturation %), `frost`, hairline alphas,
+  shadow alpha. If the glass looks grey rather than picking up the wallpaper's colours,
+  the vibrancy effect probably fell back: look for "vibrancia" in `muelle.log`.
+- Magnification feel: `FOCUS_OMEGA` (higher = snappier, lower = floatier) and
+  `HOVER_OMEGA` (entry/exit), both in `apps/dock/src/app.rs`.

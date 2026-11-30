@@ -478,7 +478,8 @@ impl App {
         if self.hovering {
             return Ok(());
         }
-        self.cursor = slot.rect.x + slot.rect.width / 2.0;
+        let along = slot.rect.x + slot.rect.width / 2.0;
+        self.aim(along);
         self.pointed = true;
         self.amount.target = 1.0;
         self.last_frame = Instant::now();

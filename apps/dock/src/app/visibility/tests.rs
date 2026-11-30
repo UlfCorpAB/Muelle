@@ -1,5 +1,5 @@
 //! Regression harness: hidden test-owned HWNDs, no taskbar takeover or settings writes.
-use super::super::{ASSETS_READY, App, HOVER_OMEGA, Press, PreviewOrder};
+use super::super::{ASSETS_READY, App, FOCUS_OMEGA, HOVER_OMEGA, Press, PreviewOrder};
 use crate::{assets::Visuals, gfx::Gfx, thumbnails::Thumbnails};
 use anyhow::Result;
 use muelle_config::Config;
@@ -142,6 +142,7 @@ impl Fixture {
             moments: crate::moments::Moments::default(),
             welcome_tries: 0,
             cursor: 0.0,
+            focus: Spring::at(0.0, FOCUS_OMEGA),
             amount: Spring::at(0.0, HOVER_OMEGA),
             last_frame: Instant::now(),
         };

@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use anyhow::Result;
+use muelle_core::spring::Spring;
 use muelle_shell::{pins::app_exists, taskbar, tracker};
 use windows::Win32::{
     Foundation::{HWND, POINT},
@@ -16,8 +17,8 @@ use windows::Win32::{
 };
 
 use super::{
-    App, DRAG_POLL_MS, DRAG_TIMER, Entry, HIDE_DELAY_MS, HIDE_TIMER, LEAVE_HALO, LEAVE_RECHECK_MS,
-    LEAVE_TIMER, Outside, Press, Role,
+    App, DRAG_POLL_MS, DRAG_TIMER, Entry, FOCUS_OMEGA, HIDE_DELAY_MS, HIDE_TIMER, LEAVE_HALO,
+    LEAVE_RECHECK_MS, LEAVE_TIMER, Outside, Press, Role,
     preferences::{explorer_id, save_settings},
     window_of,
 };
@@ -80,7 +81,7 @@ impl App {
         };
         let (along, _) = stage.to_dock(point);
         if self.update_drag(point) {
-            self.cursor = along;
+            self.aim(along);
             return self.drag_to(point);
         }
         let Some(stage) = &self.stage else {
@@ -111,7 +112,7 @@ impl App {
             return self.on_mouse_leave();
         }
 
-        self.cursor = along;
+        self.aim(along);
         let amount = if over_weather { 0.0 } else { 1.0 };
         if !self.hovering || self.amount.target != amount || self.slide.target != 0.0 {
             // Every part of the reveal strip opens the Dock. The weather tail
@@ -133,6 +134,25 @@ impl App {
         self.render()?;
         self.aim_preview();
         Ok(())
+    }
+
+    /// The pointer is at `along` on the dock. The magnification eases after
+    /// it through a spring, so the icons speed up and slow down with the
+    /// hand instead of jumping with each mouse message; the animation loop
+    /// then draws it once per display refresh. A dock at rest has nothing
+    /// to glide from, so its wave starts right under the pointer.
+    pub(super) fn aim(&mut self, along: f32) {
+        self.cursor = along;
+        if self.amount.value == 0.0 {
+            self.focus = Spring::at(along, FOCUS_OMEGA);
+            return;
+        }
+        if !self.is_animating() {
+            // The loop has been asleep: its first step must not count the
+            // idle time, or the spring would jump straight to the pointer.
+            self.last_frame = Instant::now();
+        }
+        self.focus.target = along;
     }
 
     pub(super) fn track_leave(&self) -> Result<()> {

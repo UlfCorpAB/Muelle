@@ -50,9 +50,9 @@ use crate::{assets::Visuals, drop::DropTarget, gfx::Gfx, strings, thumbnails::Th
 
 use super::{
     APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
-    FOREGROUND_HOOK, HOVER_OMEGA, LAST_FRONT, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK, MAIN_WINDOW,
-    MAX_SNAPSHOTS, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside, PINS_CHANGED, PreviewOrder, SHELL_HOOK,
-    SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS, TASKBAR_MAX_ATTEMPTS,
+    FOCUS_OMEGA, FOREGROUND_HOOK, HOVER_OMEGA, LAST_FRONT, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK,
+    MAIN_WINDOW, MAX_SNAPSHOTS, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside, PINS_CHANGED, PreviewOrder,
+    SHELL_HOOK, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS, TASKBAR_MAX_ATTEMPTS,
     TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, UPDATE_AFTER_START, UPDATE_EVERY,
     UPDATE_RETRY, UPDATE_TIMER, WINDOW_CLASS,
     events::{on_win_event, wndproc},
@@ -300,6 +300,7 @@ pub fn run() -> Result<()> {
             moments: crate::moments::Moments::default(),
             welcome_tries: 0,
             cursor: 0.0,
+            focus: Spring::at(0.0, FOCUS_OMEGA),
             amount: Spring::at(0.0, HOVER_OMEGA),
             last_frame: Instant::now(),
         };
@@ -545,6 +546,7 @@ impl App {
             unsafe { SetTimer(Some(self.input), SYNC_TIMER, SYNC_DELAY_MS, None) };
         }
         let dt = now.duration_since(self.last_frame).as_secs_f32();
+        self.focus.step(dt);
         self.amount.step(dt);
         self.slide.step(dt);
         self.last_frame = now;
@@ -622,7 +624,8 @@ impl App {
     }
 
     pub(super) fn is_animating(&self) -> bool {
-        !self.amount.is_settled()
+        !self.focus.is_settled()
+            || !self.amount.is_settled()
             || !self.slide.is_settled()
             || self
                 .stage

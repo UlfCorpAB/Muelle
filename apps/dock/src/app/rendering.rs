@@ -413,7 +413,7 @@ impl App {
             {
                 return None;
             }
-            let state = magnify(&dock, self.cursor, self.amount.value, &magnifier);
+            let state = magnify(&dock, self.focus.value, self.amount.value, &magnifier);
             let offsets: Vec<f32> = key
                 .entries
                 .iter()
@@ -572,7 +572,7 @@ impl App {
         };
         let mut state = magnify(
             &stage.layout,
-            self.cursor,
+            self.focus.value,
             self.amount.value,
             &stage.magnifier,
         );

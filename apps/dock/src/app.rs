@@ -157,6 +157,12 @@ const TASKBAR_PREFS_CHANGED: u32 = WM_APP + 10;
 const RANGE_IN_ICONS: f32 = 3.0;
 /// Speed of magnification entry and exit (about 200 ms).
 const HOVER_OMEGA: f32 = 28.0;
+/// How closely the magnification follows the pointer along the dock. The
+/// wave trails a moving pointer by about `2 / omega` seconds (50 ms here) and
+/// comes to rest about 130 ms after it stops, so the icons speed up and slow
+/// down with the hand as on macOS instead of jumping with each mouse message.
+/// Higher is tighter; lower is floatier.
+const FOCUS_OMEGA: f32 = 40.0;
 /// Bounce height as a fraction of the icon size.
 const BOUNCE_HEIGHT: f32 = 0.5;
 const LAUNCH_BOUNCE_LIMIT: f32 = 10.0;
@@ -802,8 +808,13 @@ pub(crate) struct App {
     moments: crate::moments::Moments,
     /// Welcome attempts left while the mascot cannot come out.
     welcome_tries: u8,
-    /// Horizontal cursor position relative to the resting dock.
+    /// Horizontal cursor position relative to the resting dock: where the
+    /// pointer is, for hit testing.
     cursor: f32,
+    /// Center of the magnification wave: eases toward `cursor` (see
+    /// `FOCUS_OMEGA`). Everything drawn, and every lookup of where an icon
+    /// is drawn, uses this; what the pointer is over uses `cursor`.
+    focus: Spring,
     /// 0 = resting, 1 = full magnification.
     amount: Spring,
     last_frame: Instant,

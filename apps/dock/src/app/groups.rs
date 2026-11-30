@@ -36,7 +36,7 @@ impl App {
         };
         let state = magnify(
             &stage.layout,
-            self.cursor,
+            self.focus.value,
             self.amount.value,
             &stage.magnifier,
         );
@@ -155,8 +155,8 @@ impl App {
             from_group: true,
         });
         self.refresh()?;
-        if let Some(stage) = &self.stage {
-            self.cursor = stage.to_dock(point).0;
+        if let Some(along) = self.stage.as_ref().map(|stage| stage.to_dock(point).0) {
+            self.aim(along);
         }
         // SAFETY: Capture keeps mouse input while dragging outside the dock.
         unsafe {

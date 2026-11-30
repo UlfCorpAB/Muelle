@@ -84,7 +84,7 @@ impl App {
 
         let state = magnify(
             &stage.layout,
-            self.cursor,
+            self.focus.value,
             self.amount.value,
             &stage.magnifier,
         );
@@ -169,7 +169,8 @@ impl App {
         let Some(stage) = &self.stage else {
             return Ok(());
         };
-        self.cursor = stage.to_dock(point).0;
+        let along = stage.to_dock(point).0;
+        self.aim(along);
         if !self.hovering {
             self.hovering = true;
             self.amount.target = 1.0;
@@ -195,7 +196,7 @@ impl App {
         };
         let state = magnify(
             &stage.layout,
-            self.cursor,
+            self.focus.value,
             self.amount.value,
             &stage.magnifier,
         );

@@ -109,7 +109,7 @@ impl App {
         };
         let state = magnify(
             &stage.layout,
-            self.cursor,
+            self.focus.value,
             self.amount.value,
             &stage.magnifier,
         );

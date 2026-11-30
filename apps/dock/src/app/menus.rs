@@ -204,7 +204,7 @@ impl App {
         let stage = self.stage.as_ref()?;
         let state = magnify(
             &stage.layout,
-            self.cursor,
+            self.focus.value,
             self.amount.value,
             &stage.magnifier,
         );
@@ -255,7 +255,7 @@ impl App {
         };
         let state = magnify(
             &stage.layout,
-            self.cursor,
+            self.focus.value,
             self.amount.value,
             &stage.magnifier,
         );

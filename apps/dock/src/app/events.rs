@@ -212,6 +212,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                 MirrorEvent::ProgressTick => bar.progress_tick(&gfx)?,
                 MirrorEvent::Dismiss => bar.dismiss_island(&gfx)?,
                 MirrorEvent::FinishPanelClose => bar.finish_panel_close(&gfx)?,
+                MirrorEvent::LeaveGraceOver => bar.leave_grace_over(&gfx)?,
             }
             Ok(None)
         })?;
@@ -476,6 +477,13 @@ pub fn menu_bar_finish_hide(completed_epoch: Option<usize>) {
 pub fn menu_bar_finish_panel_close() {
     with_app("barra superior", |app| match &mut app.menubar {
         Some(bar) => bar.finish_panel_close(&app.gfx),
+        None => Ok(()),
+    });
+}
+
+pub fn menu_bar_leave_grace_over() {
+    with_app("barra superior", |app| match &mut app.menubar {
+        Some(bar) => bar.leave_grace_over(&app.gfx),
         None => Ok(()),
     });
 }

@@ -101,6 +101,9 @@ cd apps\settings; pnpm test; pnpm build
      and shrinks back on close (`dismiss_island` → `PANEL_CLOSE_TIMER` →
      `finish_panel_close`). Everything runs on the compositor; a rebuild mid-animation
      carries it on via `SetProgress`. Bottom corners 30 px (`NOTCH_PANEL_RADIUS`).
+     The pointer leaving an open panel waits `LEAVE_GRACE_MS` (2 s, `leave_island` /
+     `return_to_island`), then it drifts shut slowly (`NotchMotion::Drift`, 900 ms);
+     clicks and Escape still close briskly (`NotchMotion::Close`).
    - Panel material: `Config::menu_bar_island_material` (`black` default, `frosted`);
      frosted melts from the notch's black into glass (`NotchShape::veil`).
    - Player layout as on iOS (`draw_player`, `PLAYER_*` constants): rounded-square art

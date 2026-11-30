@@ -138,8 +138,35 @@ const PANEL_POP_START_HEIGHT: f32 = 0.2;
 /// panels and shrinks back, like the iPhone's Dynamic Island (`NotchShape`).
 const NOTCH_OPEN_MS: u32 = 560;
 const NOTCH_CLOSE_MS: u32 = 300;
+/// The pointer wandering off an open panel: it waits this long for the
+/// pointer to come back, then drifts shut slowly (`NOTCH_DRIFT_MS`), unlike
+/// the brisk close of a click.
+const LEAVE_GRACE_MS: u32 = 2_000;
+const LEAVE_GRACE_TIMER: usize = 9;
+const NOTCH_DRIFT_MS: u32 = 900;
 /// Ends a notch closing: the panel then goes for real.
 const PANEL_CLOSE_TIMER: usize = 8;
+
+/// How the notch moves between itself and a panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NotchMotion {
+    /// Clicked open: grows out with a little overshoot.
+    Open,
+    /// Clicked shut: settles back briskly.
+    Close,
+    /// Left alone: sinks back slowly, the height first, then the width.
+    Drift,
+}
+
+impl NotchMotion {
+    fn ms(self) -> u32 {
+        match self {
+            NotchMotion::Open => NOTCH_OPEN_MS,
+            NotchMotion::Close => NOTCH_CLOSE_MS,
+            NotchMotion::Drift => NOTCH_DRIFT_MS,
+        }
+    }
+}
 /// The bottom corners of a panel the notch has grown into: round, as the
 /// iPhone's expanded Dynamic Island.
 const NOTCH_PANEL_RADIUS: f32 = 30.0;
@@ -742,8 +769,11 @@ pub struct MenuBar {
     /// track details, artwork) picks the animation up where it was, rather
     /// than showing the panel at once.
     panel_popping: Option<(Island, Instant)>,
-    /// The notch shrinking back since then; the panel stays until it ends.
-    panel_closing: Option<Instant>,
+    /// The notch shrinking back since then, and how; the panel stays until
+    /// it ends.
+    panel_closing: Option<(Instant, NotchMotion)>,
+    /// The pointer has left the open panel and `LEAVE_GRACE_TIMER` runs.
+    leave_grace: bool,
     /// The open panel's notch shape from the last build, to close it.
     morph: Option<Morph>,
     /// Over the open player's artwork and title, where the wheel switches
@@ -843,6 +873,7 @@ pub enum MirrorEvent {
     CheckPointer,
     FinishHide(Option<usize>),
     FinishPanelClose,
+    LeaveGraceOver,
     Scroll(POINT, i16),
     VolumeFlush,
     ProgressTick,
@@ -890,6 +921,7 @@ unsafe extern "system" fn mirror_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         WM_TIMER if w.0 == POINTER_TIMER => MirrorEvent::CheckPointer,
         WM_TIMER if w.0 == HIDE_ANIMATION_TIMER => MirrorEvent::FinishHide(None),
         WM_TIMER if w.0 == PANEL_CLOSE_TIMER => MirrorEvent::FinishPanelClose,
+        WM_TIMER if w.0 == LEAVE_GRACE_TIMER => MirrorEvent::LeaveGraceOver,
         WM_TIMER if w.0 == VOLUME_TIMER => MirrorEvent::VolumeFlush,
         WM_TIMER if w.0 == PROGRESS_TIMER => MirrorEvent::ProgressTick,
         HIDE_ANIMATION_DONE => MirrorEvent::FinishHide(Some(w.0)),
@@ -990,6 +1022,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         }
         WM_TIMER if w.0 == HIDE_ANIMATION_TIMER => app::menu_bar_finish_hide(None),
         WM_TIMER if w.0 == PANEL_CLOSE_TIMER => app::menu_bar_finish_panel_close(),
+        WM_TIMER if w.0 == LEAVE_GRACE_TIMER => app::menu_bar_leave_grace_over(),
         HIDE_ANIMATION_DONE => app::menu_bar_finish_hide(Some(w.0)),
         DISMISS_ISLAND => app::menu_bar_dismiss_island(),
         REGISTRY_CHANGED => app::menu_bar_registry_changed(),
@@ -1597,6 +1630,7 @@ impl MenuBar {
             panel_pop: false,
             panel_popping: None,
             panel_closing: None,
+            leave_grace: false,
             morph: None,
             player_switch_area: None,
             player_motion: PlayerMotion::default(),
@@ -2333,9 +2367,20 @@ impl MenuBar {
             && x < self.panel_span.right
             && point.y >= self.bounds.bottom
             && point.y < hit_zones(self.hwnd.0 as isize).panel_bottom;
+        if within_panel {
+            self.return_to_island();
+        }
         if (within_bar || within_panel) && self.hide_until.is_some() {
             self.hover(gfx, true)?;
         } else if !within_bar && !within_panel {
+            if self.panel_closing.is_some() {
+                return Ok(()); // The bar can go once the notch has closed.
+            }
+            if self.panel.is_some_and(|panel| panel != Island::Volume) {
+                // A moment to come back before the panel drifts shut.
+                self.leave_island();
+                return Ok(());
+            }
             self.hover(gfx, false)?;
         }
         Ok(())
@@ -2362,12 +2407,57 @@ impl MenuBar {
             self.island_row_span()
         };
         if self.panel.is_some() && (x < span.left || x >= span.right) {
-            self.dismiss_island(gfx)?;
+            if self.panel == Some(Island::Volume) {
+                self.dismiss_island(gfx)?;
+            } else {
+                self.leave_island();
+            }
+        } else {
+            self.return_to_island();
         }
         self.hover(gfx, true)
     }
 
     pub fn dismiss_island(&mut self, gfx: &Gfx) -> Result<()> {
+        self.close_island(gfx, NotchMotion::Close)
+    }
+
+    /// The pointer has wandered off the open panel: rather than closing at
+    /// once, it gives the pointer `LEAVE_GRACE_MS` to come back.
+    fn leave_island(&mut self) {
+        if self.leave_grace || self.panel_closing.is_some() || self.panel.is_none() {
+            return;
+        }
+        self.leave_grace = true;
+        // SAFETY: A timer on our own live window.
+        unsafe { SetTimer(Some(self.hwnd), LEAVE_GRACE_TIMER, LEAVE_GRACE_MS, None) };
+    }
+
+    /// The pointer is back on the panel in time: it stays open.
+    fn return_to_island(&mut self) {
+        if std::mem::take(&mut self.leave_grace) {
+            // SAFETY: Our own window's timer; harmless if it is not set.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), LEAVE_GRACE_TIMER);
+            }
+        }
+    }
+
+    /// The pointer stayed away: the panel drifts shut.
+    pub fn leave_grace_over(&mut self, gfx: &Gfx) -> Result<()> {
+        if !self.leave_grace {
+            return Ok(()); // A late timer after the pointer came back.
+        }
+        self.return_to_island();
+        // A drag or seek still running keeps it open; the next leave retries.
+        if self.volume_drag.is_some() || self.seeking() {
+            return Ok(());
+        }
+        self.close_island(gfx, NotchMotion::Drift)
+    }
+
+    fn close_island(&mut self, gfx: &Gfx, motion: NotchMotion) -> Result<()> {
+        self.return_to_island();
         if self.panel_closing.is_some() {
             return Ok(()); // Already shrinking back into the notch.
         }
@@ -2386,25 +2476,30 @@ impl MenuBar {
         {
             // The notch shrinks back first; the timer then closes the panel.
             self.panel_popping = None;
-            self.panel_closing = Some(Instant::now());
+            self.panel_closing = Some((Instant::now(), motion));
             let started = (|| -> Result<()> {
                 morph
                     .shape
-                    .animate(&gfx.compositor, morph.notch, false, 0.0)?;
+                    .animate(&gfx.compositor, morph.notch, motion, 0.0)?;
                 if let Some(capsule) = &morph.capsule {
-                    fade_out(&gfx.compositor, capsule, 0.0)?;
+                    fade_out(&gfx.compositor, capsule, motion.ms(), 0.0)?;
                 }
                 Ok(())
             })();
             // SAFETY: A timer on our own live window.
-            unsafe { SetTimer(Some(self.hwnd), PANEL_CLOSE_TIMER, NOTCH_CLOSE_MS, None) };
+            unsafe { SetTimer(Some(self.hwnd), PANEL_CLOSE_TIMER, motion.ms(), None) };
             if started.is_ok() {
                 return Ok(());
             }
             self.cancel_panel_close();
         }
         self.panel = None;
-        self.refresh(gfx)
+        self.refresh(gfx)?;
+        if motion == NotchMotion::Drift {
+            // The pointer is away: an auto-hiding bar can go now too.
+            self.check_pointer(gfx)?;
+        }
+        Ok(())
     }
 
     /// Where the island takes the pointer in the bar's row: the notch, and
@@ -2425,6 +2520,8 @@ impl MenuBar {
         if self.cancel_panel_close() {
             self.panel = None;
             self.refresh(gfx)?;
+            // Closed while the pointer is away: an auto-hiding bar goes now.
+            self.check_pointer(gfx)?;
         }
         Ok(())
     }
@@ -4025,17 +4122,17 @@ impl MenuBar {
                 now.duration_since(since).as_secs_f32() * 1000.0 / ms as f32
             };
             if let Some(shape) = shape {
-                if let Some(since) = self.panel_closing {
+                if let Some((since, motion)) = self.panel_closing {
                     // A rebuild while it closes carries the closing on.
-                    let done = progress(since, NOTCH_CLOSE_MS).min(1.0);
-                    shape.animate(c, notch, false, done)?;
+                    let done = progress(since, motion.ms()).min(1.0);
+                    shape.animate(c, notch, motion, done)?;
                     if let Some((bubble, _)) = &capsule {
-                        fade_out(c, bubble, done)?;
+                        fade_out(c, bubble, motion.ms(), done)?;
                     }
                 } else if let Some((popping, since)) = self.panel_popping {
                     let done = progress(since, NOTCH_OPEN_MS);
                     if popping == kind && done < 1.0 {
-                        shape.animate(c, notch, true, done)?;
+                        shape.animate(c, notch, NotchMotion::Open, done)?;
                         if let Some((bubble, center)) = &capsule {
                             pop_panel(c, bubble, *center, 1.0, done)?;
                         }
@@ -6249,15 +6346,12 @@ impl NotchShape {
         &self,
         c: &Compositor,
         notch: NotchBody,
-        opening: bool,
+        motion: NotchMotion,
         progress: f32,
     ) -> Result<()> {
         const STEPS: u32 = 48;
-        let ms = if opening {
-            NOTCH_OPEN_MS
-        } else {
-            NOTCH_CLOSE_MS
-        };
+        let opening = motion == NotchMotion::Open;
+        let ms = motion.ms();
         let seconds = ms as f32 / 1000.0;
         let from_left = notch.left - self.left;
         let linear = c.CreateLinearEasingFunction()?;
@@ -6271,10 +6365,14 @@ impl NotchShape {
             let t = at * seconds;
             let (across, down) = if step == STEPS {
                 if opening { (1.0, 1.0) } else { (0.0, 0.0) }
-            } else if opening {
-                (spring(t, 0.6, 20.0), spring(t - 0.04, 0.68, 17.0))
             } else {
-                (1.0 - settle(t, 26.0), 1.0 - settle(t, 30.0))
+                match motion {
+                    NotchMotion::Open => (spring(t, 0.6, 20.0), spring(t - 0.04, 0.68, 17.0)),
+                    NotchMotion::Close => (1.0 - settle(t, 26.0), 1.0 - settle(t, 30.0)),
+                    // Unhurried: the panel lifts away, and the width eases
+                    // in a beat behind it.
+                    NotchMotion::Drift => (1.0 - settle(t - 0.1, 9.0), 1.0 - settle(t, 11.0)),
+                }
             };
             let width = notch.width + (self.width - notch.width) * across;
             let height = notch.height + (self.height - notch.height) * down;
@@ -6419,10 +6517,10 @@ fn settle(t: f32, omega: f32) -> f32 {
 }
 
 /// Fades a visual out over the first part of a notch closing.
-fn fade_out(c: &Compositor, visual: &ContainerVisual, progress: f32) -> Result<()> {
+fn fade_out(c: &Compositor, visual: &ContainerVisual, ms: u32, progress: f32) -> Result<()> {
     let fade = c.CreateScalarKeyFrameAnimation()?;
     fade.SetDuration(TimeSpan {
-        Duration: i64::from(NOTCH_CLOSE_MS) * 10_000,
+        Duration: i64::from(ms) * 10_000,
     })?;
     fade.InsertKeyFrame(0.0, 1.0)?;
     fade.InsertKeyFrameWithEasingFunction(0.4, 0.0, &c.CreateLinearEasingFunction()?)?;

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type Language = "auto" | "es" | "en" | "fr" | "zh" | "hi" | "ar" | "bn" | "pt";
 export type IslandStyle = "notch" | "bubble";
+export type IslandMaterial = "black" | "frosted";
 export type GenieSpeed = "normal" | "fast" | "faster";
 export type MascotCharacter = "crab" | "cat" | "fox" | "capybara" | "mochi" | "girl";
 export type DockPosition = "left" | "bottom" | "right";
@@ -51,6 +52,10 @@ export interface Config {
   aiUsage: boolean;
   menuBarMusic: boolean;
   menuBarIslandStyle: IslandStyle;
+  /** The notch's panels: black (default) or frosted glass. */
+  menuBarIslandMaterial?: IslandMaterial;
+  /** Audio outputs (Windows endpoint ids) left out of the player's output menu. */
+  menuBarHiddenOutputs?: string[];
   /** A bell at the right end of the menu bar that opens the notification center. */
   menuBarNotifications: boolean;
   /** What the clock opens (an app, shortcut or URI); null for the notification center. */
@@ -113,6 +118,14 @@ export const loadWindowsPreferences = () =>
   windowsPreferencesRequest ??= invoke<WindowsPreferences>("windows_preferences")
     .finally(() => { windowsPreferencesRequest = undefined; });
 export const openAnimationSettings = () => invoke<void>("open_animation_settings");
+/** A speaker or headphones Windows can play to now. */
+export interface AudioOutput {
+  id: string;
+  name: string;
+  /** Sound plays here now. */
+  default: boolean;
+}
+export const loadAudioOutputs = () => invoke<AudioOutput[]>("audio_outputs");
 export const setAutostart = (enabled: boolean) => invoke<void>("set_autostart", { enabled });
 /** The folder the user picks, or null if they cancel. */
 export const pickFolder = (current: string | null) =>

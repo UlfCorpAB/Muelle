@@ -19,7 +19,7 @@
 use anyhow::Result;
 #[path = "menubar/keyboard.rs"]
 mod keyboard;
-use muelle_config::{IslandStyle, Language};
+use muelle_config::{IslandMaterial, IslandStyle, Language};
 use muelle_shell::{
     accessories::{Kind as AccessoryKind, Snapshot as AccessorySnapshot},
     appbar::{AppBar, Edge},
@@ -40,9 +40,11 @@ use windows::{
     UI::{
         Color,
         Composition::{
-            CompositionBatchTypes, CompositionBrush, CompositionRoundedRectangleGeometry,
-            CompositionScopedBatch, CompositionSurfaceBrush, Compositor, ContainerVisual,
-            Desktop::DesktopWindowTarget, ShapeVisual, SpriteVisual, VisualCollection,
+            AnimationIterationBehavior, CompositionAnimation, CompositionBatchTypes,
+            CompositionBrush, CompositionObject, CompositionRoundedRectangleGeometry,
+            CompositionScopedBatch, CompositionStretch, CompositionSurfaceBrush, Compositor,
+            ContainerVisual, Desktop::DesktopWindowTarget, ShapeVisual, SpriteVisual,
+            VisualCollection,
         },
     },
     Win32::{
@@ -67,7 +69,7 @@ use windows::{
             WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         },
     },
-    core::{BOOL, Interface, h, w},
+    core::{BOOL, HSTRING, Interface, h, w},
 };
 use windows_numerics::{Vector2, Vector3};
 
@@ -75,7 +77,7 @@ use crate::{
     accessories, app,
     appearance::{self, Material},
     bluetooth, edge_watch,
-    gfx::{Gfx, Ink, LabelBrush},
+    gfx::{Gfx, Ink, LabelBrush, MediaSymbol},
     mascot,
     media::{self, Control as MediaControl, Track},
     scene::Theme,
@@ -124,6 +126,69 @@ const POINTER_CHECK_MS: u32 = 100;
 const HIDE_ANIMATION_TIMER: usize = 3;
 const REVEAL_MS: u32 = 180;
 const HIDE_MS: u32 = 130;
+/// An island panel growing out of the notch when clicked open, like the
+/// iPhone's Dynamic Island. Run by the compositor: no redraws per frame.
+const PANEL_POP_MS: u32 = 420;
+/// The fade finishes early in the pop, so the content is solid while it
+/// settles.
+const PANEL_POP_FADE: f32 = 0.35;
+/// How tall the panel starts, as a share of its own height.
+const PANEL_POP_START_HEIGHT: f32 = 0.2;
+/// With the notch style, the notch itself grows into the Music and AI Usage
+/// panels and shrinks back, like the iPhone's Dynamic Island (`NotchShape`).
+const NOTCH_OPEN_MS: u32 = 560;
+const NOTCH_CLOSE_MS: u32 = 300;
+/// Ends a notch closing: the panel then goes for real.
+const PANEL_CLOSE_TIMER: usize = 8;
+/// The bottom corners of a panel the notch has grown into: round, as the
+/// iPhone's expanded Dynamic Island.
+const NOTCH_PANEL_RADIUS: f32 = 30.0;
+/// The player's layout, in logical pixels (see `draw_player`): the margin
+/// on every side, the artwork's size, and where the timeline and controls
+/// rows are centred below the artwork.
+const PLAYER_MARGIN: f32 = 20.0;
+const PLAYER_TOP: f32 = 18.0;
+const PLAYER_ART: f32 = 60.0;
+const PLAYER_TIMELINE: f32 = 22.0;
+const PLAYER_CONTROLS: f32 = 62.0;
+const PROGRESS_THICKNESS: f32 = 6.0;
+/// Text longer than this scrolls in pieces no wider (logical pixels).
+const MARQUEE_MAX: f32 = 1600.0;
+/// Segoe Fluent Icons' "Speakers", for the output menu.
+const OUTPUT_GLYPH: char = '\u{E7F5}';
+/// The player's height, as the music panel's (`Look::panel_content_height`).
+const PLAYER_HEIGHT: f32 = 174.0;
+/// The player's small movements (see `PlayerMotion`), in milliseconds, and
+/// how far (logical pixels) a player slides when switching apps.
+const PLAY_MORPH_MS: u32 = 280;
+const BUMP_MS: u32 = 320;
+const WAVE_SETTLE_MS: u32 = 320;
+const SLIDE_OUT_MS: u32 = 140;
+const SLIDE_IN_MS: u32 = 240;
+const SLIDE_DISTANCE: f32 = 28.0;
+const DOT_SLIP_MS: u32 = 260;
+/// The pointer's row in the output menu: a soft wash, as macOS menus have.
+const OUTPUT_HOVER_FADE_MS: u32 = 90;
+/// The output menu under the player (logical pixels): its gap below the
+/// player, width, corner radius, padding, row height, the separator above
+/// Sound settings, and how long it takes to grow in.
+const OUTPUT_MENU_GAP: f32 = 8.0;
+const OUTPUT_MENU_WIDTH: f32 = 260.0;
+const OUTPUT_MENU_RADIUS: f32 = 16.0;
+const OUTPUT_MENU_PADDING: f32 = 6.0;
+const OUTPUT_MENU_ROW: f32 = 32.0;
+const OUTPUT_MENU_SEPARATOR: f32 = 9.0;
+const OUTPUT_MENU_OPEN_MS: u32 = 180;
+
+/// The output menu's height for `outputs` rows, Sound settings included.
+fn output_menu_height(outputs: usize) -> f32 {
+    let separator = if outputs > 0 {
+        OUTPUT_MENU_SEPARATOR
+    } else {
+        0.0
+    };
+    2.0 * OUTPUT_MENU_PADDING + (outputs + 1) as f32 * OUTPUT_MENU_ROW + separator
+}
 // Recovery only; normal completion comes from the compositor, not this timer.
 const HIDE_FALLBACK_MS: u32 = HIDE_MS + 250;
 const HIDE_ANIMATION_DONE: u32 = WM_APP + 29;
@@ -266,6 +331,8 @@ enum Action {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MenuBarWidgets {
     pub island_style: IslandStyle,
+    /// What the notch grows into: black or frosted glass.
+    pub island_material: IslandMaterial,
     /// The notification bell at the right end (`Config::menu_bar_notifications`).
     pub notifications: bool,
     /// CPU, memory and network speed (`Config::menu_bar_system_monitor`).
@@ -276,6 +343,7 @@ impl Default for MenuBarWidgets {
     fn default() -> Self {
         Self {
             island_style: IslandStyle::Notch,
+            island_material: IslandMaterial::Black,
             notifications: false,
             system_monitor: false,
         }
@@ -327,6 +395,9 @@ struct Look {
     panel: Option<Island>,
     usage_refreshing: bool,
     track: Option<Track>,
+    /// The player's output menu while open: each output's name and
+    /// whether sound plays there now.
+    outputs: Option<Vec<(String, bool)>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -356,7 +427,9 @@ impl Look {
     }
     fn panel_content_height(&self) -> f32 {
         match self.panel {
-            Some(Island::Music | Island::Volume) => 180.0,
+            // Even margins: as much under the controls as above the artwork.
+            Some(Island::Music) => 174.0,
+            Some(Island::Volume) => 180.0,
             Some(Island::Usage) => {
                 74.0 + Provider::ALL
                     .into_iter()
@@ -366,6 +439,16 @@ impl Look {
             }
             None => 0.0,
         }
+    }
+
+    /// How far below the bar the open panel reaches, with the output menu
+    /// hanging under the player when it is open.
+    fn panel_extent(&self) -> f32 {
+        let menu = match (&self.outputs, self.panel) {
+            (Some(rows), Some(Island::Music)) => OUTPUT_MENU_GAP + output_menu_height(rows.len()),
+            _ => 0.0,
+        };
+        self.panel_height() + menu
     }
 
     fn panel_height(&self) -> f32 {
@@ -451,6 +534,10 @@ enum IslandAction {
     Mute,
     Refresh,
     ScrollUsage(i8),
+    /// The player's output button: opens or closes its menu.
+    Output,
+    /// A row of the output menu (`u8::MAX`: Sound settings).
+    ChooseOutput(u8),
 }
 
 #[derive(Clone, Copy)]
@@ -501,17 +588,28 @@ struct ProgressControls {
     geometry: IslandGeometry,
     width: f32,
     elapsed_seconds: Option<u64>,
+    /// Seconds left, shown as "−0:15" at the right end.
     total_seconds: Option<u64>,
+    /// The row's centre, the bar's thickness, and where the time left ends.
+    row: f32,
+    thickness: f32,
+    right_edge: f32,
 }
 
 impl ProgressControls {
     fn paint(&mut self, gfx: &Gfx, timeline: media::Timeline, now: Instant) -> Result<()> {
         let position = timeline.position_at(now);
-        let px = |v| self.geometry.px(v);
-        let filled = self.width * (position.as_secs_f64() / timeline.duration.as_secs_f64()) as f32;
-        self.fill.SetSize(Vector2::new(filled, px(4.0)))?;
+        let filled = (self.width
+            * (position.as_secs_f64() / timeline.duration.as_secs_f64()) as f32)
+            .clamp(0.0, self.width);
+        let round = self.thickness / 2.0;
+        self.fill.SetSize(Vector2::new(filled, self.thickness))?;
         self.fill
-            .SetCornerRadius(Vector2::new(px(2.0).min(filled / 2.0), px(2.0)))?;
+            .SetCornerRadius(Vector2::new(round.min(filled / 2.0), round))?;
+        let left = timeline
+            .duration
+            .as_secs()
+            .saturating_sub(position.as_secs());
         for (visual, cached, seconds, right) in [
             (
                 &self.elapsed,
@@ -519,29 +617,24 @@ impl ProgressControls {
                 position.as_secs(),
                 false,
             ),
-            (
-                &self.total,
-                &mut self.total_seconds,
-                timeline.duration.as_secs(),
-                true,
-            ),
+            (&self.total, &mut self.total_seconds, left, true),
         ] {
             if *cached == Some(seconds) {
                 continue;
             }
-            let label = gfx.text_brush_sized(
-                &media_time(seconds),
-                self.geometry.scale,
-                10.0,
-                false,
-                self.geometry.ink(),
-            )?;
+            let text = if right {
+                format!("\u{2212}{}", media_time(seconds))
+            } else {
+                media_time(seconds)
+            };
+            let label =
+                gfx.text_brush_sized(&text, self.geometry.scale, 11.0, false, self.geometry.ink())?;
             visual.SetBrush(&label.brush.cast::<CompositionBrush>()?)?;
             visual.SetSize(Vector2::new(label.width, label.height))?;
             if right {
                 visual.SetOffset(Vector3::new(
-                    px(26.0) + self.width - label.width,
-                    px(148.0),
+                    (self.right_edge - label.width).round(),
+                    (self.row - label.height / 2.0).round(),
                     0.0,
                 ))?;
             }
@@ -642,6 +735,26 @@ pub struct MenuBar {
     hide_until: Option<Instant>,
     animation_epoch: usize,
     exit_animation: Option<ExitAnimation>,
+    /// A click just opened an island panel: the next build animates it out
+    /// of the notch. Other rebuilds (content updates) show it as it is.
+    panel_pop: bool,
+    /// The panel popping open and since when. A rebuild while it pops (new
+    /// track details, artwork) picks the animation up where it was, rather
+    /// than showing the panel at once.
+    panel_popping: Option<(Island, Instant)>,
+    /// The notch shrinking back since then; the panel stays until it ends.
+    panel_closing: Option<Instant>,
+    /// The open panel's notch shape from the last build, to close it.
+    morph: Option<Morph>,
+    /// Over the open player's artwork and title, where the wheel switches
+    /// between apps playing (left, top, right, bottom in window pixels).
+    player_switch_area: Option<(f32, f32, f32, f32)>,
+    player_motion: PlayerMotion,
+    /// The player's output menu while open (the outputs it offers), and
+    /// when it opened, to carry its entrance across a rebuild.
+    output_menu: Option<Vec<muelle_shell::audio_outputs::Output>>,
+    output_menu_opened: Option<Instant>,
+    output_hover: Option<OutputHover>,
     /// Where the full bar goes on screen.
     bounds: RECT,
     status: Status,
@@ -729,6 +842,7 @@ pub enum MirrorEvent {
     PointerMoved(f32, f32),
     CheckPointer,
     FinishHide(Option<usize>),
+    FinishPanelClose,
     Scroll(POINT, i16),
     VolumeFlush,
     ProgressTick,
@@ -775,6 +889,7 @@ unsafe extern "system" fn mirror_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         }
         WM_TIMER if w.0 == POINTER_TIMER => MirrorEvent::CheckPointer,
         WM_TIMER if w.0 == HIDE_ANIMATION_TIMER => MirrorEvent::FinishHide(None),
+        WM_TIMER if w.0 == PANEL_CLOSE_TIMER => MirrorEvent::FinishPanelClose,
         WM_TIMER if w.0 == VOLUME_TIMER => MirrorEvent::VolumeFlush,
         WM_TIMER if w.0 == PROGRESS_TIMER => MirrorEvent::ProgressTick,
         HIDE_ANIMATION_DONE => MirrorEvent::FinishHide(Some(w.0)),
@@ -874,6 +989,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             }
         }
         WM_TIMER if w.0 == HIDE_ANIMATION_TIMER => app::menu_bar_finish_hide(None),
+        WM_TIMER if w.0 == PANEL_CLOSE_TIMER => app::menu_bar_finish_panel_close(),
         HIDE_ANIMATION_DONE => app::menu_bar_finish_hide(Some(w.0)),
         DISMISS_ISLAND => app::menu_bar_dismiss_island(),
         REGISTRY_CHANGED => app::menu_bar_registry_changed(),
@@ -1478,6 +1594,15 @@ impl MenuBar {
             hide_until: None,
             animation_epoch: 0,
             exit_animation: None,
+            panel_pop: false,
+            panel_popping: None,
+            panel_closing: None,
+            morph: None,
+            player_switch_area: None,
+            player_motion: PlayerMotion::default(),
+            output_menu: None,
+            output_menu_opened: None,
+            output_hover: None,
             bounds: RECT::default(),
             status: Status {
                 bluetooth_on: false,
@@ -2130,7 +2255,50 @@ impl MenuBar {
         let mut point = POINT::default();
         // SAFETY: Read-only cursor query in the same DPI context as `bounds`.
         unsafe { GetCursorPos(&mut point)? };
+        // Off the output menu's rows now, the highlight goes.
+        self.hover_output(
+            (point.x - self.bounds.left) as f32,
+            (point.y - self.bounds.top) as f32,
+        )?;
         self.pointer_left_at(gfx, point)
+    }
+
+    /// Lights the output menu's row under the pointer, as macOS menus do:
+    /// the soft wash jumps from row to row and fades away off the rows.
+    fn hover_output(&mut self, x: f32, y: f32) -> Result<()> {
+        let Some(hover) = &mut self.output_hover else {
+            return Ok(());
+        };
+        let row = hover.rows.iter().position(|(left, top, right, bottom, _)| {
+            x >= *left && x < *right && y >= *top && y < *bottom
+        });
+        if row == hover.current {
+            return Ok(());
+        }
+        let was_lit = hover.current.is_some();
+        hover.current = row;
+        let c = hover.highlight.Compositor()?;
+        let fade = |to: f32| -> Result<()> {
+            let fade = c.CreateScalarKeyFrameAnimation()?;
+            fade.SetDuration(duration_ms(OUTPUT_HOVER_FADE_MS))?;
+            fade.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+            fade.InsertKeyFrame(1.0, to)?;
+            hover.highlight.StartAnimation(h!("Opacity"), &fade)?;
+            Ok(())
+        };
+        match row {
+            Some(index) => {
+                let offset = hover.highlight.Offset()?;
+                hover
+                    .highlight
+                    .SetOffset(Vector3::new(offset.X, hover.rows[index].4, 0.0))?;
+                if !was_lit {
+                    fade(1.0)?;
+                }
+            }
+            None => fade(0.0)?,
+        }
+        Ok(())
     }
 
     fn pointer_left_at(&mut self, gfx: &Gfx, point: POINT) -> Result<()> {
@@ -2183,6 +2351,7 @@ impl MenuBar {
             self.queue_volume(span, y);
             return self.paint_volume_preview(gfx);
         }
+        self.hover_output(x, y)?;
         let span = if y >= (self.bounds.bottom - self.bounds.top) as f32 {
             self.panel_span
         } else if self.panel == Some(Island::Volume) {
@@ -2190,7 +2359,7 @@ impl MenuBar {
             // the slider, keeps it open; moving along the bar closes it.
             self.volume_row_span
         } else {
-            self.triggers_span
+            self.island_row_span()
         };
         if self.panel.is_some() && (x < span.left || x >= span.right) {
             self.dismiss_island(gfx)?;
@@ -2199,12 +2368,74 @@ impl MenuBar {
     }
 
     pub fn dismiss_island(&mut self, gfx: &Gfx) -> Result<()> {
+        if self.panel_closing.is_some() {
+            return Ok(()); // Already shrinking back into the notch.
+        }
         self.cancel_progress();
         self.release_volume(None)?;
-        if self.panel.take().is_some() {
+        if self.panel.is_none() {
+            return Ok(());
+        }
+        if self.output_menu.take().is_some() {
+            // Its menu goes first, so the notch closes on its own.
+            self.refresh(gfx)?;
+        }
+        if self.visible
+            && system::animations_enabled()
+            && let Some(morph) = &self.morph
+        {
+            // The notch shrinks back first; the timer then closes the panel.
+            self.panel_popping = None;
+            self.panel_closing = Some(Instant::now());
+            let started = (|| -> Result<()> {
+                morph
+                    .shape
+                    .animate(&gfx.compositor, morph.notch, false, 0.0)?;
+                if let Some(capsule) = &morph.capsule {
+                    fade_out(&gfx.compositor, capsule, 0.0)?;
+                }
+                Ok(())
+            })();
+            // SAFETY: A timer on our own live window.
+            unsafe { SetTimer(Some(self.hwnd), PANEL_CLOSE_TIMER, NOTCH_CLOSE_MS, None) };
+            if started.is_ok() {
+                return Ok(());
+            }
+            self.cancel_panel_close();
+        }
+        self.panel = None;
+        self.refresh(gfx)
+    }
+
+    /// Where the island takes the pointer in the bar's row: the notch, and
+    /// the top of a panel the notch has grown into, which covers the bar.
+    fn island_row_span(&self) -> Span {
+        if self.morph.is_some() {
+            Span {
+                left: self.triggers_span.left.min(self.panel_span.left),
+                right: self.triggers_span.right.max(self.panel_span.right),
+            }
+        } else {
+            self.triggers_span
+        }
+    }
+
+    /// The notch has shrunk back: the panel closes for real.
+    pub fn finish_panel_close(&mut self, gfx: &Gfx) -> Result<()> {
+        if self.cancel_panel_close() {
+            self.panel = None;
             self.refresh(gfx)?;
         }
         Ok(())
+    }
+
+    /// Stops a running notch closing, saying whether there was one.
+    fn cancel_panel_close(&mut self) -> bool {
+        // SAFETY: Our own window's timer; harmless if it is not set.
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), PANEL_CLOSE_TIMER);
+        }
+        self.panel_closing.take().is_some()
     }
 
     /// The strip of the screen the bar covers for good, if any: none while it
@@ -2500,15 +2731,36 @@ impl MenuBar {
     }
 
     pub fn click(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
-        if let Some(action) = self
+        let action = self
             .island_hits
             .iter()
             .find(|hit| hit.at(x, y))
-            .map(|hit| hit.action)
+            .map(|hit| hit.action);
+        // With the output menu open, a click anywhere else only closes it.
+        if self.output_menu.is_some()
+            && !matches!(
+                action,
+                Some(IslandAction::Output | IslandAction::ChooseOutput(_))
+            )
         {
+            self.output_menu = None;
+            return self.refresh(gfx);
+        }
+        if let Some(action) = action {
             match action {
                 IslandAction::Toggle(island) => {
-                    self.panel = toggle_panel(self.panel, island);
+                    // A click while it shrinks back opens it again.
+                    let was = if self.cancel_panel_close() {
+                        None
+                    } else {
+                        self.panel
+                    };
+                    if was == Some(island) {
+                        return self.dismiss_island(gfx);
+                    }
+                    self.panel = toggle_panel(was, island);
+                    self.panel_pop =
+                        self.panel.is_some() && self.panel != was && system::animations_enabled();
                     if self.panel.is_some() {
                         let mut track = TRACKMOUSEEVENT {
                             cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -2529,6 +2781,11 @@ impl MenuBar {
                     if matches!(control, MediaControl::Previous | MediaControl::Next) {
                         self.cancel_progress();
                     }
+                    // The control answers the press at once, as on iOS.
+                    self.player_motion.bump = Some((control, Instant::now()));
+                    let scale = self.player_motion.scale;
+                    self.player_motion
+                        .bump_control(&gfx.compositor, control, 0.0, scale)?;
                     if let Some(media) = &self.media
                         && let Some(track) = self.look.as_ref().and_then(|look| look.track.as_ref())
                     {
@@ -2537,13 +2794,31 @@ impl MenuBar {
                     return self.progress_tick(gfx);
                 }
                 IslandAction::Player(id) => {
+                    // Slide towards the dot chosen, as the wheel would.
+                    let track = self.look.as_ref().and_then(|look| look.track.as_ref());
+                    if let Some(track) = track
+                        && track.player != id
+                    {
+                        let place =
+                            |which| track.players.iter().position(|player| player.id == which);
+                        let direction = if place(id) > place(track.player) {
+                            1.0
+                        } else {
+                            -1.0
+                        };
+                        let from = track.player;
+                        self.player_motion.start_slide(direction, from)?;
+                    }
                     self.cancel_progress();
                     if let Some(media) = &self.media {
                         media.select(id);
                     }
                     return Ok(());
                 }
-                IslandAction::Volume(_) | IslandAction::Seek(_) => return Ok(()), // Handled on press/drag.
+                IslandAction::Output => return self.toggle_output_menu(gfx),
+                IslandAction::ChooseOutput(index) => return self.choose_output(gfx, index),
+                // Handled on press/drag.
+                IslandAction::Volume(_) | IslandAction::Seek(_) => return Ok(()),
                 IslandAction::Mute => {
                     if let Some(audio) = &mut self.audio {
                         audio.toggle_mute()?;
@@ -2555,7 +2830,10 @@ impl MenuBar {
                     return Ok(());
                 }
             }
-            self.refresh(gfx)?;
+            let refreshed = self.refresh(gfx);
+            // Only the build for this click may pop; never a later one.
+            self.panel_pop = false;
+            refreshed?;
             if matches!(action, IslandAction::Toggle(Island::Music)) && self.mirror.is_none() {
                 self.focus_music();
             }
@@ -2624,6 +2902,61 @@ impl MenuBar {
         Ok(())
     }
 
+    /// What the open output menu shows, for the look.
+    fn output_rows(&self) -> Option<Vec<(String, bool)>> {
+        self.output_menu.as_ref().map(|outputs| {
+            outputs
+                .iter()
+                .map(|output| (output.name.clone(), output.default))
+                .collect()
+        })
+    }
+
+    /// Opens the output menu under the player, or closes it.
+    fn toggle_output_menu(&mut self, gfx: &Gfx) -> Result<()> {
+        if self.output_menu.take().is_none() {
+            // Read now, so a change in Settings applies at the next open.
+            let hidden = muelle_config::load(&muelle_config::default_path())
+                .ok()
+                .flatten()
+                .map(|config| config.menu_bar_hidden_outputs)
+                .unwrap_or_default();
+            // The one playing now always shows, even if hidden in Settings.
+            self.output_menu = Some(
+                muelle_shell::audio_outputs::list()
+                    .into_iter()
+                    .filter(|output| output.default || !hidden.contains(&output.id))
+                    .collect(),
+            );
+            self.output_menu_opened = Some(Instant::now());
+        }
+        self.refresh(gfx)
+    }
+
+    /// A row of the output menu: an output to play to, or (`u8::MAX`)
+    /// Windows' Sound settings. The menu then closes, as on iOS.
+    fn choose_output(&mut self, gfx: &Gfx, index: u8) -> Result<()> {
+        let chosen = self
+            .output_menu
+            .take()
+            .and_then(|outputs| outputs.into_iter().nth(usize::from(index)));
+        let open_settings = || {
+            let _ = launcher::open("ms-settings:sound");
+        };
+        match chosen {
+            None if index == u8::MAX => open_settings(),
+            Some(output) if !output.default => {
+                if let Err(error) = muelle_shell::audio_outputs::set_default(&output.id) {
+                    // Windows refused (or no longer offers) switching outputs.
+                    muelle_shell::log::line(&format!("cambiar salida de audio: {error}"));
+                    open_settings();
+                }
+            }
+            _ => {}
+        }
+        self.refresh(gfx)
+    }
+
     pub fn input_switcher_anchor(&self, x: f32, y: f32) -> Option<POINT> {
         if y < 0.0 || y >= (self.bounds.bottom - self.bounds.top) as f32 {
             return None;
@@ -2651,6 +2984,7 @@ impl MenuBar {
             return match mirror.source.clone() {
                 Some(mut look) => {
                     look.panel = self.panel;
+                    look.outputs = self.output_rows();
                     self.apply_look(gfx, look)
                 }
                 None => Ok(()),
@@ -2717,6 +3051,7 @@ impl MenuBar {
             panel: self.panel,
             usage_refreshing: self.usage.as_ref().is_some_and(UsageMonitor::is_refreshing),
             track,
+            outputs: self.output_rows(),
         };
         self.apply_look(gfx, look)
     }
@@ -3005,12 +3340,21 @@ impl MenuBar {
     }
 
     fn build(&mut self, gfx: &Gfx, look: &Look) -> Result<()> {
+        // Set again if this build draws a notch panel, or the player.
+        self.morph = None;
+        self.player_switch_area = None;
+        self.output_hover = None;
+        if look.panel != Some(Island::Music) {
+            // Opened again later, the player starts afresh.
+            self.player_motion = PlayerMotion::default();
+            self.output_menu = None;
+        }
         let c = &gfx.compositor;
         let scale = look.scale;
         let px = |logical: f32| (logical * scale).round();
         let screen = look.screen;
         let (width, height) = ((screen.right - screen.left) as f32, px(HEIGHT));
-        let panel_bottom = height + px(PANEL_GAP) + px(look.panel_height());
+        let panel_bottom = height + px(PANEL_GAP) + px(look.panel_extent());
         let visual_height = if look.panel.is_some() {
             panel_bottom + px(PANEL_SHADOW_MARGIN)
         } else {
@@ -3357,7 +3701,10 @@ impl MenuBar {
             Some(HitZones {
                 bar_top: screen.top,
                 bar_bottom: screen.top + height as i32,
-                triggers: span(self.triggers_span.left, self.triggers_span.right),
+                triggers: {
+                    let row = self.island_row_span();
+                    span(row.left, row.right)
+                },
                 panel: span(self.panel_span.left, self.panel_span.right),
                 panel_bottom: screen.top + clickable_height as i32,
                 speaker: span(speaker_left, speaker_right),
@@ -3543,7 +3890,18 @@ impl MenuBar {
                 Island::Music => 360.0,
                 Island::Usage | Island::Volume => ISLAND_EXPANDED_WIDTH,
             });
+            let notch = NotchBody::new(self.triggers_span, bar_height, look.scale);
             self.panel_span = match style {
+                // Grown from the notch: centred on all of it, and at least as
+                // wide, so nothing in it peeks out beside the panel.
+                IslandStyle::Notch if kind != Island::Volume => panel_span(
+                    Span {
+                        left: notch.left,
+                        right: notch.left + notch.width,
+                    },
+                    width,
+                    desired,
+                ),
                 IslandStyle::Notch => panel_span(span, width, desired),
                 IslandStyle::Bubble => bubble_panel_span(self.triggers_span, width, desired),
             };
@@ -3557,22 +3915,96 @@ impl MenuBar {
             let geometry = IslandGeometry::new(self.panel_span, bar_height + px(PANEL_GAP), look);
             let height = px(look.panel_height());
             let theme = look.popup_theme();
-            let content = popup_surface(gfx, theme, layers, geometry, height, px(PANEL_RADIUS))?;
+            // With the notch style the notch itself grows into the panel, as
+            // the iPhone's Dynamic Island does. The speaker's own slider and
+            // the bubble style keep their glass panel.
+            let morph = style == IslandStyle::Notch && kind != Island::Volume;
+            let frosted = look.widgets.island_material == IslandMaterial::Frosted;
+            let fill = notch_fill(look);
+            // One group for the panel and its volume capsule, so they grow
+            // together out of the part of the notch that was clicked.
+            let group = c.CreateContainerVisual()?;
+            group.SetSize(Vector2::new(width, geometry.top + height))?;
+            layers.InsertAtTop(&group)?;
+            let layers = &group.Children()?;
+            let shape = morph
+                .then(|| {
+                    NotchShape::new(
+                        gfx,
+                        layers,
+                        geometry,
+                        height,
+                        px(NOTCH_PANEL_RADIUS),
+                        fill,
+                        notch,
+                        frosted.then_some(theme),
+                    )
+                })
+                .transpose()?;
+            if morph {
+                // The panel's top covers the bar: a click there closes it,
+                // rather than reaching a bar item hidden underneath.
+                self.island_hits.push(IslandHit {
+                    bounds: (
+                        geometry.left,
+                        0.0,
+                        geometry.left + geometry.width,
+                        bar_height,
+                    ),
+                    action: IslandAction::Toggle(kind),
+                });
+            }
+            let content = match &shape {
+                Some(shape) => shape.content.Children()?,
+                None => popup_surface(gfx, theme, layers, geometry, height, px(PANEL_RADIUS))?,
+            };
+            let mut capsule = None;
             match kind {
                 Island::Music => {
                     if let Some(track) = &look.track {
                         self.draw_player(gfx, &content, geometry, track, cover.as_ref())?;
                     }
+                    if let Some(rows) = &look.outputs {
+                        self.draw_output_menu(gfx, layers, look, geometry, height, rows)?;
+                    }
                     if let Some(span) = volume_span {
                         let volume_geometry = IslandGeometry::new(span, geometry.top, look);
-                        let volume_content = popup_surface(
-                            gfx,
-                            theme,
-                            layers,
-                            volume_geometry,
-                            height,
-                            span.width() / 2.0,
-                        )?;
+                        let volume_content = if morph {
+                            // A small bubble beside the island, of its stuff.
+                            let bubble = c.CreateContainerVisual()?;
+                            bubble.SetSize(Vector2::new(width, geometry.top + height))?;
+                            layers.InsertAtTop(&bubble)?;
+                            let children = if frosted {
+                                popup_surface(
+                                    gfx,
+                                    theme,
+                                    &bubble.Children()?,
+                                    volume_geometry,
+                                    height,
+                                    span.width() / 2.0,
+                                )?
+                            } else {
+                                solid_surface(
+                                    c,
+                                    &bubble.Children()?,
+                                    volume_geometry,
+                                    height,
+                                    span.width() / 2.0,
+                                    fill,
+                                )?
+                            };
+                            capsule = Some((bubble, (span.left + span.right) / 2.0));
+                            children
+                        } else {
+                            popup_surface(
+                                gfx,
+                                theme,
+                                layers,
+                                volume_geometry,
+                                height,
+                                span.width() / 2.0,
+                            )?
+                        };
                         self.draw_volume_capsule(gfx, &volume_content, volume_geometry)?;
                         // Keep the small bridge between surfaces interactive,
                         // so moving towards the volume does not dismiss it.
@@ -3584,6 +4016,46 @@ impl MenuBar {
                     self.draw_usage_panel(gfx, &content, geometry, height, look, &providers)?
                 }
                 Island::Volume => {}
+            }
+            let now = Instant::now();
+            if std::mem::take(&mut self.panel_pop) {
+                self.panel_popping = Some((kind, now));
+            }
+            let progress = |since: Instant, ms: u32| {
+                now.duration_since(since).as_secs_f32() * 1000.0 / ms as f32
+            };
+            if let Some(shape) = shape {
+                if let Some(since) = self.panel_closing {
+                    // A rebuild while it closes carries the closing on.
+                    let done = progress(since, NOTCH_CLOSE_MS).min(1.0);
+                    shape.animate(c, notch, false, done)?;
+                    if let Some((bubble, _)) = &capsule {
+                        fade_out(c, bubble, done)?;
+                    }
+                } else if let Some((popping, since)) = self.panel_popping {
+                    let done = progress(since, NOTCH_OPEN_MS);
+                    if popping == kind && done < 1.0 {
+                        shape.animate(c, notch, true, done)?;
+                        if let Some((bubble, center)) = &capsule {
+                            pop_panel(c, bubble, *center, 1.0, done)?;
+                        }
+                    } else {
+                        self.panel_popping = None;
+                    }
+                }
+                self.morph = Some(Morph {
+                    shape,
+                    notch,
+                    capsule: capsule.map(|(bubble, _)| bubble),
+                });
+            } else if let Some((popping, since)) = self.panel_popping {
+                let done = progress(since, PANEL_POP_MS);
+                if popping == kind && done < 1.0 {
+                    let from = (right - left) / self.panel_span.width().max(1.0);
+                    pop_panel(c, &group, (left + right) / 2.0, from, done)?;
+                } else {
+                    self.panel_popping = None;
+                }
             }
         }
         Ok(())
@@ -3758,6 +4230,152 @@ impl MenuBar {
         Ok(())
     }
 
+    /// The output menu: a rounded frosted-glass list hanging under the
+    /// player's output button, of the speakers and headphones to play to
+    /// (a check on the one playing now) and Windows' Sound settings.
+    fn draw_output_menu(
+        &mut self,
+        gfx: &Gfx,
+        layers: &VisualCollection,
+        look: &Look,
+        player: IslandGeometry,
+        player_height: f32,
+        rows: &[(String, bool)],
+    ) -> Result<()> {
+        let px = |v| player.px(v);
+        let c = &gfx.compositor;
+        let width = px(OUTPUT_MENU_WIDTH).min(player.width);
+        let height = px(output_menu_height(rows.len()));
+        // Its right edge lines up with the output button's.
+        let right = player.left + player.width - px(PLAYER_MARGIN) + px(4.0);
+        let span = Span {
+            left: (right - width).round(),
+            right: right.round(),
+        };
+        let top = player.top + player_height + px(OUTPUT_MENU_GAP);
+        let geometry = IslandGeometry::new(span, top, look);
+        let menu = c.CreateContainerVisual()?;
+        menu.SetSize(Vector2::new(player.left + player.width, top + height))?;
+        // It grows from under the button, as iOS menus do.
+        menu.SetCenterPoint(Vector3::new(span.right, top, 0.0))?;
+        layers.InsertAtTop(&menu)?;
+        let content = popup_surface(
+            gfx,
+            look.popup_theme(),
+            &menu.Children()?,
+            geometry,
+            height,
+            px(OUTPUT_MENU_RADIUS),
+        )?;
+        let ink = geometry.ink();
+        let pad = px(OUTPUT_MENU_PADDING);
+        let row_height = px(OUTPUT_MENU_ROW);
+        let text_left = pad + px(30.0);
+        let text_width = (width - text_left - pad - px(6.0)).max(px(20.0));
+        let check = gfx.glyph_brush(&[('\u{E73E}', 0.8)], player.scale, ink)?;
+        // The pointer's row lights with a soft wash (see `hover_output`).
+        let (highlight, _) = retained_rounded_box(
+            c,
+            &content,
+            pad,
+            pad,
+            width - 2.0 * pad,
+            row_height,
+            px(8.0),
+            player_ink(geometry, 30),
+            None,
+        )?;
+        highlight.SetOpacity(0.0)?;
+        let mut hover_rows = Vec::new();
+        let mut row = |y: f32, label: &str, checked: bool, action| -> Result<()> {
+            hover_rows.push((
+                geometry.left + pad,
+                geometry.top + y,
+                geometry.left + width - pad,
+                geometry.top + y + row_height,
+                y,
+            ));
+            let text = gfx.text_brush_fitted(label, player.scale, 13.0, false, ink, text_width)?;
+            add_visual(
+                c,
+                &content,
+                &text.brush.cast()?,
+                text_left,
+                (y + (row_height - text.height) / 2.0).round(),
+                text.width,
+                text.height,
+            )?;
+            if checked {
+                add_visual(
+                    c,
+                    &content,
+                    &check.brush.cast()?,
+                    (pad + px(15.0) - check.width / 2.0).round(),
+                    (y + (row_height - check.height) / 2.0).round(),
+                    check.width,
+                    check.height,
+                )?;
+            }
+            self.island_hits
+                .push(geometry.hit(pad, y, width - 2.0 * pad, row_height, action));
+            Ok(())
+        };
+        let mut y = pad;
+        for (index, (name, current)) in rows.iter().enumerate() {
+            row(y, name, *current, IslandAction::ChooseOutput(index as u8))?;
+            y += row_height;
+        }
+        if !rows.is_empty() {
+            let line = px(1.0).max(1.0);
+            add_visual(
+                c,
+                &content,
+                &c.CreateColorBrushWithColor(geometry.border())?.cast()?,
+                pad + px(10.0),
+                (y + px(OUTPUT_MENU_SEPARATOR) / 2.0).round(),
+                width - 2.0 * (pad + px(10.0)),
+                line,
+            )?;
+            y += px(OUTPUT_MENU_SEPARATOR);
+        }
+        row(
+            y,
+            strings::text().sound_settings,
+            false,
+            IslandAction::ChooseOutput(u8::MAX),
+        )?;
+        self.output_hover = Some(OutputHover {
+            highlight,
+            rows: hover_rows,
+            current: None,
+        });
+        // Just opened: it grows in from the button, quickly.
+        if let Some(since) = self.output_menu_opened {
+            let progress = motion_progress(since, Instant::now(), OUTPUT_MENU_OPEN_MS);
+            if progress < 1.0 {
+                let ease = c.CreateCubicBezierEasingFunction(
+                    Vector2::new(0.2, 0.8),
+                    Vector2::new(0.2, 1.0),
+                )?;
+                let grow = c.CreateVector3KeyFrameAnimation()?;
+                grow.SetDuration(duration_ms(OUTPUT_MENU_OPEN_MS))?;
+                grow.InsertKeyFrame(0.0, Vector3::new(0.9, 0.9, 1.0))?;
+                grow.InsertKeyFrameWithEasingFunction(1.0, Vector3::new(1.0, 1.0, 1.0), &ease)?;
+                let fade = c.CreateScalarKeyFrameAnimation()?;
+                fade.SetDuration(duration_ms(OUTPUT_MENU_OPEN_MS))?;
+                fade.InsertKeyFrame(0.0, 0.0)?;
+                fade.InsertKeyFrameWithEasingFunction(1.0, 1.0, &ease)?;
+                start_at(&menu, h!("Scale"), &grow.cast()?, progress)?;
+                start_at(&menu, h!("Opacity"), &fade.cast()?, progress)?;
+            } else {
+                self.output_menu_opened = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// The player, laid out as on the iPhone's lock screen and Dynamic
+    /// Island: artwork and title, the timeline, then the controls.
     fn draw_player(
         &mut self,
         gfx: &Gfx,
@@ -3769,184 +4387,309 @@ impl MenuBar {
         let px = |v| geometry.px(v);
         let c = &gfx.compositor;
         let ink = geometry.ink();
-        let selected = track
-            .players
-            .iter()
-            .position(|player| player.id == track.player);
-        let source = selected.map(|index| {
-            let name = &track.players[index].name;
-            let name = if name.is_empty() {
-                strings::text().media_title
-            } else {
-                name
-            };
-            if track.players.len() > 1 {
-                format!("{name} · {}/{}", index + 1, track.players.len())
-            } else {
-                name.to_owned()
+        let solid = player_ink(geometry, 255);
+        let (margin, top, art) = (px(PLAYER_MARGIN), px(PLAYER_TOP), px(PLAYER_ART));
+        let now = Instant::now();
+
+        // Everything in one layer, so switching apps can slide it.
+        let player = c.CreateContainerVisual()?;
+        player.SetSize(Vector2::new(geometry.width, px(PLAYER_HEIGHT)))?;
+        layers.InsertAtTop(&player)?;
+        // The page dots stay put beside the player while it slides.
+        let pages = layers;
+        let layers = &player.Children()?;
+        self.player_motion
+            .slide_in(c, &player, track.player, geometry.scale, now)?;
+        self.player_motion.visual = Some(player.clone());
+
+        // The artwork: a rounded square.
+        let tile = c.CreateContainerVisual()?;
+        tile.SetSize(Vector2::new(art, art))?;
+        tile.SetOffset(Vector3::new(margin, top, 0.0))?;
+        let corners = c.CreateRoundedRectangleGeometry()?;
+        corners.SetSize(Vector2::new(art, art))?;
+        corners.SetCornerRadius(Vector2::new(px(12.0), px(12.0)))?;
+        tile.SetClip(&c.CreateGeometricClipWithGeometry(&corners)?)?;
+        let tile_layers = tile.Children()?;
+        match cover {
+            Some(cover) => {
+                add_visual(c, &tile_layers, &cover.cast()?, 0.0, 0.0, art, art)?;
             }
-        });
-        let multiple = track.players.len() > 1;
-        let label = gfx.text_brush_fitted(
-            source.as_deref().unwrap_or(strings::text().media_title),
-            geometry.scale,
-            12.5,
-            true,
-            ink,
-            geometry.width - px(if multiple { 156.0 } else { 78.0 }),
-        )?;
-        add_visual(
-            c,
-            layers,
-            &label.brush.cast()?,
-            px(26.0),
-            px(15.0),
-            label.width,
-            label.height,
-        )?
-        .SetOpacity(0.88)?;
-        for (direction, glyph, right) in [(-1, '\u{E76B}', 114.0), (1, '\u{E76C}', 82.0)] {
-            if let Some(id) = track.adjacent_player(direction) {
-                let x = geometry.width - px(right);
-                let size = px(28.0);
-                add_rounded_box(
-                    c,
-                    layers,
-                    x,
-                    px(9.0),
-                    size,
-                    size,
-                    px(7.0),
-                    geometry.control_fill(),
-                    Some(geometry.border()),
-                )?;
-                let symbol = gfx.glyph_brush(&[(glyph, 0.75)], geometry.scale, ink)?;
+            None => {
                 add_visual(
                     c,
-                    layers,
-                    &symbol.brush.cast()?,
-                    x + (size - symbol.width) / 2.0,
-                    px(9.0) + (size - symbol.height) / 2.0,
-                    symbol.width,
-                    symbol.height,
+                    &tile_layers,
+                    &c.CreateColorBrushWithColor(geometry.control_fill())?
+                        .cast()?,
+                    0.0,
+                    0.0,
+                    art,
+                    art,
                 )?;
-                self.island_hits.push(geometry.hit(
-                    x,
-                    px(9.0),
-                    size,
-                    size,
-                    IslandAction::Player(id),
-                ));
             }
         }
-        let chevron = gfx.glyph_brush(&[('', 0.72)], geometry.scale, ink)?;
-        let x = geometry.width - px(22.0) - chevron.width;
-        add_visual(
-            c,
-            layers,
-            &chevron.brush.cast()?,
-            x,
-            (px(46.0) - chevron.height) / 2.0,
-            chevron.width,
-            chevron.height,
-        )?;
-        self.island_hits.push(geometry.hit(
-            x - px(6.0),
-            px(7.0),
-            chevron.width + px(12.0),
-            px(32.0),
-            IslandAction::Toggle(Island::Music),
-        ));
-        let tile = px(34.0);
-        if let Some(cover) = cover {
-            add_visual(c, layers, &cover.cast()?, px(25.0), px(46.0), tile, tile)?;
-        }
-        let available = geometry.width - px(91.0);
+        layers.InsertAtTop(&tile)?;
+
+        // Title and artist beside it, scrolling when they do not fit.
+        let text_left = margin + art + px(14.0);
+        let wave = px(22.0);
+        let available = (geometry.width - text_left - margin - wave - px(12.0)).max(px(20.0));
         let title = gfx.text_brush_fitted(
             track_title(track),
             geometry.scale,
-            13.0,
+            15.0,
             true,
             ink,
-            available,
+            px(MARQUEE_MAX),
         )?;
-        let title_y = if track.artist.trim().is_empty() {
-            px(63.0) - title.height / 2.0
-        } else {
-            px(47.0)
-        };
-        add_visual(
+        let artist = track.artist.trim();
+        let artist = (!artist.is_empty())
+            .then(|| {
+                gfx.text_brush_fitted(artist, geometry.scale, 13.0, false, ink, px(MARQUEE_MAX))
+            })
+            .transpose()?;
+        let line_gap = px(1.0);
+        let block = title.height
+            + artist
+                .as_ref()
+                .map_or(0.0, |artist| artist.height + line_gap);
+        let title_y = (top + (art - block) / 2.0).round();
+        marquee(
             c,
             layers,
-            &title.brush.cast()?,
-            px(69.0),
+            &title,
+            text_left,
             title_y,
-            title.width,
-            title.height,
+            available,
+            1.0,
+            geometry.scale,
         )?;
-        if !track.artist.trim().is_empty() {
-            let artist =
-                gfx.text_brush_fitted(&track.artist, geometry.scale, 11.0, false, ink, available)?;
-            add_visual(
+        if let Some(artist) = &artist {
+            marquee(
                 c,
                 layers,
-                &artist.brush.cast()?,
-                px(69.0),
-                px(65.0),
-                artist.width,
-                artist.height,
-            )?
-            .SetOpacity(0.69)?;
+                artist,
+                text_left,
+                title_y + title.height + line_gap,
+                available,
+                0.55,
+                geometry.scale,
+            )?;
         }
+        // The same bars from draw to draw, so they ease between playing
+        // and paused rather than jump.
+        let waveform = self.player_motion.waveform(
+            c,
+            geometry.scale,
+            wave,
+            px(18.0),
+            player_ink(geometry, 150),
+        )?;
+        waveform.place(
+            layers,
+            geometry.width - margin - wave,
+            top + art / 2.0 - px(18.0) / 2.0,
+        )?;
+        waveform.set_playing(c, track.playing)?;
+        // The wheel over the artwork and title switches between apps.
+        self.player_switch_area = Some((
+            geometry.left + margin,
+            geometry.top + top,
+            geometry.left + geometry.width - margin,
+            geometry.top + top + art,
+        ));
+
+        self.draw_progress(gfx, layers, geometry, track)?;
+
+        // The controls: large solid symbols, no buttons around them.
+        let row = px(PLAYER_TOP + PLAYER_ART + PLAYER_CONTROLS);
         let center = geometry.width / 2.0;
-        for (control, glyph, enabled, offset) in [
-            (MediaControl::Previous, '\u{E892}', track.previous, -44.0),
+        let pad = px(8.0);
+        // Play and pause swapped since the last draw: the new symbol grows
+        // in as the old one shrinks away, as on iOS.
+        let swapped = self
+            .player_motion
+            .last
+            .is_some_and(|(player, playing)| player == track.player && playing != track.playing);
+        if swapped {
+            self.player_motion.morph = Some(now);
+        }
+        self.player_motion.last = Some((track.player, track.playing));
+        let morph = self
+            .player_motion
+            .morph
+            .map(|since| motion_progress(since, now, PLAY_MORPH_MS))
+            .filter(|progress| *progress < 1.0);
+        self.player_motion.controls.clear();
+        for (control, symbol, enabled, offset, size) in [
+            (
+                MediaControl::Previous,
+                MediaSymbol::Previous,
+                track.previous,
+                -70.0,
+                30.0,
+            ),
             (
                 MediaControl::PlayPause,
                 if track.playing {
-                    '\u{E769}'
+                    MediaSymbol::Pause
                 } else {
-                    '\u{E768}'
+                    MediaSymbol::Play
                 },
                 track.toggle,
                 0.0,
+                34.0,
             ),
-            (MediaControl::Next, '\u{E893}', track.next, 44.0),
+            (
+                MediaControl::Next,
+                MediaSymbol::Next,
+                track.next,
+                70.0,
+                30.0,
+            ),
         ] {
-            let size = px(34.0);
-            let x = center + px(offset) - size / 2.0;
-            let y = px(89.0);
-            let main = matches!(control, MediaControl::PlayPause);
-            if main {
-                add_rounded_box(
-                    c,
-                    layers,
-                    x,
-                    y,
-                    size,
-                    size,
-                    size / 2.0,
-                    geometry.control_fill(),
-                    Some(geometry.border()),
-                )?;
-            }
-            let symbol = gfx.glyph_brush(&[(glyph, 1.0)], geometry.scale, ink)?;
-            add_visual(
+            let size = px(size);
+            let x = (center + px(offset) - size / 2.0).round();
+            let y = (row - size / 2.0).round();
+            // The soft circle that lights up behind a pressed control.
+            let glow = size + px(18.0);
+            let (highlight, _) = retained_rounded_box(
                 c,
                 layers,
-                &symbol.brush.cast()?,
-                x + (size - symbol.width) / 2.0,
-                y + (size - symbol.height) / 2.0,
-                symbol.width,
-                symbol.height,
-            )?
-            .SetOpacity(if enabled { 1.0 } else { 0.30 })?;
+                (x + size / 2.0 - glow / 2.0).round(),
+                (y + size / 2.0 - glow / 2.0).round(),
+                glow,
+                glow,
+                glow / 2.0,
+                player_ink(geometry, 34),
+                None,
+            )?;
+            highlight.SetOpacity(0.0)?;
+            let symbol_visual = media_symbol_visual(gfx, symbol, size, solid, x, y)?;
+            symbol_visual.SetOpacity(if enabled { 1.0 } else { 0.3 })?;
+            layers.InsertAtTop(&symbol_visual)?;
+            if let (MediaControl::PlayPause, Some(progress)) = (control, morph) {
+                let previous = if track.playing {
+                    MediaSymbol::Play
+                } else {
+                    MediaSymbol::Pause
+                };
+                let ghost = media_symbol_visual(gfx, previous, size, solid, x, y)?;
+                layers.InsertAtTop(&ghost)?;
+                swap_symbols(c, &ghost, &symbol_visual, progress)?;
+            }
             if enabled {
-                self.island_hits
-                    .push(geometry.hit(x, y, size, size, IslandAction::Media(control)));
+                self.island_hits.push(geometry.hit(
+                    x - pad,
+                    y - pad,
+                    size + 2.0 * pad,
+                    size + 2.0 * pad,
+                    IslandAction::Media(control),
+                ));
+            }
+            self.player_motion
+                .controls
+                .push((control, symbol_visual, highlight));
+        }
+        // A press still under way when this was drawn carries on.
+        if let Some((control, since)) = self.player_motion.bump {
+            let progress = motion_progress(since, now, BUMP_MS);
+            if progress < 1.0 {
+                self.player_motion
+                    .bump_control(c, control, progress, geometry.scale)?;
+            } else {
+                self.player_motion.bump = None;
             }
         }
-        self.draw_progress(gfx, layers, geometry, track)?;
+
+        // Where the sound plays: AirPlay's place on the iPhone.
+        let output = gfx.glyph_brush(&[(OUTPUT_GLYPH, 1.0)], geometry.scale, ink)?;
+        let output_center = geometry.width - margin - px(12.0);
+        add_visual(
+            c,
+            layers,
+            &output.brush.cast()?,
+            (output_center - output.width / 2.0).round(),
+            (row - output.height / 2.0).round(),
+            output.width,
+            output.height,
+        )?
+        .SetOpacity(0.85)?;
+        let target = px(32.0);
+        self.island_hits.push(geometry.hit(
+            output_center - target / 2.0,
+            row - target / 2.0,
+            target,
+            target,
+            IslandAction::Output,
+        ));
+
+        // With more than one app playing: a dot for each, to switch. They
+        // stay still; the bright one slips across to the app now shown.
+        if track.players.len() > 1 {
+            let dot = px(6.0);
+            let step = px(12.0);
+            let dot_x = |index: usize| margin + px(4.0) + index as f32 * step;
+            let dot_y = (row - dot / 2.0).round();
+            let shown: Vec<_> = track.players.iter().take(6).collect();
+            for (index, player) in shown.iter().enumerate() {
+                let x = dot_x(index);
+                add_rounded_box(
+                    c,
+                    pages,
+                    x,
+                    dot_y,
+                    dot,
+                    dot,
+                    dot / 2.0,
+                    player_ink(geometry, 80),
+                    None,
+                )?;
+                self.island_hits.push(geometry.hit(
+                    x - (step - dot) / 2.0,
+                    row - px(12.0),
+                    step,
+                    px(24.0),
+                    IslandAction::Player(player.id),
+                ));
+            }
+            if let Some(index) = shown.iter().position(|player| player.id == track.player) {
+                let (bright, _) = retained_rounded_box(
+                    c,
+                    pages,
+                    dot_x(index),
+                    dot_y,
+                    dot,
+                    dot,
+                    dot / 2.0,
+                    player_ink(geometry, 230),
+                    None,
+                )?;
+                let motion = &mut self.player_motion;
+                if let Some(previous) = motion.dot
+                    && previous != index
+                {
+                    motion.dot_move = Some((dot_x(previous), now));
+                }
+                motion.dot = Some(index);
+                if let Some((from, since)) = motion.dot_move {
+                    let progress = motion_progress(since, now, DOT_SLIP_MS);
+                    if progress < 1.0 {
+                        let ease = c.CreateCubicBezierEasingFunction(
+                            Vector2::new(0.3, 0.0),
+                            Vector2::new(0.2, 1.0),
+                        )?;
+                        let slip = c.CreateScalarKeyFrameAnimation()?;
+                        slip.SetDuration(duration_ms(DOT_SLIP_MS))?;
+                        slip.InsertKeyFrame(0.0, from)?;
+                        slip.InsertKeyFrameWithEasingFunction(1.0, dot_x(index), &ease)?;
+                        start_at(&bright, h!("Offset.X"), &slip.cast()?, progress)?;
+                    } else {
+                        motion.dot_move = None;
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -3971,13 +4714,14 @@ impl MenuBar {
                 layers,
                 &label.brush.cast()?,
                 (geometry.width - label.width) / 2.0,
-                px(155.0) - label.height / 2.0,
+                // 25 px above the bottom of the player beside it.
+                px(149.0) - label.height / 2.0,
                 label.width,
                 label.height,
             )?;
             self.island_hits.push(geometry.hit(
                 (geometry.width - px(28.0)) / 2.0,
-                px(141.0),
+                px(135.0),
                 px(28.0),
                 px(28.0),
                 IslandAction::Mute,
@@ -4049,6 +4793,7 @@ impl MenuBar {
         Ok(())
     }
 
+    /// The timeline: elapsed time, a thick rounded bar, and the time left.
     fn draw_progress(
         &mut self,
         gfx: &Gfx,
@@ -4058,72 +4803,90 @@ impl MenuBar {
     ) -> Result<()> {
         let px = |v| geometry.px(v);
         let c = &gfx.compositor;
-        let width = (geometry.width - px(52.0)).max(px(1.0));
+        let margin = px(PLAYER_MARGIN);
+        let row = px(PLAYER_TOP + PLAYER_ART + PLAYER_TIMELINE);
         let Some(timeline) = track.timeline else {
             let text = if self.status.volume.is_some() {
                 strings::text().media_no_progress
             } else {
                 strings::text().media_no_output
             };
-            let label =
-                gfx.text_brush_fitted(text, geometry.scale, 11.0, false, geometry.ink(), width)?;
+            let label = gfx.text_brush_fitted(
+                text,
+                geometry.scale,
+                11.0,
+                false,
+                geometry.ink(),
+                geometry.width - 2.0 * margin,
+            )?;
             add_visual(
                 c,
                 layers,
                 &label.brush.cast()?,
-                px(26.0),
-                px(135.0),
+                margin,
+                (row - label.height / 2.0).round(),
                 label.width,
                 label.height,
             )?
             .SetOpacity(0.55)?;
             return Ok(());
         };
+        // Fixed places for the times, wide enough for the longest, so the
+        // bar does not move as the digits change.
+        let widest = gfx.text_brush_sized(
+            &format!("\u{2212}{}", media_time(timeline.duration.as_secs())),
+            geometry.scale,
+            11.0,
+            false,
+            geometry.ink(),
+        )?;
+        let slot = widest.width.max(px(30.0));
+        let gap = px(8.0);
+        let left = margin + slot + gap;
+        let width = (geometry.width - 2.0 * left).max(px(1.0));
+        let thickness = px(PROGRESS_THICKNESS);
+        let bar_top = (row - thickness / 2.0).round();
         if track.seekable() {
             self.island_hits.push(geometry.hit(
-                px(26.0),
-                px(130.0),
+                left,
+                row - px(10.0),
                 width,
                 px(20.0),
                 IslandAction::Seek(Span {
-                    left: geometry.left + px(26.0),
-                    right: geometry.left + px(26.0) + width,
+                    left: geometry.left + left,
+                    right: geometry.left + left + width,
                 }),
             ));
         }
         add_rounded_box(
             c,
             layers,
-            px(26.0),
-            px(139.0),
+            left,
+            bar_top,
             width,
-            px(4.0),
-            px(2.0),
-            geometry.control_fill(),
+            thickness,
+            thickness / 2.0,
+            player_ink(geometry, 38),
             None,
         )?;
         let (_, fill) = retained_rounded_box(
             c,
             layers,
-            px(26.0),
-            px(139.0),
+            left,
+            bar_top,
             width,
-            px(4.0),
-            px(2.0),
-            if geometry.light {
-                rgba(40, 48, 58, 220)
-            } else {
-                rgba(240, 244, 250, 235)
-            },
+            thickness,
+            thickness / 2.0,
+            player_ink(geometry, 150),
             None,
         )?;
-        let label = gfx.text_brush_sized("0:00", geometry.scale, 10.0, false, geometry.ink())?;
+        let label = gfx.text_brush_sized("0:00", geometry.scale, 11.0, false, geometry.ink())?;
         let elapsed = add_visual(
             c,
             layers,
             &label.brush.cast()?,
-            px(26.0),
-            px(148.0),
+            margin,
+            (row - label.height / 2.0).round(),
             label.width,
             label.height,
         )?;
@@ -4131,13 +4894,13 @@ impl MenuBar {
             c,
             layers,
             &label.brush.cast()?,
-            px(26.0),
-            px(148.0),
+            margin,
+            (row - label.height / 2.0).round(),
             label.width,
             label.height,
         )?;
-        elapsed.SetOpacity(0.6)?;
-        total.SetOpacity(0.6)?;
+        elapsed.SetOpacity(0.55)?;
+        total.SetOpacity(0.55)?;
         let mut controls = ProgressControls {
             fill,
             elapsed,
@@ -4146,6 +4909,9 @@ impl MenuBar {
             width,
             elapsed_seconds: None,
             total_seconds: None,
+            row,
+            thickness,
+            right_edge: geometry.width - margin,
         };
         controls.paint(gfx, timeline, Instant::now())?;
         self.progress_controls = Some(controls);
@@ -4333,6 +5099,46 @@ impl MenuBar {
         }
         self.queue_volume(span, y);
         self.paint_volume_preview(gfx)
+    }
+
+    /// The wheel over the island: over the player's artwork and title it
+    /// switches to the next or previous app playing; elsewhere it scrolls
+    /// the AI usage list.
+    pub fn scroll_island_at(&mut self, point: POINT, delta: i16) -> Result<bool> {
+        if delta != 0
+            && self.music_popup_shown()
+            && let Some((left, top, right, bottom)) = self.player_switch_area
+        {
+            let (x, y) = (
+                (point.x - self.bounds.left) as f32,
+                (point.y - self.bounds.top) as f32,
+            );
+            if x >= left && x < right && y >= top && y < bottom {
+                // Wheel up goes back, as on a list.
+                // One switch per flick: a wheel sends many steps at once.
+                if self
+                    .player_motion
+                    .slide
+                    .as_ref()
+                    .is_some_and(|slide| slide.since.elapsed() < Duration::from_millis(350))
+                {
+                    return Ok(true);
+                }
+                let direction = if delta > 0 { -1 } else { 1 };
+                let track = self.look.as_ref().and_then(|look| look.track.as_ref());
+                if let Some((id, from)) =
+                    track.and_then(|track| Some((track.adjacent_player(direction)?, track.player)))
+                {
+                    self.player_motion.start_slide(f32::from(direction), from)?;
+                    self.cancel_progress();
+                    if let Some(media) = &self.media {
+                        media.select(id);
+                    }
+                }
+                return Ok(true);
+            }
+        }
+        self.scroll_usage_at(point, delta)
     }
 
     pub fn scroll_usage_at(&mut self, point: POINT, delta: i16) -> Result<bool> {
@@ -4743,6 +5549,922 @@ fn island_providers(look: &Look) -> Vec<IslandProvider<'_>> {
             (provider, look.usage.get(provider), accent)
         })
         .collect()
+}
+
+/// Grows a just-opened island panel down and out of the notch, with a small
+/// overshoot that settles, like the iPhone's Dynamic Island. `center_x` is
+/// the middle of the clicked trigger and `from_width` the panel's starting
+/// width as a share of its full width. `progress` (0–1) starts it part way,
+/// to carry on a pop whose panel was rebuilt. The compositor runs it on its
+/// own, so the dock draws nothing per frame, and it ends at the panel's
+/// resting state.
+fn pop_panel(
+    c: &Compositor,
+    group: &ContainerVisual,
+    center_x: f32,
+    from_width: f32,
+    progress: f32,
+) -> Result<()> {
+    let duration = TimeSpan {
+        Duration: i64::from(PANEL_POP_MS) * 10_000,
+    };
+    group.SetCenterPoint(Vector3::new(center_x, 0.0, 0.0))?;
+    // Ease out with a slight overshoot (the second control point's y > 1).
+    let spring =
+        c.CreateCubicBezierEasingFunction(Vector2::new(0.3, 1.2), Vector2::new(0.45, 1.0))?;
+    let grow = c.CreateVector3KeyFrameAnimation()?;
+    grow.SetDuration(duration)?;
+    grow.InsertKeyFrame(
+        0.0,
+        Vector3::new(from_width.clamp(0.2, 1.0), PANEL_POP_START_HEIGHT, 1.0),
+    )?;
+    grow.InsertKeyFrameWithEasingFunction(1.0, Vector3::new(1.0, 1.0, 1.0), &spring)?;
+    let linear = c.CreateLinearEasingFunction()?;
+    let fade = c.CreateScalarKeyFrameAnimation()?;
+    fade.SetDuration(duration)?;
+    fade.InsertKeyFrame(0.0, 0.0)?;
+    fade.InsertKeyFrameWithEasingFunction(PANEL_POP_FADE, 1.0, &linear)?;
+    fade.InsertKeyFrameWithEasingFunction(1.0, 1.0, &linear)?;
+    group.StartAnimation(h!("Scale"), &grow)?;
+    group.StartAnimation(h!("Opacity"), &fade)?;
+    if progress > 0.0 {
+        for property in [h!("Scale"), h!("Opacity")] {
+            group
+                .TryGetAnimationController(property)?
+                .SetProgress(progress)?;
+        }
+    }
+    Ok(())
+}
+
+/// The player's ink as a colour (white on the dark notch, near-black on the
+/// light one), at `alpha`.
+fn player_ink(geometry: IslandGeometry, alpha: u8) -> Color {
+    if geometry.light {
+        rgba(20, 22, 26, alpha)
+    } else {
+        rgba(255, 255, 255, alpha)
+    }
+}
+
+/// A line of text at `(x, y)`. Longer than `available`, it scrolls as on
+/// iOS: it rests, glides left until a second copy takes its place, and
+/// starts over. The compositor runs the loop; nothing is redrawn.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Placement, clip width and look of one line of text"
+)]
+fn marquee(
+    c: &Compositor,
+    layers: &VisualCollection,
+    label: &LabelBrush,
+    x: f32,
+    y: f32,
+    available: f32,
+    opacity: f32,
+    scale: f32,
+) -> Result<()> {
+    if label.width <= available {
+        add_visual(
+            c,
+            layers,
+            &label.brush.cast()?,
+            x,
+            y,
+            label.width,
+            label.height,
+        )?
+        .SetOpacity(opacity)?;
+        return Ok(());
+    }
+    let window = c.CreateContainerVisual()?;
+    window.SetSize(Vector2::new(available, label.height))?;
+    window.SetOffset(Vector3::new(x, y, 0.0))?;
+    window.SetClip(&c.CreateInsetClip()?)?;
+    window.SetOpacity(opacity)?;
+    let strip = c.CreateContainerVisual()?;
+    let travel = label.width + (32.0 * scale).round();
+    strip.SetSize(Vector2::new(travel + label.width, label.height))?;
+    let copies = strip.Children()?;
+    for left in [0.0, travel] {
+        add_visual(
+            c,
+            &copies,
+            &label.brush.cast()?,
+            left,
+            0.0,
+            label.width,
+            label.height,
+        )?;
+    }
+    window.Children()?.InsertAtTop(&strip)?;
+    layers.InsertAtTop(&window)?;
+    // About 30 logical pixels a second, after a rest of two and a half.
+    let rest = 2.5_f32;
+    let seconds = rest + travel / (30.0 * scale);
+    let slide = c.CreateScalarKeyFrameAnimation()?;
+    let linear = c.CreateLinearEasingFunction()?;
+    slide.InsertKeyFrameWithEasingFunction(0.0, 0.0, &linear)?;
+    slide.InsertKeyFrameWithEasingFunction(rest / seconds, 0.0, &linear)?;
+    slide.InsertKeyFrameWithEasingFunction(1.0, -travel, &linear)?;
+    slide.SetDuration(TimeSpan {
+        Duration: (seconds * 10_000_000.0) as i64,
+    })?;
+    slide.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+    strip.StartAnimation(h!("Offset.X"), &slide)?;
+    Ok(())
+}
+
+/// How far along a motion started at `since` is at `now` (0–1 and beyond).
+fn motion_progress(since: Instant, now: Instant, ms: u32) -> f32 {
+    now.duration_since(since).as_secs_f32() * 1000.0 / ms as f32
+}
+
+/// Starts `animation` on `property` of `target`, `progress` of the way in.
+fn start_at(
+    target: &impl Interface,
+    property: &HSTRING,
+    animation: &CompositionAnimation,
+    progress: f32,
+) -> Result<()> {
+    let object: CompositionObject = target.cast()?;
+    object.StartAnimation(property, animation)?;
+    if progress > 0.0 {
+        object
+            .TryGetAnimationController(property)?
+            .SetProgress(progress.min(1.0))?;
+    }
+    Ok(())
+}
+
+fn duration_ms(ms: u32) -> TimeSpan {
+    TimeSpan {
+        Duration: i64::from(ms) * 10_000,
+    }
+}
+
+/// A solid media symbol in `color`, `size` square at `(x, y)`, scaling
+/// about its centre. Not yet in any layer.
+fn media_symbol_visual(
+    gfx: &Gfx,
+    symbol: MediaSymbol,
+    size: f32,
+    color: Color,
+    x: f32,
+    y: f32,
+) -> Result<SpriteVisual> {
+    let c = &gfx.compositor;
+    let brush = c.CreateMaskBrush()?;
+    brush.SetSource(&c.CreateColorBrushWithColor(color)?)?;
+    brush.SetMask(&gfx.media_symbol(symbol, size)?)?;
+    let visual = c.CreateSpriteVisual()?;
+    visual.SetBrush(&brush)?;
+    visual.SetSize(Vector2::new(size, size))?;
+    visual.SetOffset(Vector3::new(x, y, 0.0))?;
+    visual.SetCenterPoint(Vector3::new(size / 2.0, size / 2.0, 0.0))?;
+    Ok(visual)
+}
+
+/// Play turning into pause or back, as iOS swaps them: the old symbol
+/// shrinks and fades as the new one grows in with a slight bounce.
+fn swap_symbols(
+    c: &Compositor,
+    old: &SpriteVisual,
+    new: &SpriteVisual,
+    progress: f32,
+) -> Result<()> {
+    let duration = duration_ms(PLAY_MORPH_MS);
+    let away = c.CreateCubicBezierEasingFunction(Vector2::new(0.4, 0.0), Vector2::new(1.0, 1.0))?;
+    let bounce =
+        c.CreateCubicBezierEasingFunction(Vector2::new(0.34, 1.4), Vector2::new(0.64, 1.0))?;
+    let shrink = c.CreateVector3KeyFrameAnimation()?;
+    shrink.SetDuration(duration)?;
+    shrink.InsertKeyFrame(0.0, Vector3::new(1.0, 1.0, 1.0))?;
+    shrink.InsertKeyFrameWithEasingFunction(0.5, Vector3::new(0.4, 0.4, 1.0), &away)?;
+    shrink.InsertKeyFrame(1.0, Vector3::new(0.4, 0.4, 1.0))?;
+    let fade = c.CreateScalarKeyFrameAnimation()?;
+    fade.SetDuration(duration)?;
+    fade.InsertKeyFrame(0.0, 1.0)?;
+    fade.InsertKeyFrameWithEasingFunction(0.4, 0.0, &away)?;
+    fade.InsertKeyFrame(1.0, 0.0)?;
+    let grow = c.CreateVector3KeyFrameAnimation()?;
+    grow.SetDuration(duration)?;
+    grow.InsertKeyFrame(0.0, Vector3::new(0.4, 0.4, 1.0))?;
+    grow.InsertKeyFrame(0.15, Vector3::new(0.4, 0.4, 1.0))?;
+    grow.InsertKeyFrameWithEasingFunction(1.0, Vector3::new(1.0, 1.0, 1.0), &bounce)?;
+    let show = c.CreateScalarKeyFrameAnimation()?;
+    show.SetDuration(duration)?;
+    show.InsertKeyFrame(0.0, 0.0)?;
+    show.InsertKeyFrame(0.15, 0.0)?;
+    show.InsertKeyFrame(0.55, 1.0)?;
+    show.InsertKeyFrame(1.0, 1.0)?;
+    start_at(old, h!("Scale"), &shrink.cast()?, progress)?;
+    start_at(old, h!("Opacity"), &fade.cast()?, progress)?;
+    start_at(new, h!("Scale"), &grow.cast()?, progress)?;
+    start_at(new, h!("Opacity"), &show.cast()?, progress)?;
+    Ok(())
+}
+
+/// The player's movements that outlive one draw: the sound bars, a press
+/// on a control, play and pause swapping, and sliding to another app.
+#[derive(Default)]
+struct PlayerMotion {
+    /// The player's layer from the last draw, to slide it away.
+    visual: Option<ContainerVisual>,
+    /// Each control's symbol and the circle that lights behind it.
+    controls: Vec<(MediaControl, SpriteVisual, ShapeVisual)>,
+    waveform: Option<Waveform>,
+    /// The app and whether it played, at the last draw.
+    last: Option<(u64, bool)>,
+    /// Play and pause swapped then.
+    morph: Option<Instant>,
+    /// A control pressed then.
+    bump: Option<(MediaControl, Instant)>,
+    slide: Option<Slide>,
+    scale: f32,
+    /// The page dot lit at the last draw, and the bright dot slipping from
+    /// another place (its x) since then.
+    dot: Option<usize>,
+    dot_move: Option<(f32, Instant)>,
+}
+
+/// The output menu's row highlight: the wash, each row's place in the
+/// window (left, top, right, bottom) and in the menu (its top), and the
+/// row lit now.
+struct OutputHover {
+    highlight: ShapeVisual,
+    rows: Vec<(f32, f32, f32, f32, f32)>,
+    current: Option<usize>,
+}
+
+/// Moving from one app's player to another's.
+struct Slide {
+    /// 1 to the next app (the old one leaves to the left), -1 back.
+    direction: f32,
+    since: Instant,
+    from: u64,
+    /// When the new app's player arrived and began sliding in.
+    entered: Option<Instant>,
+}
+
+impl PlayerMotion {
+    fn waveform(
+        &mut self,
+        c: &Compositor,
+        scale: f32,
+        width: f32,
+        height: f32,
+        color: Color,
+    ) -> Result<&mut Waveform> {
+        self.scale = scale;
+        let key = (scale.to_bits(), width.to_bits(), color);
+        if self
+            .waveform
+            .as_ref()
+            .is_none_or(|waveform| waveform.key != key)
+        {
+            self.waveform = Some(Waveform::new(c, key, width, height, color)?);
+        }
+        self.waveform
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("sound bars missing"))
+    }
+
+    /// A press on `control`: it dips and springs back, a soft circle
+    /// lighting behind it; back and forward also nudge their way.
+    fn bump_control(
+        &self,
+        c: &Compositor,
+        control: MediaControl,
+        progress: f32,
+        scale: f32,
+    ) -> Result<()> {
+        let Some((_, symbol, highlight)) =
+            self.controls.iter().find(|(which, ..)| *which == control)
+        else {
+            return Ok(());
+        };
+        let duration = duration_ms(BUMP_MS);
+        let press = c.CreateVector3KeyFrameAnimation()?;
+        press.SetDuration(duration)?;
+        press.InsertKeyFrame(0.0, Vector3::new(1.0, 1.0, 1.0))?;
+        press.InsertKeyFrame(0.3, Vector3::new(0.8, 0.8, 1.0))?;
+        press.InsertKeyFrame(0.7, Vector3::new(1.05, 1.05, 1.0))?;
+        press.InsertKeyFrame(1.0, Vector3::new(1.0, 1.0, 1.0))?;
+        start_at(symbol, h!("Scale"), &press.cast()?, progress)?;
+        let lit = c.CreateScalarKeyFrameAnimation()?;
+        lit.SetDuration(duration)?;
+        lit.InsertKeyFrame(0.0, 0.0)?;
+        lit.InsertKeyFrame(0.25, 1.0)?;
+        lit.InsertKeyFrame(1.0, 0.0)?;
+        start_at(highlight, h!("Opacity"), &lit.cast()?, progress)?;
+        let nudge = match control {
+            MediaControl::Next => 4.0,
+            MediaControl::Previous => -4.0,
+            _ => 0.0,
+        } * scale;
+        if nudge != 0.0 {
+            let base = symbol.Offset()?.X;
+            let shift = c.CreateScalarKeyFrameAnimation()?;
+            shift.SetDuration(duration)?;
+            shift.InsertKeyFrame(0.0, base)?;
+            shift.InsertKeyFrame(0.3, base + nudge)?;
+            shift.InsertKeyFrame(1.0, base)?;
+            start_at(symbol, h!("Offset.X"), &shift.cast()?, progress)?;
+        }
+        Ok(())
+    }
+
+    /// Switching to the app after (`direction` 1) or before (-1) `from`:
+    /// the player slides out now, the new one slides in when it arrives.
+    fn start_slide(&mut self, direction: f32, from: u64) -> Result<()> {
+        self.slide = Some(Slide {
+            direction,
+            since: Instant::now(),
+            from,
+            entered: None,
+        });
+        let Some(visual) = &self.visual else {
+            return Ok(());
+        };
+        let c = visual.Compositor()?;
+        let ease =
+            c.CreateCubicBezierEasingFunction(Vector2::new(0.4, 0.0), Vector2::new(1.0, 1.0))?;
+        let out = c.CreateScalarKeyFrameAnimation()?;
+        out.SetDuration(duration_ms(SLIDE_OUT_MS))?;
+        out.InsertKeyFrame(0.0, 0.0)?;
+        out.InsertKeyFrameWithEasingFunction(1.0, -direction * SLIDE_DISTANCE * self.scale, &ease)?;
+        let fade = c.CreateScalarKeyFrameAnimation()?;
+        fade.SetDuration(duration_ms(SLIDE_OUT_MS))?;
+        fade.InsertKeyFrame(0.0, 1.0)?;
+        fade.InsertKeyFrameWithEasingFunction(1.0, 0.0, &ease)?;
+        visual.StartAnimation(h!("Offset.X"), &out)?;
+        visual.StartAnimation(h!("Opacity"), &fade)?;
+        Ok(())
+    }
+
+    /// The new player's layer, for the app now `current`: slides in if a
+    /// switch to it is under way, stays out of sight while the old app
+    /// still shows during one.
+    fn slide_in(
+        &mut self,
+        c: &Compositor,
+        player: &ContainerVisual,
+        current: u64,
+        scale: f32,
+        now: Instant,
+    ) -> Result<()> {
+        let Some(slide) = &mut self.slide else {
+            return Ok(());
+        };
+        let distance = SLIDE_DISTANCE * scale;
+        if current == slide.from {
+            // Not switched yet; give up waiting after a moment.
+            if now.duration_since(slide.since) < Duration::from_millis(700) {
+                player.SetOpacity(0.0)?;
+                player.SetOffset(Vector3::new(-slide.direction * distance, 0.0, 0.0))?;
+            } else {
+                self.slide = None;
+            }
+            return Ok(());
+        }
+        let entered = *slide.entered.get_or_insert(now);
+        let progress = motion_progress(entered, now, SLIDE_IN_MS);
+        if progress >= 1.0 {
+            self.slide = None;
+            return Ok(());
+        }
+        let ease =
+            c.CreateCubicBezierEasingFunction(Vector2::new(0.2, 0.8), Vector2::new(0.2, 1.0))?;
+        let move_in = c.CreateScalarKeyFrameAnimation()?;
+        move_in.SetDuration(duration_ms(SLIDE_IN_MS))?;
+        move_in.InsertKeyFrame(0.0, slide.direction * distance)?;
+        move_in.InsertKeyFrameWithEasingFunction(1.0, 0.0, &ease)?;
+        let fade = c.CreateScalarKeyFrameAnimation()?;
+        fade.SetDuration(duration_ms(SLIDE_IN_MS))?;
+        fade.InsertKeyFrame(0.0, 0.0)?;
+        fade.InsertKeyFrameWithEasingFunction(1.0, 1.0, &ease)?;
+        start_at(player, h!("Offset.X"), &move_in.cast()?, progress)?;
+        start_at(player, h!("Opacity"), &fade.cast()?, progress)?;
+        Ok(())
+    }
+}
+
+/// The little sound bars beside the title. Kept from draw to draw, so they
+/// ease between bouncing (playing) and resting (paused) instead of jumping.
+struct Waveform {
+    container: ContainerVisual,
+    /// Each bar, its resting height (share of the tallest) and loop length.
+    bars: Vec<(SpriteVisual, f32, f32)>,
+    playing: Option<bool>,
+    key: (u32, u32, Color),
+}
+
+impl Waveform {
+    fn new(
+        c: &Compositor,
+        key: (u32, u32, Color),
+        width: f32,
+        height: f32,
+        color: Color,
+    ) -> Result<Self> {
+        const BARS: [(f32, f32); 5] = [
+            (0.4, 0.9),
+            (0.75, 1.15),
+            (1.0, 0.8),
+            (0.65, 1.3),
+            (0.45, 1.0),
+        ];
+        let scale = f32::from_bits(key.0);
+        let bar = (2.5 * scale).round().max(2.0);
+        let gap = ((width - 5.0 * bar) / 4.0).max(1.0);
+        let container = c.CreateContainerVisual()?;
+        container.SetSize(Vector2::new(width, height))?;
+        let brush = c.CreateColorBrushWithColor(color)?;
+        let mut bars = Vec::new();
+        for (index, (rest, seconds)) in BARS.into_iter().enumerate() {
+            let visual = c.CreateSpriteVisual()?;
+            visual.SetBrush(&brush)?;
+            visual.SetSize(Vector2::new(bar, height))?;
+            visual.SetOffset(Vector3::new((index as f32 * (bar + gap)).round(), 0.0, 0.0))?;
+            visual.SetCenterPoint(Vector3::new(bar / 2.0, height / 2.0, 0.0))?;
+            let outline = c.CreateRoundedRectangleGeometry()?;
+            outline.SetSize(Vector2::new(bar, height))?;
+            outline.SetCornerRadius(Vector2::new(bar / 2.0, bar / 2.0))?;
+            visual.SetClip(&c.CreateGeometricClipWithGeometry(&outline)?)?;
+            visual.SetScale(Vector3::new(1.0, still_height(rest), 1.0))?;
+            container.Children()?.InsertAtTop(&visual)?;
+            bars.push((visual, rest, seconds));
+        }
+        Ok(Self {
+            container,
+            bars,
+            playing: None,
+            key,
+        })
+    }
+
+    /// Moves the bars into this draw's layers, at `(x, y)`.
+    fn place(&self, layers: &VisualCollection, x: f32, y: f32) -> Result<()> {
+        if let Ok(parent) = self.container.Parent()
+            && let Ok(children) = parent.Children()
+        {
+            let _ = children.Remove(&self.container);
+        }
+        self.container
+            .SetOffset(Vector3::new(x.round(), y.round(), 0.0))?;
+        layers.InsertAtTop(&self.container)?;
+        Ok(())
+    }
+
+    fn set_playing(&mut self, c: &Compositor, playing: bool) -> Result<()> {
+        if self.playing == Some(playing) {
+            return Ok(()); // Already bouncing, or resting.
+        }
+        let first = self.playing.is_none();
+        self.playing = Some(playing);
+        let ease =
+            c.CreateCubicBezierEasingFunction(Vector2::new(0.2, 0.8), Vector2::new(0.2, 1.0))?;
+        for (bar, rest, seconds) in &self.bars {
+            if playing {
+                // Each loop leaves from and returns to where the bar is,
+                // so starting from rest has no jump.
+                let bounce = c.CreateScalarKeyFrameAnimation()?;
+                bounce.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+                bounce.InsertKeyFrame(0.25, *rest)?;
+                bounce.InsertKeyFrame(0.5, 0.45)?;
+                bounce.InsertKeyFrame(0.75, (rest + 0.35).min(1.0))?;
+                bounce.InsertExpressionKeyFrame(1.0, h!("this.StartingValue"))?;
+                bounce.SetDuration(TimeSpan {
+                    Duration: (seconds * 10_000_000.0) as i64,
+                })?;
+                bounce.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+                bar.StartAnimation(h!("Scale.Y"), &bounce)?;
+            } else if !first {
+                // From wherever the bounce was, down to rest.
+                let settle = c.CreateScalarKeyFrameAnimation()?;
+                settle.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+                settle.InsertKeyFrameWithEasingFunction(1.0, still_height(*rest), &ease)?;
+                settle.SetDuration(duration_ms(WAVE_SETTLE_MS))?;
+                bar.StartAnimation(h!("Scale.Y"), &settle)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A sound bar's height while paused, as a share of the tallest.
+fn still_height(rest: f32) -> f32 {
+    (rest * 0.5).max(0.2)
+}
+
+/// The notch's colour, solid: the panel it grows into is the same shape.
+fn notch_fill(look: &Look) -> Color {
+    match (look.light, look.glass) {
+        (true, _) => rgba(247, 249, 252, 255),
+        (false, true) => rgba(7, 9, 13, 255),
+        (false, false) => rgba(10, 12, 17, 255),
+    }
+}
+
+/// The notch's body in the bar (inside its flared shoulders, as
+/// `Gfx::island_mask` draws it), in window pixels.
+#[derive(Clone, Copy)]
+struct NotchBody {
+    left: f32,
+    width: f32,
+    height: f32,
+    radius: f32,
+    /// The flared corners' size, where the notch meets the bar.
+    shoulder: f32,
+}
+
+impl NotchBody {
+    fn new(triggers: Span, bar_height: f32, scale: f32) -> Self {
+        let width = triggers.width();
+        let shoulder = (12.0 * scale).min(width / 5.0).min(bar_height / 2.0);
+        let radius = (22.0 * scale)
+            .min(width / 2.0 - shoulder)
+            .min(bar_height - shoulder)
+            .max(0.0);
+        Self {
+            left: triggers.left + shoulder,
+            width: (width - 2.0 * shoulder).max(1.0),
+            height: bar_height,
+            radius,
+            shoulder,
+        }
+    }
+}
+
+/// A panel drawn as the notch grown big: one solid shape hanging from the
+/// top of the screen, through the bar, to the panel's bottom. Its outline
+/// (a rounded rectangle whose top corners sit above the screen) is what
+/// animates, so the content inside is never squashed.
+struct NotchShape {
+    outline: CompositionRoundedRectangleGeometry,
+    content: ContainerVisual,
+    /// Where the shape starts in the window.
+    left: f32,
+    width: f32,
+    /// From the top of the screen to the panel's bottom.
+    height: f32,
+    radius: f32,
+    /// Where the content sits in the shape, and how far it drops in from.
+    content_top: f32,
+    lift: f32,
+    /// The notch's curved shoulders, which flare into the bar at the top
+    /// corners and ride along with the edges as the shape grows.
+    shoulders: [SpriteVisual; 2],
+    shoulder: f32,
+    /// With frosted glass: a layer in the notch's black over the glass.
+    /// It starts the opening as the notch itself and melts into the glass,
+    /// and covers it again as it closes. The shoulders fade with it.
+    veil: Option<SpriteVisual>,
+}
+
+/// The open notch panel, kept from the last build to close it.
+struct Morph {
+    shape: NotchShape,
+    notch: NotchBody,
+    capsule: Option<ContainerVisual>,
+}
+
+impl NotchShape {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The panel's place and size, the notch it grows from, and its material"
+    )]
+    fn new(
+        gfx: &Gfx,
+        layers: &VisualCollection,
+        geometry: IslandGeometry,
+        height: f32,
+        radius: f32,
+        fill: Color,
+        notch: NotchBody,
+        glass: Option<Theme>,
+    ) -> Result<Self> {
+        let c = &gfx.compositor;
+        let left = geometry.left.round();
+        // The shoulders are the corners of the notch's own mask, drawn at
+        // the bar's height and shown unscaled, one side each.
+        let shoulder = notch.shoulder;
+        let mask_width = (60.0 * geometry.scale).ceil() + 2.0;
+        let fill_brush = c.CreateColorBrushWithColor(fill)?;
+        let shoulders = [(0.0, left - shoulder), (1.0, left + geometry.width)].map(|(side, x)| {
+            let mask = gfx.island_mask(mask_width, notch.height, geometry.scale)?;
+            mask.SetStretch(CompositionStretch::None)?;
+            mask.SetHorizontalAlignmentRatio(side)?;
+            mask.SetVerticalAlignmentRatio(0.0)?;
+            let brush = c.CreateMaskBrush()?;
+            brush.SetSource(&fill_brush)?;
+            brush.SetMask(&mask)?;
+            let sprite = c.CreateSpriteVisual()?;
+            sprite.SetBrush(&brush)?;
+            sprite.SetSize(Vector2::new(shoulder, shoulder))?;
+            sprite.SetOffset(Vector3::new(x, 0.0, 0.0))?;
+            layers.InsertAtTop(&sprite)?;
+            Ok::<_, anyhow::Error>(sprite)
+        });
+        let [first, second] = shoulders;
+        let shoulders = [first?, second?];
+        let full = geometry.top + height;
+        let shape = c.CreateContainerVisual()?;
+        shape.SetSize(Vector2::new(geometry.width, full))?;
+        shape.SetOffset(Vector3::new(left, 0.0, 0.0))?;
+        let outline = c.CreateRoundedRectangleGeometry()?;
+        outline.SetOffset(Vector2::new(0.0, -radius))?;
+        outline.SetSize(Vector2::new(geometry.width, full + radius))?;
+        outline.SetCornerRadius(Vector2::new(radius, radius))?;
+        shape.SetClip(&c.CreateGeometricClipWithGeometry(&outline)?)?;
+        // Wider and taller than the panel, so the springs' overshoot shows.
+        let spare = geometry.px(32.0);
+        let (fill_width, fill_height) = (geometry.width + 2.0 * spare, full + spare);
+        let veil = match glass {
+            Some(theme) => {
+                let panel = theme.panel(
+                    gfx,
+                    Vector2::new(fill_width, fill_height),
+                    0.0,
+                    geometry.scale,
+                )?;
+                panel.SetOffset(Vector3::new(-spare, 0.0, 0.0))?;
+                shape.Children()?.InsertAtTop(&panel)?;
+                let veil = add_visual(
+                    c,
+                    &shape.Children()?,
+                    &c.CreateColorBrushWithColor(fill)?.cast()?,
+                    -spare,
+                    0.0,
+                    fill_width,
+                    fill_height,
+                )?;
+                // At rest the panel is all glass; an animation shows them.
+                veil.SetOpacity(0.0)?;
+                for shoulder in &shoulders {
+                    shoulder.SetOpacity(0.0)?;
+                }
+                Some(veil)
+            }
+            None => {
+                add_visual(
+                    c,
+                    &shape.Children()?,
+                    &c.CreateColorBrushWithColor(fill)?.cast()?,
+                    -spare,
+                    0.0,
+                    fill_width,
+                    fill_height,
+                )?;
+                None
+            }
+        };
+        let content = c.CreateContainerVisual()?;
+        content.SetSize(Vector2::new(geometry.width, height))?;
+        content.SetOffset(Vector3::new(0.0, geometry.top, 0.0))?;
+        shape.Children()?.InsertAtTop(&content)?;
+        layers.InsertAtTop(&shape)?;
+        Ok(Self {
+            outline,
+            content,
+            left,
+            width: geometry.width,
+            height: full,
+            radius,
+            content_top: geometry.top,
+            lift: geometry.px(8.0),
+            shoulders,
+            shoulder,
+            veil,
+        })
+    }
+
+    /// Grows the outline out of `notch` (`opening`) or back into it, from
+    /// `progress` (0–1) of the way, so a rebuild carries a running one on.
+    /// Opening, the width leads on a lively spring and the height follows
+    /// on a calmer one; closing settles without bouncing. The compositor
+    /// runs it at the display's own refresh rate, with nothing redrawn.
+    fn animate(
+        &self,
+        c: &Compositor,
+        notch: NotchBody,
+        opening: bool,
+        progress: f32,
+    ) -> Result<()> {
+        const STEPS: u32 = 48;
+        let ms = if opening {
+            NOTCH_OPEN_MS
+        } else {
+            NOTCH_CLOSE_MS
+        };
+        let seconds = ms as f32 / 1000.0;
+        let from_left = notch.left - self.left;
+        let linear = c.CreateLinearEasingFunction()?;
+        let size = c.CreateVector2KeyFrameAnimation()?;
+        let offset = c.CreateVector2KeyFrameAnimation()?;
+        let corner = c.CreateVector2KeyFrameAnimation()?;
+        let left_shoulder = c.CreateScalarKeyFrameAnimation()?;
+        let right_shoulder = c.CreateScalarKeyFrameAnimation()?;
+        for step in 0..=STEPS {
+            let at = step as f32 / STEPS as f32;
+            let t = at * seconds;
+            let (across, down) = if step == STEPS {
+                if opening { (1.0, 1.0) } else { (0.0, 0.0) }
+            } else if opening {
+                (spring(t, 0.6, 20.0), spring(t - 0.04, 0.68, 17.0))
+            } else {
+                (1.0 - settle(t, 26.0), 1.0 - settle(t, 30.0))
+            };
+            let width = notch.width + (self.width - notch.width) * across;
+            let height = notch.height + (self.height - notch.height) * down;
+            let radius = notch.radius + (self.radius - notch.radius) * down.clamp(0.0, 1.0);
+            size.InsertKeyFrameWithEasingFunction(
+                at,
+                Vector2::new(width, height + self.radius),
+                &linear,
+            )?;
+            let edge = from_left * (1.0 - across);
+            offset.InsertKeyFrameWithEasingFunction(
+                at,
+                Vector2::new(edge, -self.radius),
+                &linear,
+            )?;
+            left_shoulder.InsertKeyFrameWithEasingFunction(
+                at,
+                self.left + edge - self.shoulder,
+                &linear,
+            )?;
+            right_shoulder.InsertKeyFrameWithEasingFunction(
+                at,
+                self.left + edge + width,
+                &linear,
+            )?;
+            corner.InsertKeyFrameWithEasingFunction(at, Vector2::new(radius, radius), &linear)?;
+        }
+        // The content waits for room, then drops in; closing, it goes first.
+        let ease =
+            c.CreateCubicBezierEasingFunction(Vector2::new(0.2, 0.8), Vector2::new(0.2, 1.0))?;
+        let fade = c.CreateScalarKeyFrameAnimation()?;
+        let drop = c.CreateScalarKeyFrameAnimation()?;
+        let (top, lifted) = (self.content_top, self.content_top - self.lift);
+        if opening {
+            fade.InsertKeyFrame(0.0, 0.0)?;
+            fade.InsertKeyFrame(0.3, 0.0)?;
+            fade.InsertKeyFrameWithEasingFunction(0.62, 1.0, &ease)?;
+            fade.InsertKeyFrame(1.0, 1.0)?;
+            drop.InsertKeyFrame(0.0, lifted)?;
+            drop.InsertKeyFrame(0.3, lifted)?;
+            drop.InsertKeyFrameWithEasingFunction(0.7, top, &ease)?;
+            drop.InsertKeyFrame(1.0, top)?;
+        } else {
+            fade.InsertKeyFrame(0.0, 1.0)?;
+            fade.InsertKeyFrameWithEasingFunction(0.3, 0.0, &linear)?;
+            fade.InsertKeyFrame(1.0, 0.0)?;
+            drop.InsertKeyFrame(0.0, top)?;
+            drop.InsertKeyFrameWithEasingFunction(0.3, lifted, &linear)?;
+            drop.InsertKeyFrame(1.0, lifted)?;
+        }
+        let duration = TimeSpan {
+            Duration: i64::from(ms) * 10_000,
+        };
+        for animation in [&size, &offset, &corner] {
+            animation.SetDuration(duration)?;
+        }
+        for animation in [&fade, &drop, &left_shoulder, &right_shoulder] {
+            animation.SetDuration(duration)?;
+        }
+        self.outline.StartAnimation(h!("Size"), &size)?;
+        self.outline.StartAnimation(h!("Offset"), &offset)?;
+        self.outline.StartAnimation(h!("CornerRadius"), &corner)?;
+        self.content.StartAnimation(h!("Opacity"), &fade)?;
+        self.content.StartAnimation(h!("Offset.Y"), &drop)?;
+        self.shoulders[0].StartAnimation(h!("Offset.X"), &left_shoulder)?;
+        self.shoulders[1].StartAnimation(h!("Offset.X"), &right_shoulder)?;
+        // Frosted: black like the notch at the start of an opening (and the
+        // end of a closing), glass in between.
+        let melt = self
+            .veil
+            .as_ref()
+            .map(|_| -> Result<_> {
+                let melt = c.CreateScalarKeyFrameAnimation()?;
+                melt.SetDuration(duration)?;
+                if opening {
+                    melt.InsertKeyFrame(0.0, 1.0)?;
+                    melt.InsertKeyFrame(0.12, 1.0)?;
+                    melt.InsertKeyFrameWithEasingFunction(0.55, 0.0, &ease)?;
+                    melt.InsertKeyFrame(1.0, 0.0)?;
+                } else {
+                    melt.InsertKeyFrame(0.0, 0.0)?;
+                    melt.InsertKeyFrameWithEasingFunction(0.8, 1.0, &ease)?;
+                    melt.InsertKeyFrame(1.0, 1.0)?;
+                }
+                Ok(melt)
+            })
+            .transpose()?;
+        let melting: Vec<&SpriteVisual> = match (&self.veil, &melt) {
+            (Some(veil), Some(melt)) => {
+                let all = [veil, &self.shoulders[0], &self.shoulders[1]];
+                for visual in all {
+                    visual.StartAnimation(h!("Opacity"), melt)?;
+                }
+                all.to_vec()
+            }
+            _ => Vec::new(),
+        };
+        if progress > 0.0 {
+            let progress = progress.min(1.0);
+            for shoulder in &self.shoulders {
+                shoulder
+                    .TryGetAnimationController(h!("Offset.X"))?
+                    .SetProgress(progress)?;
+            }
+            for visual in melting {
+                visual
+                    .TryGetAnimationController(h!("Opacity"))?
+                    .SetProgress(progress)?;
+            }
+            for property in [h!("Size"), h!("Offset"), h!("CornerRadius")] {
+                self.outline
+                    .TryGetAnimationController(property)?
+                    .SetProgress(progress)?;
+            }
+            for property in [h!("Opacity"), h!("Offset.Y")] {
+                self.content
+                    .TryGetAnimationController(property)?
+                    .SetProgress(progress)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// An underdamped spring's step response at `t` seconds: 0 at rest, 1 at
+/// its target, overshooting a little (more with a lower `damping`).
+fn spring(t: f32, damping: f32, omega: f32) -> f32 {
+    if t <= 0.0 {
+        return 0.0;
+    }
+    let damped = omega * (1.0 - damping * damping).sqrt();
+    let decay = (-damping * omega * t).exp();
+    1.0 - decay * ((damped * t).cos() + damping * omega / damped * (damped * t).sin())
+}
+
+/// A critically damped spring's step response: no overshoot.
+fn settle(t: f32, omega: f32) -> f32 {
+    if t <= 0.0 {
+        return 0.0;
+    }
+    1.0 - (1.0 + omega * t) * (-omega * t).exp()
+}
+
+/// Fades a visual out over the first part of a notch closing.
+fn fade_out(c: &Compositor, visual: &ContainerVisual, progress: f32) -> Result<()> {
+    let fade = c.CreateScalarKeyFrameAnimation()?;
+    fade.SetDuration(TimeSpan {
+        Duration: i64::from(NOTCH_CLOSE_MS) * 10_000,
+    })?;
+    fade.InsertKeyFrame(0.0, 1.0)?;
+    fade.InsertKeyFrameWithEasingFunction(0.4, 0.0, &c.CreateLinearEasingFunction()?)?;
+    fade.InsertKeyFrame(1.0, 0.0)?;
+    visual.StartAnimation(h!("Opacity"), &fade)?;
+    if progress > 0.0 {
+        visual
+            .TryGetAnimationController(h!("Opacity"))?
+            .SetProgress(progress.min(1.0))?;
+    }
+    Ok(())
+}
+
+/// A solid rounded surface (the notch's colour), returning its content.
+fn solid_surface(
+    c: &Compositor,
+    layers: &VisualCollection,
+    geometry: IslandGeometry,
+    height: f32,
+    radius: f32,
+    fill: Color,
+) -> Result<VisualCollection> {
+    let size = Vector2::new(geometry.width, height);
+    let surface = c.CreateContainerVisual()?;
+    surface.SetSize(size)?;
+    surface.SetOffset(Vector3::new(geometry.left.round(), geometry.top, 0.0))?;
+    let outline = c.CreateRoundedRectangleGeometry()?;
+    outline.SetSize(size)?;
+    outline.SetCornerRadius(Vector2::new(radius, radius))?;
+    surface.SetClip(&c.CreateGeometricClipWithGeometry(&outline)?)?;
+    let children = surface.Children()?;
+    add_visual(
+        c,
+        &children,
+        &c.CreateColorBrushWithColor(fill)?.cast()?,
+        0.0,
+        0.0,
+        geometry.width,
+        height,
+    )?;
+    layers.InsertAtTop(&surface)?;
+    Ok(children)
 }
 
 fn popup_surface(
@@ -5194,7 +6916,7 @@ fn draw_compact_player(
         (width - side) / 2.0
     };
     if let Some(cover) = cover {
-        add_visual(
+        let visual = add_visual(
             c,
             layers,
             &cover.cast()?,
@@ -5202,8 +6924,13 @@ fn draw_compact_player(
             (height - side) / 2.0,
             side,
             side,
-        )?
-        .SetOpacity(if track.playing { 1.0 } else { 0.7 })?;
+        )?;
+        visual.SetOpacity(if track.playing { 1.0 } else { 0.7 })?;
+        // The artwork is square; in the bar it shows as a circle.
+        let round = c.CreateRoundedRectangleGeometry()?;
+        round.SetSize(Vector2::new(side, side))?;
+        round.SetCornerRadius(Vector2::new(side / 2.0, side / 2.0))?;
+        visual.SetClip(&c.CreateGeometricClipWithGeometry(&round)?)?;
     }
     if show_title {
         let label = gfx.text_brush_fitted(
@@ -5279,7 +7006,7 @@ fn draw_bubble_player(
         (width - side) / 2.0
     };
     if let Some(cover) = cover {
-        add_visual(
+        let visual = add_visual(
             c,
             layers,
             &cover.cast()?,
@@ -5287,8 +7014,13 @@ fn draw_bubble_player(
             (height - side) / 2.0,
             side,
             side,
-        )?
-        .SetOpacity(if track.playing { 1.0 } else { 0.7 })?;
+        )?;
+        visual.SetOpacity(if track.playing { 1.0 } else { 0.7 })?;
+        // The artwork is square; in the bar it shows as a circle.
+        let round = c.CreateRoundedRectangleGeometry()?;
+        round.SetSize(Vector2::new(side, side))?;
+        round.SetCornerRadius(Vector2::new(side / 2.0, side / 2.0))?;
+        visual.SetClip(&c.CreateGeometricClipWithGeometry(&round)?)?;
     }
     if show_title {
         let fitted;
@@ -6375,16 +8107,15 @@ mod island_tests {
                             }
                         })
                         .collect();
+                    // One dot per app playing, in order, beside the controls.
                     assert_eq!(
                         selector.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-                        [3, 2]
+                        [1, 2, 3]
                     );
+                    let panel_bottom = (HEIGHT + PANEL_GAP + look.panel_height()) * scale;
                     for (_, (left, top, right, bottom)) in selector {
                         assert!(left >= bar.panel_span.left && right <= bar.panel_span.right);
-                        assert!(
-                            top >= (HEIGHT + PANEL_GAP) * scale
-                                && bottom < (HEIGHT + PANEL_GAP + 46.0) * scale
-                        );
+                        assert!(top >= (HEIGHT + PANEL_GAP) * scale && bottom <= panel_bottom);
                         assert!(!bar.island_hits.iter().any(|hit| {
                             matches!(hit.action, IslandAction::Media(_))
                                 && hit.at((left + right) / 2.0, (top + bottom) / 2.0)
@@ -6398,10 +8129,16 @@ mod island_tests {
                         .context("volume capsule should be visible with the player")?
                         .geometry;
                     let progress = bar.progress_controls.as_ref().context("progress")?;
+                    let margin = progress.geometry.px(PLAYER_MARGIN);
                     assert_eq!(
-                        progress.width,
-                        progress.geometry.width - progress.geometry.px(52.0),
-                        "the progress track keeps only a balanced right inset"
+                        progress.right_edge,
+                        progress.geometry.width - margin,
+                        "the time left ends at the player's margin"
+                    );
+                    assert!(
+                        progress.width + 2.0 * progress.geometry.px(30.0)
+                            <= progress.geometry.width - 2.0 * margin,
+                        "the track leaves room for both times beside it"
                     );
                     assert!(
                         progress.geometry.left + progress.geometry.width <= capsule.left

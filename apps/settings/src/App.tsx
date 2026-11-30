@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type AppearanceMode,
+  type AudioOutput,
   type Config,
   type DockPosition,
   type DockDensity,
@@ -12,6 +13,7 @@ import {
   type GenieSpeed,
   type Glass,
   type MascotCharacter,
+  type IslandMaterial,
   type IslandStyle,
   type Language,
   type UpdateInfo,
@@ -28,6 +30,7 @@ import {
   openAnimationSettings,
   loadWindowsPreferences,
   installUpdate,
+  loadAudioOutputs,
   loadConfig,
   loadWallpaperPreview,
   takeSettingsTarget,
@@ -82,6 +85,8 @@ export function App() {
   const [config, setConfig] = useState<Config | null>(null);
   const [autostart, setAutostartState] = useState(false);
   const [windowsPreferences, setWindowsPreferences] = useState<WindowsPreferences | null>(null);
+  /** Speakers and headphones for the player's output menu; null while read. */
+  const [audioOutputs, setAudioOutputs] = useState<AudioOutput[] | null>(null);
   // Keep the animation notice from flashing while the initial system read is pending.
   const animations = windowsPreferences?.animations ?? true;
   const [section, setSection] = useState<SectionId>("dock");
@@ -135,6 +140,10 @@ export function App() {
       loadWindowsPreferences()
         .then((values) => { if (alive) setWindowsPreferences(values); })
         .catch(() => { });
+      // Read again on focus too, so a device plugged in meanwhile shows.
+      loadAudioOutputs()
+        .then((values) => { if (alive) setAudioOutputs(values); })
+        .catch(() => { if (alive) setAudioOutputs([]); });
     };
     const refreshOnFocus = async () => {
       const read = ++focusRead;
@@ -772,6 +781,54 @@ export function App() {
                     ]}
                     onChange={(menuBarIslandStyle) => update({ menuBarIslandStyle })}
                   />
+                </SubRow>
+                <SubRow
+                  label={t.islandMaterial}
+                  hint={t.islandMaterialHint}
+                  open={config.menuBar && (config.menuBarMusic || config.aiUsage) && config.menuBarIslandStyle === "notch"}
+                >
+                  <Segmented<IslandMaterial>
+                    label={t.islandMaterial}
+                    value={config.menuBarIslandMaterial ?? "black"}
+                    options={[
+                      { value: "black", label: t.islandMaterialBlack },
+                      { value: "frosted", label: t.islandMaterialFrosted },
+                    ]}
+                    onChange={(menuBarIslandMaterial) => update({ menuBarIslandMaterial })}
+                  />
+                </SubRow>
+                <SubRow
+                  label={t.audioOutputs}
+                  hint={t.audioOutputsHint}
+                  stacked
+                  open={config.menuBar && config.menuBarMusic}
+                >
+                  <div className="output-list">
+                    {audioOutputs === null ? null : audioOutputs.length === 0 ? (
+                      <span className="row-hint">{t.audioOutputsNone}</span>
+                    ) : (
+                      audioOutputs.map((output) => {
+                        const hidden = config.menuBarHiddenOutputs ?? [];
+                        return (
+                          <div className="output-choice" key={output.id}>
+                            <span className="output-name">
+                              {output.name}
+                              {output.default ? <span className="output-current"> · {t.audioOutputsCurrent}</span> : null}
+                            </span>
+                            <Toggle
+                              label={output.name}
+                              checked={!hidden.includes(output.id)}
+                              onChange={(shown) => update({
+                                menuBarHiddenOutputs: shown
+                                  ? hidden.filter((id) => id !== output.id)
+                                  : [...hidden, output.id],
+                              })}
+                            />
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
                 </SubRow>
                 <SubRow label={t.clockTarget} hint={config.menuBarClockTarget ?? t.clockTargetDefault} open={config.menuBar}>
                   <div className="push-group">

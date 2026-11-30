@@ -324,6 +324,7 @@ impl App {
     pub(super) fn apply_menu_bar_setting(&mut self) {
         let widgets = MenuBarWidgets {
             island_style: self.config.menu_bar_island_style,
+            island_material: self.config.menu_bar_island_material,
             notifications: self.config.menu_bar_notifications,
             system_monitor: self.config.menu_bar_system_monitor,
         };

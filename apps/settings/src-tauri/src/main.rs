@@ -94,6 +94,32 @@ async fn windows_preferences() -> Result<WindowsPreferences, String> {
     .map_err(|error| error.to_string())
 }
 
+/// A speaker or headphones, for the list of what the player's output menu
+/// offers.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AudioOutputChoice {
+    id: String,
+    name: String,
+    default: bool,
+}
+
+#[tauri::command]
+async fn audio_outputs() -> Result<Vec<AudioOutputChoice>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        muelle_shell::audio_outputs::list_anywhere()
+            .into_iter()
+            .map(|output| AudioOutputChoice {
+                id: output.id,
+                name: output.name,
+                default: output.default,
+            })
+            .collect()
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
 /// The page of Windows Settings with that switch: "Animation effects" on
 /// Windows 11, "Show animations in Windows" on Windows 10.
 #[tauri::command]
@@ -405,6 +431,7 @@ fn main() {
             get_autostart,
             set_autostart,
             windows_preferences,
+            audio_outputs,
             open_animation_settings,
             pick_folder,
             pick_clock_target,

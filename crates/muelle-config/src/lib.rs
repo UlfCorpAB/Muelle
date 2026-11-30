@@ -108,6 +108,11 @@ pub struct Config {
     pub menu_bar_music: bool,
     /// Visual style and placement of the music and AI usage island in the menu bar.
     pub menu_bar_island_style: IslandStyle,
+    /// The notch's panels: black (the default) or frosted glass.
+    pub menu_bar_island_material: IslandMaterial,
+    /// Audio outputs (Windows endpoint ids) left out of the player's output
+    /// menu. A list of hidden ones, so a newly plugged device shows at once.
+    pub menu_bar_hidden_outputs: Vec<String>,
     /// A bell at the right end of the menu bar that opens the Windows
     /// notification center (issue #55). Off by default, so the bar looks as
     /// it always did; the clock opens notifications either way unless
@@ -302,6 +307,18 @@ pub enum IslandStyle {
     #[default]
     #[serde(other)]
     Notch,
+}
+
+/// What the notch is made of when it grows into a panel (Music, AI usage).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IslandMaterial {
+    /// Frosted glass over the desktop, like the menu bar's other popups.
+    Frosted,
+    /// Solid black, as the iPhone's Dynamic Island.
+    #[default]
+    #[serde(other)]
+    Black,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -605,6 +622,8 @@ impl Default for Config {
             ai_usage: true,
             menu_bar_music: true,
             menu_bar_island_style: IslandStyle::Notch,
+            menu_bar_island_material: IslandMaterial::Black,
+            menu_bar_hidden_outputs: Vec::new(),
             menu_bar_notifications: false,
             menu_bar_system_monitor: false,
             menu_bar_all_displays: true,

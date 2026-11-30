@@ -62,6 +62,27 @@ pub fn decode(bytes: &[u8], side: u32, max_pixels: u64) -> Option<IconImage> {
     }
 }
 
+/// The largest centered square of the image, unrounded: the place that
+/// shows it rounds its corners (or makes it a circle) as it draws it.
+#[must_use]
+pub fn square(image: IconImage) -> IconImage {
+    let side = image.width.min(image.height);
+    if image.width == image.height {
+        return image;
+    }
+    let (left, top) = ((image.width - side) / 2, (image.height - side) / 2);
+    let mut bgra = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        let start = (((y + top) * image.width + left) * 4) as usize;
+        bgra.extend_from_slice(&image.bgra[start..start + (side * 4) as usize]);
+    }
+    IconImage {
+        width: side,
+        height: side,
+        bgra,
+    }
+}
+
 /// Center crop and antialias the edge once, before sharing the image with UI.
 #[must_use]
 pub fn circular(image: IconImage) -> IconImage {

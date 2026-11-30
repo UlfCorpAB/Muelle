@@ -207,10 +207,11 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                 MirrorEvent::CheckPointer if !menu_open => bar.check_pointer(&gfx)?,
                 MirrorEvent::CheckPointer => {}
                 MirrorEvent::FinishHide(epoch) => bar.finish_hide(&gfx, epoch)?,
-                MirrorEvent::Scroll(point, delta) => used = bar.scroll_usage_at(point, delta)?,
+                MirrorEvent::Scroll(point, delta) => used = bar.scroll_island_at(point, delta)?,
                 MirrorEvent::VolumeFlush => bar.flush_volume()?,
                 MirrorEvent::ProgressTick => bar.progress_tick(&gfx)?,
                 MirrorEvent::Dismiss => bar.dismiss_island(&gfx)?,
+                MirrorEvent::FinishPanelClose => bar.finish_panel_close(&gfx)?,
             }
             Ok(None)
         })?;
@@ -232,7 +233,7 @@ pub fn menu_bar_slider_press(x: f32, y: f32) {
 
 pub fn menu_bar_scrolled(point: POINT, delta: i16) -> bool {
     with_app_value("desplazar uso de IA", |app| match &mut app.menubar {
-        Some(bar) => bar.scroll_usage_at(point, delta),
+        Some(bar) => bar.scroll_island_at(point, delta),
         None => Ok(false),
     })
 }
@@ -468,6 +469,13 @@ pub fn menu_bar_check_pointer() {
 pub fn menu_bar_finish_hide(completed_epoch: Option<usize>) {
     with_app("ocultar barra superior", |app| match &mut app.menubar {
         Some(bar) => bar.finish_hide(&app.gfx, completed_epoch),
+        None => Ok(()),
+    });
+}
+
+pub fn menu_bar_finish_panel_close() {
+    with_app("barra superior", |app| match &mut app.menubar {
+        Some(bar) => bar.finish_panel_close(&app.gfx),
         None => Ok(()),
     });
 }

@@ -48,8 +48,9 @@ use windows::{
                 D2D1_COLOR_SPACE_SRGB, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
                 D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE,
                 D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-                D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
-                D2D1_PRIMITIVE_BLEND_COPY, D2D1_PRIMITIVE_BLEND_SOURCE_OVER, D2D1_ROUNDED_RECT,
+                D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_LINE_JOIN_ROUND,
+                D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRIMITIVE_BLEND_COPY,
+                D2D1_PRIMITIVE_BLEND_SOURCE_OVER, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
                 D2D1CreateDevice, ID2D1Device, ID2D1DeviceContext,
             },
             Direct3D::D3D_DRIVER_TYPE_WARP,
@@ -134,6 +135,15 @@ const WHITE: D2D1_COLOR_F = D2D1_COLOR_F {
 pub(crate) mod network_glyph {
     pub const WIFI: [char; 4] = ['\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
     pub const WIFI_FULL: char = '\u{E701}';
+}
+
+/// The player's transport symbols (see `Gfx::media_symbol`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaSymbol {
+    Play,
+    Pause,
+    Previous,
+    Next,
 }
 
 pub struct LabelBrush {
@@ -320,6 +330,74 @@ impl Gfx {
     }
 
     /// Opaque island silhouette with curved shoulders at the screen edge.
+    /// A solid media symbol, as iOS draws them (filled, softly rounded
+    /// corners), white on a `size` × `size` pixel square for a mask brush
+    /// to colour. The icon font only has outlined ones.
+    pub fn media_symbol(&self, symbol: MediaSymbol, size: f32) -> Result<CompositionSurfaceBrush> {
+        let side = size.ceil().max(1.0);
+        self.draw(side as u32, side as u32, |dc| {
+            let s = side;
+            let point = |(x, y): (f32, f32)| Vector2 { X: x * s, Y: y * s };
+            // A stroke with round joins over each filled triangle rounds
+            // its corners; the points sit inside by half its width.
+            let rounding = (s * 0.08).max(1.0);
+            let triangles: &[[(f32, f32); 3]] = match symbol {
+                MediaSymbol::Play => &[[(0.26, 0.16), (0.26, 0.84), (0.84, 0.5)]],
+                MediaSymbol::Next => &[
+                    [(0.08, 0.26), (0.08, 0.74), (0.48, 0.5)],
+                    [(0.52, 0.26), (0.52, 0.74), (0.92, 0.5)],
+                ],
+                MediaSymbol::Previous => &[
+                    [(0.92, 0.26), (0.92, 0.74), (0.52, 0.5)],
+                    [(0.48, 0.26), (0.48, 0.74), (0.08, 0.5)],
+                ],
+                MediaSymbol::Pause => &[],
+            };
+            // SAFETY: The geometries, sinks, style and brush stay alive
+            // through the drawing calls.
+            unsafe {
+                let white = dc.CreateSolidColorBrush(&WHITE, None)?;
+                if symbol == MediaSymbol::Pause {
+                    for left in [0.24, 0.58] {
+                        dc.FillRoundedRectangle(
+                            &D2D1_ROUNDED_RECT {
+                                rect: D2D_RECT_F {
+                                    left: s * left,
+                                    top: s * 0.14,
+                                    right: s * (left + 0.18),
+                                    bottom: s * 0.86,
+                                },
+                                radiusX: s * 0.05,
+                                radiusY: s * 0.05,
+                            },
+                            &white,
+                        );
+                    }
+                }
+                let factory = dc.GetFactory()?;
+                let style = factory.CreateStrokeStyle(
+                    &D2D1_STROKE_STYLE_PROPERTIES {
+                        lineJoin: D2D1_LINE_JOIN_ROUND,
+                        ..Default::default()
+                    },
+                    None,
+                )?;
+                for corners in triangles {
+                    let shape = factory.CreatePathGeometry()?;
+                    let sink = shape.Open()?;
+                    sink.BeginFigure(point(corners[0]), D2D1_FIGURE_BEGIN_FILLED);
+                    sink.AddLine(point(corners[1]));
+                    sink.AddLine(point(corners[2]));
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    sink.Close()?;
+                    dc.FillGeometry(&shape, &white, None);
+                    dc.DrawGeometry(&shape, &white, rounding, &style);
+                }
+            }
+            Ok(())
+        })
+    }
+
     pub fn island_mask(
         &self,
         width: f32,

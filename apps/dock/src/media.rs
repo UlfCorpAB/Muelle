@@ -138,7 +138,7 @@ fn timeline_age(updated: i64, now: SystemTime) -> Duration {
     Duration::from_secs_f64(ticks as f64 / 10_000_000.0)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Control {
     Previous,
     PlayPause,
@@ -266,8 +266,10 @@ fn read_artwork(thumbnail: IRandomAccessStreamReference) -> Option<Arc<IconImage
     }
     let mut bytes = vec![0; size as usize];
     reader.ReadBytes(&mut bytes).ok()?;
+    // Kept square: the player rounds its corners as on iOS, and the small
+    // covers in the bar draw it as a circle.
     imagery::decode(&bytes, 128, 16_000_000)
-        .map(imagery::circular)
+        .map(imagery::square)
         .map(Arc::new)
 }
 

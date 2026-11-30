@@ -651,6 +651,30 @@ input:focus-visible {
   gap: 6px;
 }
 
+/* The player's output menu: one switch per speaker or headphones. */
+.output-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.output-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.output-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.output-current {
+  color: var(--text-dim);
+}
+
 .push-danger {
   background: #ff453a;
   color: #fff;

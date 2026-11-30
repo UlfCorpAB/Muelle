@@ -58,6 +58,8 @@ pub struct Strings {
     pub remove_from_dock: &'static str,
     pub shell_operation_failed: &'static str,
     pub keyboard_settings: &'static str,
+    /// Opens Windows Sound settings, at the end of the player's output menu.
+    pub sound_settings: &'static str,
     pub keyboard: &'static str,
     pub jump_pinned: &'static str,
     pub jump_frequent: &'static str,

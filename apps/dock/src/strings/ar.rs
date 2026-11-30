@@ -42,6 +42,7 @@ pub(super) const TEXT: Strings = Strings {
     remove_from_dock: "إزالة من Dock",
     shell_operation_failed: "تعذر بدء العملية. حاول مجددًا بعد قليل.",
     keyboard_settings: "إعدادات اللغة ولوحة المفاتيح…",
+    sound_settings: "إعدادات الصوت…",
     keyboard: "لوحة المفاتيح",
     jump_pinned: "مثبتة",
     jump_frequent: "متكررة",

@@ -94,6 +94,27 @@ cd apps\settings; pnpm test; pnpm build
      numbers: change both together.
    - The looks were designed with an offline simulation, never seen on Windows by Claude.
 
+4. **iOS-style notch and player** (all in `apps/dock/src/menubar.rs` unless noted):
+   - With the Notch style, the notch itself grows into the Music and AI usage panels
+     (`NotchShape`, `NotchBody`, `Morph`): a rounded-rectangle clip springs out of the
+     notch (width leads, height follows) with the notch's curved shoulders riding along,
+     and shrinks back on close (`dismiss_island` → `PANEL_CLOSE_TIMER` →
+     `finish_panel_close`). Everything runs on the compositor; a rebuild mid-animation
+     carries it on via `SetProgress`. Bottom corners 30 px (`NOTCH_PANEL_RADIUS`).
+   - Panel material: `Config::menu_bar_island_material` (`black` default, `frosted`);
+     frosted melts from the notch's black into glass (`NotchShape::veil`).
+   - Player layout as on iOS (`draw_player`, `PLAYER_*` constants): rounded-square art
+     (album art is now kept square, `imagery::square`; bar covers clip it round),
+     scrolling titles (`marquee`), waveform (`Waveform`, persists across rebuilds to ease
+     between playing and paused), 6 px timeline with "−0:15", solid symbols drawn in
+     `Gfx::media_symbol`, press bumps, play/pause swap, sliding between apps with page
+     dots (`PlayerMotion`).
+   - Output button → a frosted menu drawn inside the bar window (`draw_output_menu`,
+     row highlight in `hover_output`). Switching uses the undocumented `IPolicyConfig`
+     (`crates/muelle-shell/src/audio_outputs.rs`); on failure it opens Sound settings.
+     Hidden outputs: `Config::menu_bar_hidden_outputs`, chosen in Settings → Menu bar →
+     Sound outputs (`audio_outputs` Tauri command).
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never
@@ -102,5 +123,7 @@ cd apps\settings; pnpm test; pnpm build
   (`veil(solid, usual, clear)`), `vibrancy` (saturation %), `frost`, hairline alphas,
   shadow alpha. If the glass looks grey rather than picking up the wallpaper's colours,
   the vibrancy effect probably fell back: look for "vibrancia" in `muelle.log`.
+- The notch player (item 4) was tuned from the owner's screenshots on 2026-11-30; the
+  frosted panel and switching outputs on real devices were not yet seen working.
 - Magnification feel: `FOCUS_OMEGA` (higher = snappier, lower = floatier) and
   `HOVER_OMEGA` (entry/exit), both in `apps/dock/src/app.rs`.

@@ -789,14 +789,7 @@ mod tests {
         };
         let gfx = Gfx::new()?;
         let foreground = unsafe { GetForegroundWindow() };
-        for character in [
-            Character::Crab,
-            Character::Cat,
-            Character::Fox,
-            Character::Capybara,
-            Character::Mochi,
-            Character::Girl,
-        ] {
+        for character in [Character::Crab, Character::Capybara, Character::Olga] {
             for scale in [1.0, 1.25, 2.0] {
                 let places = [
                     Place::Along {

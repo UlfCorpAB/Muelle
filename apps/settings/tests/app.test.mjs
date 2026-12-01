@@ -405,7 +405,7 @@ test("reset selects the new intelligent default without changing pinned apps", a
   } finally { unmount(); }
 });
 
-test("the mascot is Claude's crab unless the cat is chosen, and only while it is on", async () => {
+test("the mascot is Claude's crab unless another is chosen, and only while it is on", async () => {
   const picker = (view) => [...elements(view.body())].find((node) =>
     node.props.label === texts.en.mascotCharacter && "value" in node.props);
   const off = fixture("dock", { mascot: false, mascotCharacter: undefined });
@@ -420,7 +420,7 @@ test("the mascot is Claude's crab unless the cat is chosen, and only while it is
   const unmount = await view.mount();
   try {
     assert.equal(picker(view).props.value, "crab");
-    assert.deepEqual(picker(view).props.options.map((option) => option.value), ["crab", "cat", "fox", "capybara", "mochi", "girl"]);
+    assert.deepEqual(picker(view).props.options.map((option) => option.value), ["crab", "capybara", "olga"]);
     // The break reminder is off unless chosen.
     const reminder = [...elements(view.body())].find((node) =>
       node.props.label === texts.en.mascotBreak && "checked" in node.props);
@@ -429,12 +429,12 @@ test("the mascot is Claude's crab unless the cat is chosen, and only while it is
       node.props.label === texts.en.mascotAlwaysVisible && "checked" in node.props);
     // On by default, as in the dock.
     assert.equal(companion.props.checked, true);
-    view.change(texts.en.mascotCharacter, "cat");
+    view.change(texts.en.mascotCharacter, "olga");
     view.change(texts.en.mascotAlwaysVisible, false);
     view.change(texts.en.mascotBreak, true);
     view.fire(60);
     await settle();
-    assert.deepEqual(view.calls, [{ mascotCharacter: "cat", mascotAlwaysVisible: false, mascotBreakReminder: true }]);
+    assert.deepEqual(view.calls, [{ mascotCharacter: "olga", mascotAlwaysVisible: false, mascotBreakReminder: true }]);
   } finally { unmount(); }
 });
 
@@ -443,14 +443,14 @@ test("mascot selections and reselects request one preview of the latest choice o
   const unmount = await view.mount();
   try {
     assert.deepEqual(view.mascotPreviews, [], "opening Settings must not play a preview");
-    view.change(texts.en.mascotCharacter, "cat");
-    view.change(texts.en.mascotCharacter, "fox");
+    view.change(texts.en.mascotCharacter, "olga");
+    view.change(texts.en.mascotCharacter, "capybara");
     view.fire(60); await settle();
-    assert.deepEqual(view.calls, [{ mascotCharacter: "fox" }]);
+    assert.deepEqual(view.calls, [{ mascotCharacter: "capybara" }]);
     assert.deepEqual(view.mascotPreviews, [true]);
     const picker = [...elements(view.body())].find((node) =>
       node.props.label === texts.en.mascotCharacter && "onReselect" in node.props);
-    picker.props.onReselect("fox");
+    picker.props.onReselect("capybara");
     view.fire(60); await settle();
     assert.deepEqual(view.mascotPreviews, [true, true]);
     view.change(texts.en.mascotBreak, true);
@@ -466,12 +466,12 @@ test("a failed mascot save retries its preview with the newer selected character
   });
   const unmount = await view.mount();
   try {
-    view.change(texts.en.mascotCharacter, "cat");
+    view.change(texts.en.mascotCharacter, "olga");
     view.fire(60); await settle();
     fail = false;
-    view.change(texts.en.mascotCharacter, "girl");
+    view.change(texts.en.mascotCharacter, "capybara");
     view.fire(60); await settle();
-    assert.deepEqual(view.calls, [{ mascotCharacter: "cat" }, { mascotCharacter: "girl" }]);
+    assert.deepEqual(view.calls, [{ mascotCharacter: "olga" }, { mascotCharacter: "capybara" }]);
     assert.deepEqual(view.mascotPreviews, [true, true]);
   } finally { unmount(); }
 });

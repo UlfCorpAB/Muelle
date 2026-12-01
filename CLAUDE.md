@@ -118,6 +118,13 @@ cd apps\settings; pnpm test; pnpm build
      Hidden outputs: `Config::menu_bar_hidden_outputs`, chosen in Settings → Menu bar →
      Sound outputs (`audio_outputs` Tauri command).
 
+5. **Pets: the crab, the capybara and Olga** (`apps/dock/src/mascot.rs`): the cat, fox,
+   mochi and girl were removed; a config naming one reads as the crab (`serde(other)`).
+   Olga is a pug in soft dark brown lines (`OLGA`, `olga_face`, `olga_pose`; colours `q`
+   `G` `N`), 34 cells wide, whole rows (`cells` takes the widest row). Designed from the
+   owner's reference picture; the Settings preview (`apps/settings/src/mascots.ts`) is her
+   happy face, generated from the same rows.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

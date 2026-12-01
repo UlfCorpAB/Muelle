@@ -612,11 +612,8 @@ export function App() {
                     value={config.mascotCharacter ?? "crab"}
                     options={[
                       { value: "crab", label: t.mascotCrab, preview: <MascotPreview character="crab" /> },
-                      { value: "cat", label: t.mascotCat, preview: <MascotPreview character="cat" /> },
-                      { value: "fox", label: t.mascotFox, preview: <MascotPreview character="fox" /> },
                       { value: "capybara", label: t.mascotCapybara, preview: <MascotPreview character="capybara" /> },
-                      { value: "mochi", label: t.mascotMochi, preview: <MascotPreview character="mochi" /> },
-                      { value: "girl", label: t.mascotGirl, preview: <MascotPreview character="girl" /> },
+                      { value: "olga", label: t.mascotOlga, preview: <MascotPreview character="olga" /> },
                     ]}
                     onChange={(mascotCharacter) => update({ mascotCharacter }, true)}
                     onReselect={(mascotCharacter) => update({ mascotCharacter }, true)}

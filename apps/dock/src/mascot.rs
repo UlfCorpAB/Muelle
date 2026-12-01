@@ -1,5 +1,4 @@
-//! The mascot: Claude's crab, a tabby cat, a fox, a capybara, a mochi or a
-//! chibi girl, in pixel art. All share the same event acts and optional quiet
+//! The mascot: Claude's crab, a capybara or Olga the pug, in pixel art. All share the same event acts and optional quiet
 //! companion choreography (see `companion`).
 //!
 //! Cost: nothing while it is away. An act creates a small click-through
@@ -57,20 +56,7 @@ fn color(cell: u8) -> Option<[u8; 3]> {
         b'r' => [236, 72, 72],
         b'R' => [255, 150, 150],
         b'z' => [235, 238, 245],
-        // The cat: tabby orange, its stripes, cream, inner ears, highlight
-        // and the light bands of its tail.
-        b'O' => [246, 170, 78],
-        b'S' => [228, 132, 46],
-        b'c' => [255, 241, 222],
-        b'n' => [242, 138, 150],
         b'w' => [255, 255, 255],
-        b't' => [255, 216, 160],
-        // The fox: red-orange, its shade, the inside of its ears and its
-        // dark legs.
-        b'F' => [238, 112, 38],
-        b'f' => [212, 86, 24],
-        b'y' => [255, 222, 186],
-        b'L' => [110, 52, 34],
         // The capybara: tan fur, its shade, its muzzle, the inside of its
         // ears and its legs.
         b'A' => [226, 150, 86],
@@ -78,19 +64,11 @@ fn color(cell: u8) -> Option<[u8; 3]> {
         b'M' => [160, 94, 58],
         b'u' => [204, 120, 86],
         b'U' => [140, 82, 54],
-        // The mochi: white, and the lavender of its lower half.
-        b'W' => [246, 245, 252],
-        b'V' => [229, 226, 250],
-        b'v' => [206, 199, 240],
-        // The girl: her hair and its sheen, skin and its shade, her eyes,
-        // the lavender trim of her shirt and her hair tie.
-        b'H' => [58, 36, 64],
-        b'I' => [150, 104, 150],
-        b'K' => [255, 228, 210],
-        b'J' => [247, 202, 182],
-        b'X' => [88, 62, 110],
-        b'P' => [156, 118, 220],
-        b'Q' => [186, 160, 240],
+        // Olga: her soft dark brown lines, fawn coat, and the brown of
+        // her muzzle and ear.
+        b'q' => [79, 32, 12],
+        b'G' => [254, 220, 178],
+        b'N' => [118, 76, 51],
         _ => return None,
     })
 }
@@ -133,16 +111,17 @@ type Mark = (usize, usize, u8);
 /// is, a space clears it.
 type Patch = (usize, usize, &'static [&'static str]);
 
-/// The cat and the fox are 26 cells wide and drawn as the left half of each
-/// row (columns 0 to 11), mirrored onto the right, so they are symmetric by
-/// construction; what is not (a tail, a highlight) is patched on top.
+/// Symmetric pets are 26 cells wide and drawn as the left half of each row
+/// (columns 0 to 11), mirrored onto the right; what is not symmetric is
+/// patched on top. Pets that are not symmetric give whole rows, at least
+/// this wide (Olga's are wider).
 const PET_WIDTH: usize = 26;
 /// Column `c` of a left half mirrors to column `PET_MIRROR - c`.
 const PET_MIRROR: usize = 23;
 
 struct Pet {
     /// Each row's left half, mirrored onto the right; or, for a mascot that
-    /// is not symmetric, the whole row (`PET_WIDTH` long), drawn as it is.
+    /// is not symmetric, the whole row (`PET_WIDTH` or longer), drawn as it is.
     half: &'static [&'static str],
     patches: &'static [Patch],
     /// Mid-step: a front paw lifted.
@@ -167,7 +146,7 @@ impl Pet {
             .half
             .iter()
             .map(|half| {
-                if half.len() == PET_WIDTH {
+                if half.len() >= PET_WIDTH {
                     return half.as_bytes().to_vec();
                 }
                 let mut row = vec![b'.'; PET_WIDTH];
@@ -214,84 +193,6 @@ impl Pet {
     }
 }
 
-/// A tabby cat, sitting, its tail curled up on the right.
-const CAT: Pet = Pet {
-    half: &[
-        ".....kk.....",
-        "....kOnk....",
-        "....kOnnkkkk",
-        "...kOOnOSOSO",
-        "..kOOOOOSOSO",
-        "..kOOOOOOOOO",
-        "..kOOOcccccc",
-        "..kOOccccccc",
-        "..kOcccccccc",
-        "kkkOcccccccc",
-        "..kOcccccccc",
-        "kkkOcccccccc",
-        "..kOcccccccc",
-        "..kOOccccccc",
-        "..kOOccccccc",
-        "...kOOcccccc",
-        "...kOOkccckc",
-        "...kkkkccckk",
-        "......kkkk..",
-    ],
-    patches: &[
-        // The highlight on its forehead.
-        (4, 4, &["ww", "w."]),
-        // The tail.
-        (
-            12,
-            21,
-            &["..kk.", ".kOtk", ".ktOk", ".kOOk", "OOOk.", "kkk.."],
-        ),
-    ],
-    step: &[(17, 6, &["kkkk", "    "])],
-    face: cat_face,
-    pose: still,
-};
-
-/// A red fox, sitting up, its bushy tail on the right.
-const FOX: Pet = Pet {
-    half: &[
-        "..kk........",
-        "..kykk......",
-        "..kyyFk.....",
-        "..kyyyFkkkkk",
-        "..kyyFFFFFFF",
-        "..kyFFFFFFFF",
-        ".kFFFFFFFFFF",
-        "kFFFFFFFFFFF",
-        "kcFFFFFFFFFF",
-        ".kccFFFFFFFc",
-        "kccccFFFFccc",
-        ".kcccccccccc",
-        // The jaw: the head stands out from the chest.
-        "...kkkkkkkkk",
-        "....kFFccccc",
-        "....kFFccccc",
-        "....kFFFcccc",
-        "...kFFFFcccc",
-        "...kFFFFcccc",
-        "...kFFFFLLcc",
-        "...kFFFFLLcc",
-        "...kFFFFLLcc",
-        "...kkkkkkkkk",
-    ],
-    patches: &[(
-        12,
-        18,
-        &[
-            ".....kk.", "....kwwk", "...kwwwk", "..kFwwck", "..kFFcck", ".kFFFFfk", "kFFFFFfk",
-            "kFFFFffk", "kFFFFfk.", "kkkkkk..",
-        ],
-    )],
-    step: &[(20, 8, &["kk", "  "])],
-    face: fox_face,
-    pose: still,
-};
-
 /// A capybara, a round loaf seen three-quarters: its muzzle and far eye
 /// to the right, so its faces are not mirrored.
 const CAPYBARA: Pet = Pet {
@@ -334,424 +235,6 @@ const CAPYBARA: Pet = Pet {
     face: capybara_face,
     pose: still,
 };
-
-/// A mochi: a soft white blob with mitten hands, which it raises when happy
-/// and brings to its mouth when curious.
-const MOCHI: Pet = Pet {
-    half: &[
-        "......kkkkkk",
-        "....kkWWWWWW",
-        "...kWWWWWWWW",
-        "..kWWWWWWWWW",
-        "..kWWWWWWWWW",
-        "..kWWWWWWWWW",
-        "..kWWWWWWWWW",
-        "..kWWWWWWWWW",
-        "..kWWWWWWWWW",
-        "..kWWWWWWWWW",
-        "..kVWWWWWWWW",
-        "..kVVWWWWWWW",
-        "..kVVVVVVVVV",
-        "...kvvvvvvvv",
-        "....kkkkkkkk",
-    ],
-    // Its highlight, on the left only.
-    patches: &[(2, 5, &["ww"]), (3, 4, &["w"])],
-    // It has no paws: its hands move instead (`mochi_pose`).
-    step: &[],
-    face: mochi_face,
-    pose: mochi_pose,
-};
-
-const MOCHI_HAND: &[&str] = &[".kkk.", "kWWWk", "kWWWk", "kVVVk", ".kkk."];
-
-/// Its hands: low at its sides, raised when happy, one at its mouth when
-/// curious; mid-step, the left one a row higher.
-fn mochi_pose(face: Face, step: bool) -> &'static [Patch] {
-    match (face, step) {
-        (Face::Happy, false) => &[(6, 0, MOCHI_HAND), (6, 19, MOCHI_HAND)],
-        (Face::Happy, true) => &[(5, 0, MOCHI_HAND), (6, 19, MOCHI_HAND)],
-        (Face::Neutral, false) => &[(10, 7, MOCHI_HAND)],
-        (Face::Neutral, true) => &[(9, 7, MOCHI_HAND)],
-        (_, false) => &[(10, 0, MOCHI_HAND), (10, 19, MOCHI_HAND)],
-        (_, true) => &[(9, 0, MOCHI_HAND), (10, 19, MOCHI_HAND)],
-    }
-}
-
-fn mochi_face(face: Face) -> (&'static [Mark], &'static [Mark]) {
-    match face {
-        // Round dot eyes.
-        Face::Neutral => (
-            &[(7, 8, b'e'), (7, 9, b'e'), (8, 8, b'e'), (8, 9, b'e')],
-            &[],
-        ),
-        Face::Happy => (
-            &[(8, 6, b'e'), (7, 7, b'e'), (7, 8, b'e'), (8, 9, b'e')],
-            &[],
-        ),
-        // Tall eyes and blushing.
-        Face::Love => (
-            &[(6, 8, b'e'), (7, 8, b'e'), (9, 6, b'p'), (9, 7, b'p')],
-            &[],
-        ),
-        Face::Sad => (
-            &[(7, 6, b'e'), (8, 7, b'e'), (8, 8, b'e'), (7, 9, b'e')],
-            &[(9, 15, b'b'), (10, 15, b'b')],
-        ),
-        Face::Sleep => (&[(8, 6, b'e'), (8, 7, b'e'), (8, 8, b'e')], &[]),
-    }
-}
-
-/// A chibi girl seen three-quarters, turned right: a bun up on the left
-/// tied with a lavender scrunchie, a tail hanging behind her head, a white
-/// shirt; her hands rest on the dock, rise to her cheeks or her chin with
-/// her mood. She is not symmetric, so her rows are whole.
-const GIRL: Pet = Pet {
-    half: &[
-        "....kkkkk.................",
-        "...kHHHHHkkkkkkkk.........",
-        "..kHHIIHHHHHHHHHHkk.......",
-        "..kHHHIHHHHHHHHHHHHk......",
-        "..kHHHHHHHHHHHHIHHHHk.....",
-        "..kQHHHHHHQHHIIHHHHHHk....",
-        "...kQPHHPQHHIHHHHHHHHHk...",
-        "....kHQQHHHHHHHHHHHHHHk...",
-        "..kkHHHHHHHHHHHHHHHHHHHk..",
-        ".kHkHHHHHHHHHHHHHHHHHHHk..",
-        "kHHkHHHHHHHHHKKHHKHHHHHk..",
-        "kHHkHHHHHHHKKKKKKKKHHHHk..",
-        "kHHkHHHHHHKKKKKKKKKKHHHk..",
-        "kHHHkHHHHHKKKKKKKKKKHHk...",
-        "kHHHkHHHKKKKKKKKKKKKHHk...",
-        "kHHHHkHHJKKKKKKKKKKKHk....",
-        ".kHHHHkHHKKKKKKKKKKKk.....",
-        "..kHHk.kHKKKKKKKKKKk......",
-        "...kk...kkHKKKKKKkk.......",
-        "........kkkkkJJJJkk.......",
-        "......kkWWWWkKKKKkWkk.....",
-        ".....kWWWWWPWkKKkWPWWk....",
-        ".....kWWWWPWWWkkWWPWWk....",
-        ".....kWWWWPWWWWWWWPWWk....",
-        ".....kVVVVVVVVVVVVVVVk....",
-        "......kkkkkkkkkkkkkkk.....",
-    ],
-    patches: &[],
-    // She has no paws: her hands move instead (`girl_pose`).
-    step: &[],
-    face: girl_face,
-    pose: girl_pose,
-};
-
-const GIRL_FIST: &[&str] = &[".kkk.", "kKKKk", "kKJKk", ".kkk."];
-const GIRL_PALM: &[&str] = &[".kk.", "kKKk", "kKJk", ".kk."];
-
-/// Her hands: resting on the dock, raised in fists when happy, under her
-/// cheeks when in love, one at her chin when worried; mid-step, the first
-/// one a row higher.
-fn girl_pose(face: Face, step: bool) -> &'static [Patch] {
-    match (face, step) {
-        (Face::Happy, false) => &[(19, 6, GIRL_FIST), (19, 17, GIRL_FIST)],
-        (Face::Happy, true) => &[(18, 6, GIRL_FIST), (19, 17, GIRL_FIST)],
-        (Face::Love, false) => &[(16, 8, GIRL_PALM), (16, 18, GIRL_PALM)],
-        (Face::Love, true) => &[(15, 8, GIRL_PALM), (16, 18, GIRL_PALM)],
-        (Face::Sad, false) => &[(16, 16, GIRL_FIST)],
-        (Face::Sad, true) => &[(15, 16, GIRL_FIST)],
-        (_, false) => &[(21, 8, GIRL_FIST), (21, 15, GIRL_FIST)],
-        (_, true) => &[(20, 8, GIRL_FIST), (21, 15, GIRL_FIST)],
-    }
-}
-
-fn girl_face(face: Face) -> (&'static [Mark], &'static [Mark]) {
-    // Nothing mirrored: drawn where it goes. Big eyes with a highlight.
-    const NEUTRAL: [Mark; 20] = [
-        (12, 11, b'w'),
-        (12, 12, b'e'),
-        (13, 11, b'X'),
-        (13, 12, b'e'),
-        (14, 11, b'e'),
-        (14, 12, b'e'),
-        (12, 17, b'w'),
-        (12, 18, b'e'),
-        (13, 17, b'X'),
-        (13, 18, b'e'),
-        (14, 17, b'e'),
-        (14, 18, b'e'),
-        (15, 10, b'p'),
-        (15, 11, b'p'),
-        (15, 18, b'p'),
-        (15, 19, b'p'),
-        (16, 13, b'e'),
-        (17, 14, b'e'),
-        (17, 15, b'e'),
-        (16, 16, b'e'),
-    ];
-    // Eyes closed in arcs, laughing.
-    const HAPPY: [Mark; 22] = [
-        (13, 10, b'e'),
-        (12, 11, b'e'),
-        (12, 12, b'e'),
-        (13, 13, b'e'),
-        (13, 16, b'e'),
-        (12, 17, b'e'),
-        (12, 18, b'e'),
-        (13, 19, b'e'),
-        (15, 10, b'p'),
-        (15, 11, b'p'),
-        (15, 18, b'p'),
-        (15, 19, b'p'),
-        (15, 13, b'e'),
-        (15, 14, b'e'),
-        (15, 15, b'e'),
-        (15, 16, b'e'),
-        (16, 13, b'e'),
-        (16, 14, b'm'),
-        (16, 15, b'm'),
-        (16, 16, b'e'),
-        (17, 14, b'e'),
-        (17, 15, b'e'),
-    ];
-    // Eyes closed, blushing, a soft smile.
-    const LOVE: [Mark; 18] = [
-        (13, 10, b'e'),
-        (12, 11, b'e'),
-        (12, 12, b'e'),
-        (13, 13, b'e'),
-        (13, 16, b'e'),
-        (12, 17, b'e'),
-        (12, 18, b'e'),
-        (13, 19, b'e'),
-        (14, 10, b'p'),
-        (14, 11, b'p'),
-        (15, 11, b'p'),
-        (14, 18, b'p'),
-        (14, 19, b'p'),
-        (15, 18, b'p'),
-        (16, 13, b'e'),
-        (17, 14, b'e'),
-        (17, 15, b'e'),
-        (16, 16, b'e'),
-    ];
-    // Worried brows, a small mouth, a bead of sweat.
-    const SAD: [Mark; 16] = [
-        (11, 11, b'e'),
-        (12, 12, b'e'),
-        (13, 11, b'X'),
-        (13, 12, b'e'),
-        (14, 11, b'e'),
-        (14, 12, b'e'),
-        (11, 18, b'e'),
-        (12, 17, b'e'),
-        (13, 17, b'e'),
-        (13, 18, b'X'),
-        (14, 17, b'e'),
-        (14, 18, b'e'),
-        (16, 14, b'e'),
-        (16, 15, b'e'),
-        (13, 20, b'b'),
-        (14, 20, b'b'),
-    ];
-    const SLEEP: [Mark; 14] = [
-        (13, 10, b'e'),
-        (14, 11, b'e'),
-        (14, 12, b'e'),
-        (13, 13, b'e'),
-        (13, 16, b'e'),
-        (14, 17, b'e'),
-        (14, 18, b'e'),
-        (13, 19, b'e'),
-        (15, 10, b'p'),
-        (15, 11, b'p'),
-        (15, 18, b'p'),
-        (15, 19, b'p'),
-        (16, 14, b'm'),
-        (16, 15, b'm'),
-    ];
-    let marks: &'static [Mark] = match face {
-        Face::Neutral => &NEUTRAL,
-        Face::Happy => &HAPPY,
-        Face::Love => &LOVE,
-        Face::Sad => &SAD,
-        Face::Sleep => &SLEEP,
-    };
-    (&[], marks)
-}
-
-/// Rosy cheeks, the cat's always and the fox's when in love.
-const CAT_CHEEK: [Mark; 2] = [(11, 5, b'p'), (11, 6, b'p')];
-/// The cat's "ω" mouth.
-const CAT_OMEGA: [Mark; 6] = [
-    (11, 9, b'e'),
-    (11, 11, b'e'),
-    (11, 12, b'e'),
-    (11, 14, b'e'),
-    (12, 10, b'e'),
-    (12, 13, b'e'),
-];
-/// An open mouth, outlined, with its inside: the cat's, a row below the
-/// fox's (see `FOX_OPEN`).
-const CAT_OPEN: [Mark; 10] = [
-    (11, 10, b'e'),
-    (11, 11, b'e'),
-    (11, 12, b'e'),
-    (11, 13, b'e'),
-    (12, 10, b'e'),
-    (12, 11, b'm'),
-    (12, 12, b'm'),
-    (12, 13, b'e'),
-    (13, 11, b'e'),
-    (13, 12, b'e'),
-];
-
-fn cat_face(face: Face) -> (&'static [Mark], &'static [Mark]) {
-    match face {
-        // Tall eyes and a "ω" mouth.
-        Face::Neutral => (
-            &[
-                (8, 7, b'e'),
-                (9, 7, b'e'),
-                (10, 7, b'e'),
-                CAT_CHEEK[0],
-                CAT_CHEEK[1],
-            ],
-            &CAT_OMEGA,
-        ),
-        // Eyes closed in an arc and an open mouth.
-        Face::Happy => (
-            &[
-                (9, 5, b'e'),
-                (8, 6, b'e'),
-                (8, 7, b'e'),
-                (9, 8, b'e'),
-                CAT_CHEEK[0],
-                CAT_CHEEK[1],
-            ],
-            &CAT_OPEN,
-        ),
-        // "> <" and an open mouth.
-        Face::Love => (
-            &[
-                (8, 6, b'e'),
-                (8, 7, b'e'),
-                (9, 8, b'e'),
-                (10, 6, b'e'),
-                (10, 7, b'e'),
-                CAT_CHEEK[0],
-                CAT_CHEEK[1],
-            ],
-            &CAT_OPEN,
-        ),
-        // Closed eyes, a frown and a tear.
-        Face::Sad => (
-            &[
-                (9, 5, b'e'),
-                (10, 6, b'e'),
-                (10, 7, b'e'),
-                (9, 8, b'e'),
-                CAT_CHEEK[0],
-                CAT_CHEEK[1],
-            ],
-            &[
-                (12, 10, b'e'),
-                (11, 11, b'e'),
-                (11, 12, b'e'),
-                (12, 13, b'e'),
-                (11, 15, b'b'),
-                (12, 15, b'b'),
-            ],
-        ),
-        // Shut eyes and a small round mouth.
-        Face::Sleep => (
-            &[
-                (9, 6, b'e'),
-                (9, 7, b'e'),
-                (9, 8, b'e'),
-                CAT_CHEEK[0],
-                CAT_CHEEK[1],
-            ],
-            &[
-                (11, 11, b'e'),
-                (11, 12, b'e'),
-                (12, 10, b'e'),
-                (12, 11, b'p'),
-                (12, 12, b'p'),
-                (12, 13, b'e'),
-                (13, 11, b'e'),
-                (13, 12, b'e'),
-            ],
-        ),
-    }
-}
-
-/// The fox's nose with a small "w" mouth.
-const FOX_SMILE: [Mark; 6] = [
-    (9, 11, b'e'),
-    (9, 12, b'e'),
-    (10, 10, b'e'),
-    (11, 11, b'e'),
-    (11, 12, b'e'),
-    (10, 13, b'e'),
-];
-/// Its nose and an open mouth, closed below by the jaw line.
-const FOX_OPEN: [Mark; 10] = [
-    (9, 11, b'e'),
-    (9, 12, b'e'),
-    (10, 10, b'e'),
-    (10, 11, b'e'),
-    (10, 12, b'e'),
-    (10, 13, b'e'),
-    (11, 10, b'e'),
-    (11, 11, b'm'),
-    (11, 12, b'm'),
-    (11, 13, b'e'),
-];
-
-fn fox_face(face: Face) -> (&'static [Mark], &'static [Mark]) {
-    match face {
-        Face::Neutral => (&[(6, 7, b'e'), (7, 7, b'e'), (8, 7, b'e')], &FOX_SMILE),
-        Face::Happy => (
-            &[(7, 5, b'e'), (6, 6, b'e'), (6, 7, b'e'), (7, 8, b'e')],
-            &FOX_OPEN,
-        ),
-        Face::Love => (
-            &[
-                (6, 6, b'e'),
-                (6, 7, b'e'),
-                (7, 8, b'e'),
-                (8, 6, b'e'),
-                (8, 7, b'e'),
-                (10, 4, b'p'),
-                (10, 5, b'p'),
-            ],
-            &FOX_OPEN,
-        ),
-        Face::Sad => (
-            &[(7, 5, b'e'), (8, 6, b'e'), (8, 7, b'e'), (7, 8, b'e')],
-            &[
-                (9, 11, b'e'),
-                (9, 12, b'e'),
-                (11, 10, b'e'),
-                (10, 11, b'e'),
-                (10, 12, b'e'),
-                (11, 13, b'e'),
-                (9, 16, b'b'),
-                (10, 16, b'b'),
-            ],
-        ),
-        Face::Sleep => (
-            &[(7, 5, b'e'), (7, 6, b'e'), (7, 7, b'e'), (7, 8, b'e')],
-            &[
-                (9, 11, b'e'),
-                (9, 12, b'e'),
-                (10, 11, b'e'),
-                (10, 12, b'e'),
-                (11, 10, b'e'),
-                (11, 11, b'm'),
-                (11, 12, b'm'),
-                (11, 13, b'e'),
-            ],
-        ),
-    }
-}
 
 /// The capybara's nostrils, on its muzzle.
 const CAPYBARA_NOSE: [Mark; 2] = [(7, 15, b'e'), (7, 18, b'e')];
@@ -864,6 +347,214 @@ fn capybara_face(face: Face) -> (&'static [Mark], &'static [Mark]) {
     (&[], marks)
 }
 
+/// Olga, a pug seen from the side, turned left: a round fawn loaf with a
+/// big ringed eye, a floppy brown ear, a dark muzzle with her tongue out
+/// and a curled tail. Soft dark brown lines, not the others' near-black.
+/// Her rows are whole and wider than the others'.
+const OLGA: Pet = Pet {
+    half: &[
+        "........qqqqqqq...................",
+        "......qqGGGGGGGqq.................",
+        ".....qGGGGGGGGGGGq............qqq.",
+        "....qGGGGGGGGGGGGqqqqq.......qGGGq",
+        "...qNGGGGGGGGGGGqNNNNNqqqqqqqqGqGq",
+        "...qNNGGGGGGGGGGqNNNNNqGGGGGGqGGGq",
+        "..qNNGGGGGGGGGGGqNNNNNNqGGGGGGGGGq",
+        "..qNGGGGGGGGGGGGqNNNNNNqGGGGGGGGGq",
+        "..qGGGGGGGGGGGGGGqNNNNqGGGGGGGGGGq",
+        "..qGGGGGGGGGGGGGGGqNNqGGGGGGGGGGGq",
+        "..qGGGGGGGGGGGGGGGGqqGGGGGGGGGGGGq",
+        "..qGGGGGGGGGGGGGGGGGGqGGGGGGGGGGGq",
+        "..qGGGGGGGGGGGGGGGGGGqGGGGGGGGGGGq",
+        "..qNNNNNNGGGGGGGGGGGGGGGGGGqGGGGGq",
+        "..qNNNNNNNqGGGGGGGGGGGGGGGGqGGGGGq",
+        "..qNNqrqNNqGGGGGGGGGGGGGGGGqGGGGq.",
+        "...qqqrqNqGGGGGGGGGGGGGGGGGGqGGq..",
+        "......rqqqqGGGGGGGGGGGGGGGGGGGq...",
+        "..........qGGGGGGGGGGGGGGGGGGGq...",
+        "...........qGGqqGGqqqqqGGqqGGqq...",
+        "...........qGGqqGGq...qGGqqGGq....",
+        "...........qqqqqqqq...qqqqqqqq....",
+    ],
+    patches: &[],
+    // The middle legs lifted.
+    step: &[(20, 16, &["qq.....qq"]), (21, 15, &["    ...    "])],
+    face: olga_face,
+    pose: olga_pose,
+};
+
+/// Her tongue: further out when happy, in when sad or asleep.
+fn olga_pose(face: Face, _: bool) -> &'static [Patch] {
+    match face {
+        Face::Happy => &[(18, 6, &["r"])],
+        Face::Sad | Face::Sleep => &[(15, 6, &["N", "q", " "])],
+        _ => &[],
+    }
+}
+
+fn olga_face(face: Face) -> (&'static [Mark], &'static [Mark]) {
+    // Nothing mirrored: her near eye is the big ringed one, her far eye a
+    // sliver at the edge of her face.
+    const NEUTRAL: &[Mark] = &[
+        (7, 8, b'w'),
+        (7, 9, b'w'),
+        (7, 10, b'w'),
+        (7, 11, b'w'),
+        (8, 7, b'w'),
+        (8, 12, b'w'),
+        (9, 7, b'w'),
+        (9, 12, b'w'),
+        (10, 7, b'w'),
+        (10, 12, b'w'),
+        (11, 7, b'w'),
+        (11, 12, b'w'),
+        (12, 8, b'w'),
+        (12, 9, b'w'),
+        (12, 10, b'w'),
+        (12, 11, b'w'),
+        (8, 8, b'w'),
+        (8, 9, b'q'),
+        (8, 10, b'q'),
+        (8, 11, b'w'),
+        (9, 8, b'q'),
+        (9, 9, b'q'),
+        (9, 10, b'q'),
+        (9, 11, b'q'),
+        (10, 8, b'q'),
+        (10, 9, b'q'),
+        (10, 10, b'q'),
+        (10, 11, b'q'),
+        (11, 8, b'w'),
+        (11, 9, b'q'),
+        (11, 10, b'q'),
+        (11, 11, b'w'),
+        (9, 3, b'w'),
+        (10, 3, b'w'),
+        (11, 3, b'w'),
+        (5, 9, b'q'),
+        (5, 10, b'q'),
+        (13, 3, b'q'),
+        (13, 4, b'q'),
+        (14, 3, b'q'),
+    ];
+    const HAPPY: &[Mark] = &[
+        (11, 7, b'q'),
+        (10, 8, b'q'),
+        (9, 9, b'q'),
+        (9, 10, b'q'),
+        (10, 11, b'q'),
+        (11, 12, b'q'),
+        (10, 3, b'q'),
+        (5, 9, b'q'),
+        (5, 10, b'q'),
+        (13, 3, b'q'),
+        (13, 4, b'q'),
+        (14, 3, b'q'),
+        (13, 13, b'p'),
+        (13, 14, b'p'),
+    ];
+    const LOVE: &[Mark] = &[
+        (8, 7, b'r'),
+        (8, 8, b'r'),
+        (8, 11, b'r'),
+        (8, 12, b'r'),
+        (9, 7, b'r'),
+        (9, 9, b'r'),
+        (9, 10, b'r'),
+        (9, 11, b'r'),
+        (9, 12, b'r'),
+        (10, 7, b'r'),
+        (10, 8, b'r'),
+        (10, 9, b'r'),
+        (10, 10, b'r'),
+        (10, 11, b'r'),
+        (10, 12, b'r'),
+        (11, 8, b'r'),
+        (11, 9, b'r'),
+        (11, 10, b'r'),
+        (11, 11, b'r'),
+        (12, 9, b'r'),
+        (12, 10, b'r'),
+        (9, 8, b'R'),
+        (10, 3, b'q'),
+        (5, 9, b'q'),
+        (5, 10, b'q'),
+        (13, 3, b'q'),
+        (13, 4, b'q'),
+        (14, 3, b'q'),
+        (13, 13, b'p'),
+        (13, 14, b'p'),
+    ];
+    const SAD: &[Mark] = &[
+        (7, 8, b'w'),
+        (7, 9, b'w'),
+        (7, 10, b'w'),
+        (7, 11, b'w'),
+        (8, 7, b'w'),
+        (8, 12, b'w'),
+        (9, 7, b'w'),
+        (9, 12, b'w'),
+        (10, 7, b'w'),
+        (10, 12, b'w'),
+        (11, 7, b'w'),
+        (11, 12, b'w'),
+        (12, 8, b'w'),
+        (12, 9, b'w'),
+        (12, 10, b'w'),
+        (12, 11, b'w'),
+        (8, 8, b'w'),
+        (8, 9, b'w'),
+        (8, 10, b'w'),
+        (8, 11, b'w'),
+        (9, 8, b'w'),
+        (9, 9, b'w'),
+        (9, 10, b'w'),
+        (9, 11, b'w'),
+        (10, 8, b'w'),
+        (10, 9, b'q'),
+        (10, 10, b'q'),
+        (10, 11, b'w'),
+        (11, 8, b'q'),
+        (11, 9, b'q'),
+        (11, 10, b'q'),
+        (11, 11, b'q'),
+        (5, 9, b'G'),
+        (5, 10, b'q'),
+        (4, 11, b'q'),
+        (12, 13, b'b'),
+        (13, 13, b'b'),
+        (14, 13, b'B'),
+        (9, 3, b'w'),
+        (10, 3, b'w'),
+        (11, 3, b'w'),
+        (13, 3, b'q'),
+        (13, 4, b'q'),
+        (14, 3, b'q'),
+    ];
+    const SLEEP: &[Mark] = &[
+        (10, 7, b'q'),
+        (11, 8, b'q'),
+        (11, 9, b'q'),
+        (11, 10, b'q'),
+        (11, 11, b'q'),
+        (10, 12, b'q'),
+        (11, 3, b'q'),
+        (5, 9, b'q'),
+        (5, 10, b'q'),
+        (13, 3, b'q'),
+        (13, 4, b'q'),
+        (14, 3, b'q'),
+    ];
+    let marks = match face {
+        Face::Neutral => NEUTRAL,
+        Face::Happy => HAPPY,
+        Face::Love => LOVE,
+        Face::Sad => SAD,
+        Face::Sleep => SLEEP,
+    };
+    (&[], marks)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Face {
     Neutral,
@@ -968,18 +659,16 @@ impl Emote {
 fn pet(character: Character) -> Option<&'static Pet> {
     match character {
         Character::Crab => None,
-        Character::Cat => Some(&CAT),
-        Character::Fox => Some(&FOX),
         Character::Capybara => Some(&CAPYBARA),
-        Character::Mochi => Some(&MOCHI),
-        Character::Girl => Some(&GIRL),
+        Character::Olga => Some(&OLGA),
     }
 }
 
 /// The mascot's size, in cells: columns and rows.
 fn cells(character: Character) -> (usize, usize) {
     pet(character).map_or((WIDTH, BODY.len() + LEGS[0].len()), |pet| {
-        (PET_WIDTH, pet.half.len())
+        let widest = pet.half.iter().map(|row| row.len()).max().unwrap_or(0);
+        (widest.max(PET_WIDTH), pet.half.len())
     })
 }
 
@@ -1929,29 +1618,23 @@ mod tests {
 
     #[test]
     fn pets_are_symmetric_and_their_faces_stay_on_their_faces() {
-        for (name, pet) in [
-            ("cat", &CAT),
-            ("fox", &FOX),
-            ("capybara", &CAPYBARA),
-            ("mochi", &MOCHI),
-            ("girl", &GIRL),
-        ] {
+        for (name, pet) in [("capybara", &CAPYBARA), ("olga", &OLGA)] {
             for half in pet.half {
                 // Exactly the left half (columns 0 to 11 of 0 to 23), or a
                 // whole row.
                 assert!(
-                    half.len() == PET_MIRROR.div_ceil(2) || half.len() == PET_WIDTH,
+                    half.len() == PET_MIRROR.div_ceil(2) || half.len() >= PET_WIDTH,
                     "{name}: {half}"
                 );
             }
             for face in Face::ALL {
                 let bare = pet.body(face, false);
-                assert!(bare.iter().all(|row| row.len() == PET_WIDTH), "{name}");
+                assert!(bare.iter().all(|row| row.len() == bare[0].len()), "{name}");
                 for (row, column, cell) in pet.marks(face) {
                     assert!(color(cell).is_some(), "{name} {face:?}");
                     // On fur, never on the outline or outside it.
                     assert!(
-                        !matches!(bare[row][column], b'.' | b'k'),
+                        !matches!(bare[row][column], b'.' | b'k' | b'q'),
                         "{name} {face:?} at {row},{column}"
                     );
                 }
@@ -2020,14 +1703,7 @@ mod tests {
         };
         let gfx = Gfx::new()?;
         for act in Act::ALL {
-            for character in [
-                Character::Crab,
-                Character::Cat,
-                Character::Fox,
-                Character::Capybara,
-                Character::Mochi,
-                Character::Girl,
-            ] {
+            for character in [Character::Crab, Character::Capybara, Character::Olga] {
                 let script = Script::new(act, 800.0, 44.0);
                 let (_root, reaction, heart) =
                     choreograph(&gfx, character, &script, (44.0, 30.0), 28.0, 2.0)?;

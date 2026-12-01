@@ -66,9 +66,9 @@ fn color(cell: u8) -> Option<[u8; 3]> {
         b'U' => [140, 82, 54],
         // Olga: her soft dark brown lines, fawn coat, and the brown of
         // her muzzle and ear.
-        b'q' => [79, 32, 12],
-        b'G' => [254, 220, 178],
-        b'N' => [118, 76, 51],
+        b'q' => [66, 26, 8],
+        b'G' => [250, 216, 172],
+        b'N' => [114, 72, 48],
         _ => return None,
     })
 }
@@ -129,9 +129,33 @@ struct Pet {
     /// For each face: cells mirrored onto both sides (eyes, cheeks), then
     /// cells drawn as they are (mouth, tear).
     face: fn(Face) -> (&'static [Mark], &'static [Mark]),
-    /// Patches that change with the face and the step, as the mochi's
-    /// hands; drawn after `patches` and `step`.
+    /// Patches that change with the face and the step; drawn after
+    /// `patches` and `step`.
     pose: fn(Face, bool) -> &'static [Patch],
+    /// A pet drawn as whole frames instead (Olga): the rows for each face
+    /// and gait, all as big as `half`. Its faces then have no marks.
+    frames: Option<fn(Face, Gait) -> &'static [&'static str]>,
+    /// Which way it looks as drawn, so it can turn to the way it walks.
+    facing: Facing,
+}
+
+/// Which way a mascot looks as drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Facing {
+    Left,
+    Right,
+    /// Symmetric: never mirrored.
+    Both,
+}
+
+/// Whether `character`, walking right (or left), is drawn mirrored so it
+/// looks the way it goes.
+pub fn mirrored(character: Character, moving_right: bool) -> bool {
+    match pet(character).map_or(Facing::Both, |pet| pet.facing) {
+        Facing::Left => moving_right,
+        Facing::Right => !moving_right,
+        Facing::Both => false,
+    }
 }
 
 /// No pose of its own: the same body for every face.
@@ -140,8 +164,15 @@ fn still(_: Face, _: bool) -> &'static [Patch] {
 }
 
 impl Pet {
-    /// Without a face, standing or mid-step.
-    fn body(&self, face: Face, step: bool) -> Vec<Vec<u8>> {
+    /// Without a face, standing still or in either step of a walk.
+    fn body(&self, face: Face, gait: Gait) -> Vec<Vec<u8>> {
+        if let Some(frames) = self.frames {
+            return frames(face, gait)
+                .iter()
+                .map(|row| row.as_bytes().to_vec())
+                .collect();
+        }
+        let step = gait.stepping();
         let mut grid: Vec<Vec<u8>> = self
             .half
             .iter()
@@ -184,8 +215,8 @@ impl Pet {
             .collect()
     }
 
-    fn grid(&self, face: Face, step: bool) -> Vec<Vec<u8>> {
-        let mut grid = self.body(face, step);
+    fn grid(&self, face: Face, gait: Gait) -> Vec<Vec<u8>> {
+        let mut grid = self.body(face, gait);
         for (row, column, cell) in self.marks(face) {
             grid[row][column] = cell;
         }
@@ -234,6 +265,8 @@ const CAPYBARA: Pet = Pet {
     step: &[(16, 5, &[".UU.", "UUUU", "UUUU", "AAAA"])],
     face: capybara_face,
     pose: still,
+    frames: None,
+    facing: Facing::Right,
 };
 
 /// The capybara's nostrils, on its muzzle.
@@ -347,213 +380,295 @@ fn capybara_face(face: Face) -> (&'static [Mark], &'static [Mark]) {
     (&[], marks)
 }
 
-/// Olga, a pug seen from the side, turned left: a round fawn loaf with a
-/// big ringed eye, a floppy brown ear, a dark muzzle with her tongue out
-/// and a curled tail. Soft dark brown lines, not the others' near-black.
-/// Her rows are whole and wider than the others'.
+/// Olga, a pug, from the owner's own sprite sheet: she sits facing out,
+/// beams with "!!" when happy, winks with a heart in love, turns her back
+/// when sad, shuts her eyes to blink and sleep, and walks side on (a
+/// trot, a run when happy). Whole frames, all on one canvas with her feet
+/// on its bottom row; drawn looking left.
 const OLGA: Pet = Pet {
-    half: &[
-        "........qqqqqqq...................",
-        "......qqGGGGGGGqq.................",
-        ".....qGGGGGGGGGGGq............qqq.",
-        "....qGGGGGGGGGGGGqqqqq.......qGGGq",
-        "...qNGGGGGGGGGGGqNNNNNqqqqqqqqGqGq",
-        "...qNNGGGGGGGGGGqNNNNNqGGGGGGqGGGq",
-        "..qNNGGGGGGGGGGGqNNNNNNqGGGGGGGGGq",
-        "..qNGGGGGGGGGGGGqNNNNNNqGGGGGGGGGq",
-        "..qGGGGGGGGGGGGGGqNNNNqGGGGGGGGGGq",
-        "..qGGGGGGGGGGGGGGGqNNqGGGGGGGGGGGq",
-        "..qGGGGGGGGGGGGGGGGqqGGGGGGGGGGGGq",
-        "..qGGGGGGGGGGGGGGGGGGqGGGGGGGGGGGq",
-        "..qGGGGGGGGGGGGGGGGGGqGGGGGGGGGGGq",
-        "..qNNNNNNGGGGGGGGGGGGGGGGGGqGGGGGq",
-        "..qNNNNNNNqGGGGGGGGGGGGGGGGqGGGGGq",
-        "..qNNqrqNNqGGGGGGGGGGGGGGGGqGGGGq.",
-        "...qqqrqNqGGGGGGGGGGGGGGGGGGqGGq..",
-        "......rqqqqGGGGGGGGGGGGGGGGGGGq...",
-        "..........qGGGGGGGGGGGGGGGGGGGq...",
-        "...........qGGqqGGqqqqqGGqqGGqq...",
-        "...........qGGqqGGq...qGGqqGGq....",
-        "...........qqqqqqqq...qqqqqqqq....",
-    ],
+    half: OLGA_SIT,
     patches: &[],
-    // The middle legs lifted.
-    step: &[(20, 16, &["qq.....qq"]), (21, 15, &["    ...    "])],
-    face: olga_face,
-    pose: olga_pose,
+    step: &[],
+    face: no_marks,
+    pose: still,
+    frames: Some(olga_frame),
+    facing: Facing::Left,
 };
 
-/// Her tongue: further out when happy, in when sad or asleep.
-fn olga_pose(face: Face, _: bool) -> &'static [Patch] {
-    match face {
-        Face::Happy => &[(18, 6, &["r"])],
-        Face::Sad | Face::Sleep => &[(15, 6, &["N", "q", " "])],
-        _ => &[],
+fn olga_frame(face: Face, gait: Gait) -> &'static [&'static str] {
+    match (gait, face) {
+        (Gait::Still, Face::Neutral) => OLGA_SIT,
+        (Gait::Still, Face::Happy) => OLGA_EXCITED,
+        (Gait::Still, Face::Love) => OLGA_WINK,
+        (Gait::Still, Face::Sad) => OLGA_BACK,
+        (Gait::Still, Face::Sleep) => OLGA_SLEEP,
+        (Gait::Stride, Face::Happy) => OLGA_WALK[2],
+        (Gait::Step, Face::Happy) => OLGA_WALK[3],
+        (Gait::Stride, _) => OLGA_WALK[0],
+        (Gait::Step, _) => OLGA_WALK[1],
     }
 }
 
-fn olga_face(face: Face) -> (&'static [Mark], &'static [Mark]) {
-    // Nothing mirrored: her near eye is the big ringed one, her far eye a
-    // sliver at the edge of her face.
-    const NEUTRAL: &[Mark] = &[
-        (7, 8, b'w'),
-        (7, 9, b'w'),
-        (7, 10, b'w'),
-        (7, 11, b'w'),
-        (8, 7, b'w'),
-        (8, 12, b'w'),
-        (9, 7, b'w'),
-        (9, 12, b'w'),
-        (10, 7, b'w'),
-        (10, 12, b'w'),
-        (11, 7, b'w'),
-        (11, 12, b'w'),
-        (12, 8, b'w'),
-        (12, 9, b'w'),
-        (12, 10, b'w'),
-        (12, 11, b'w'),
-        (8, 8, b'w'),
-        (8, 9, b'q'),
-        (8, 10, b'q'),
-        (8, 11, b'w'),
-        (9, 8, b'q'),
-        (9, 9, b'q'),
-        (9, 10, b'q'),
-        (9, 11, b'q'),
-        (10, 8, b'q'),
-        (10, 9, b'q'),
-        (10, 10, b'q'),
-        (10, 11, b'q'),
-        (11, 8, b'w'),
-        (11, 9, b'q'),
-        (11, 10, b'q'),
-        (11, 11, b'w'),
-        (9, 3, b'w'),
-        (10, 3, b'w'),
-        (11, 3, b'w'),
-        (5, 9, b'q'),
-        (5, 10, b'q'),
-        (13, 3, b'q'),
-        (13, 4, b'q'),
-        (14, 3, b'q'),
-    ];
-    const HAPPY: &[Mark] = &[
-        (11, 7, b'q'),
-        (10, 8, b'q'),
-        (9, 9, b'q'),
-        (9, 10, b'q'),
-        (10, 11, b'q'),
-        (11, 12, b'q'),
-        (10, 3, b'q'),
-        (5, 9, b'q'),
-        (5, 10, b'q'),
-        (13, 3, b'q'),
-        (13, 4, b'q'),
-        (14, 3, b'q'),
-        (13, 13, b'p'),
-        (13, 14, b'p'),
-    ];
-    const LOVE: &[Mark] = &[
-        (8, 7, b'r'),
-        (8, 8, b'r'),
-        (8, 11, b'r'),
-        (8, 12, b'r'),
-        (9, 7, b'r'),
-        (9, 9, b'r'),
-        (9, 10, b'r'),
-        (9, 11, b'r'),
-        (9, 12, b'r'),
-        (10, 7, b'r'),
-        (10, 8, b'r'),
-        (10, 9, b'r'),
-        (10, 10, b'r'),
-        (10, 11, b'r'),
-        (10, 12, b'r'),
-        (11, 8, b'r'),
-        (11, 9, b'r'),
-        (11, 10, b'r'),
-        (11, 11, b'r'),
-        (12, 9, b'r'),
-        (12, 10, b'r'),
-        (9, 8, b'R'),
-        (10, 3, b'q'),
-        (5, 9, b'q'),
-        (5, 10, b'q'),
-        (13, 3, b'q'),
-        (13, 4, b'q'),
-        (14, 3, b'q'),
-        (13, 13, b'p'),
-        (13, 14, b'p'),
-    ];
-    const SAD: &[Mark] = &[
-        (7, 8, b'w'),
-        (7, 9, b'w'),
-        (7, 10, b'w'),
-        (7, 11, b'w'),
-        (8, 7, b'w'),
-        (8, 12, b'w'),
-        (9, 7, b'w'),
-        (9, 12, b'w'),
-        (10, 7, b'w'),
-        (10, 12, b'w'),
-        (11, 7, b'w'),
-        (11, 12, b'w'),
-        (12, 8, b'w'),
-        (12, 9, b'w'),
-        (12, 10, b'w'),
-        (12, 11, b'w'),
-        (8, 8, b'w'),
-        (8, 9, b'w'),
-        (8, 10, b'w'),
-        (8, 11, b'w'),
-        (9, 8, b'w'),
-        (9, 9, b'w'),
-        (9, 10, b'w'),
-        (9, 11, b'w'),
-        (10, 8, b'w'),
-        (10, 9, b'q'),
-        (10, 10, b'q'),
-        (10, 11, b'w'),
-        (11, 8, b'q'),
-        (11, 9, b'q'),
-        (11, 10, b'q'),
-        (11, 11, b'q'),
-        (5, 9, b'G'),
-        (5, 10, b'q'),
-        (4, 11, b'q'),
-        (12, 13, b'b'),
-        (13, 13, b'b'),
-        (14, 13, b'B'),
-        (9, 3, b'w'),
-        (10, 3, b'w'),
-        (11, 3, b'w'),
-        (13, 3, b'q'),
-        (13, 4, b'q'),
-        (14, 3, b'q'),
-    ];
-    const SLEEP: &[Mark] = &[
-        (10, 7, b'q'),
-        (11, 8, b'q'),
-        (11, 9, b'q'),
-        (11, 10, b'q'),
-        (11, 11, b'q'),
-        (10, 12, b'q'),
-        (11, 3, b'q'),
-        (5, 9, b'q'),
-        (5, 10, b'q'),
-        (13, 3, b'q'),
-        (13, 4, b'q'),
-        (14, 3, b'q'),
-    ];
-    let marks = match face {
-        Face::Neutral => NEUTRAL,
-        Face::Happy => HAPPY,
-        Face::Love => LOVE,
-        Face::Sad => SAD,
-        Face::Sleep => SLEEP,
-    };
-    (&[], marks)
+/// No face drawn over the body: it is in the frame.
+fn no_marks(_: Face) -> (&'static [Mark], &'static [Mark]) {
+    (&[], &[])
 }
+
+const OLGA_SIT: &[&str] = &[
+    "..............................",
+    "..............................",
+    "..............................",
+    "..........qqqqqq..............",
+    ".......qqqGGGGGGqqq...........",
+    ".....qqqGGGGGGGGGGqqq.........",
+    ".....qqGGGGGGGGGGqqqq.........",
+    "....qNqGGGGGGGGGqqNNNq........",
+    "...qNNqGGGGqqGGGqqNNNNq.......",
+    "..qNNqqGGGGwwwGGqqNNNNNq......",
+    "..qNNqwwGGwwwwwGGqqNNNNq......",
+    "..qqqwqqwGwqqqwwGGqNNNNq......",
+    "...qqwqqwGwqqqwwGGGqqqq.......",
+    "...qqwqqwGwqqqwwGGGGqq........",
+    "...qNNwqqqNwwwwGGGGGGq........",
+    "...qNNNNqNNNwqGGGGGGGq........",
+    "...qNNNNqNNNNqGGGGGGGGq.......",
+    "....qNNqrqNNNNqGGGGGGGq.......",
+    "....qqqqrqNNNqGGGqGGGGqqqq....",
+    "...qGGGqqqqqqGGGGGGGGGGqGGq...",
+    "..qGGGGGGGGGqqqGGGGGGGGqqGq...",
+    "..qGGGGGGGGqGGGGGGqGGGGqqqq...",
+    "..qGGGqGGGGGGqGGGGqGGGGqqq....",
+    "..qqGGqqGGGGGqGGGqqGGGGq......",
+    "...qqGqqGGGqqqGGqqGGGqq.......",
+    "....qqqqqqqqqqqqqqqqqq........",
+];
+const OLGA_EXCITED: &[&str] = &[
+    "...N..........................",
+    "...NN.........................",
+    "NN..N..........qqqq...........",
+    ".NN........qqqqGGGqqq.........",
+    "..N.....qqqqGGGGGGGqq.........",
+    ".......qqNqGGGGGGGGGGqqq......",
+    "......qNNqqGGGGGGGGGGGGq......",
+    ".....qqNNqGGGGqqGGGGqqqGq.....",
+    ".....qNNqqwwGGGGGGGqNNNNqq....",
+    "......qqwwqwwwwwwGGqNNNNNq....",
+    ".......qwqqqwqqqwwGqqNNNNq....",
+    "......qqwqqqwqqqqwGGqNNNNq....",
+    "......qNNwqqwwqqwwGGqqNNqq....",
+    "......qNNNqNNwwwwGGGGqqqq.....",
+    "......qNNqqNNNNwGGGGGGGGq.....",
+    ".......qNqrqNNNqGGGGGGGGq.....",
+    ".......qqqrqNNNqGGGGGGGGqq....",
+    "........GqqqqqqGGGGqGGGGGq....",
+    ".......qGGGGqqGGGGqGGGGGGqqq..",
+    "......qqGGGGGqqqGGGGGGGGGGqGq.",
+    "......qGGGGGGGGGGGGGGGGGGGqGGq",
+    "......qGGGGGGGGGGGGGGGqGGGGqGq",
+    "......qGGGqGGGqGqGGGGqGGGGGqGq",
+    "......qqGGqGGGqGqGGGqqGGGGqqq.",
+    ".......qGGqqGGqqqGGGqqGGqqq...",
+    ".......qqqqqqqqqqqqqqqqqqq....",
+];
+const OLGA_WINK: &[&str] = &[
+    "..............................",
+    "..............................",
+    "........................qqqq..",
+    "........................qqqq..",
+    "..........qqqqqqq.......qqqq..",
+    ".......qqqGGGGGGGqq......qq...",
+    ".....qqqGGGGGGGGGGGqq.........",
+    "....qNqGGGGGGGGGGqqqNq........",
+    "...qNNqGGGGGGGGGqqNNNqq.......",
+    "..qqNqGGGGGGqGGGqqNNNNq.......",
+    "..qNNqGGGGGGGGGGqqNNNNNq......",
+    "..qNqGqqGGGwwwwGGqNNNNNq......",
+    "...qqGGGGGwqqqwwGqqNNNNq......",
+    "....qwwqqqwqqqqwGGqqNNq.......",
+    "...qwwNNqNwwwwwwGGGqqq........",
+    "...qNNNNqNNNwwwGGGGGGq........",
+    "...qNNNqrqNNNqGGGGGGGGq.......",
+    "...qqNNqrqNNNqGGGGGGGGq.......",
+    ".....qqqrqqqqGGGqGGGGGqqqqq...",
+    "....qGGqqqqqqGGqGGGGGGGqGGq...",
+    "...qqGGGGGGqqGGGGGGGGGGqqGq...",
+    "...qGGGGGGGGGGGGGGGqqGGGqGq...",
+    "...qGGGqGGGGqGGGGGGqGGGGqqq...",
+    "...qqGGqGGGGqGqGGGqqGGGqq.....",
+    "....qqGqqGGGqGqGGGqqGGqq......",
+    ".....qqqqqqqqqqqqqqqqqq.......",
+];
+const OLGA_BACK: &[&str] = &[
+    "..............................",
+    "..............................",
+    "..............................",
+    "..............................",
+    "..............................",
+    "..............................",
+    "...........qqqqqqqq...........",
+    ".........qqGGGGGGGGqq.........",
+    "........qqGGGGGGGGqNNq........",
+    ".......qNqGGGGGGGGqNNqq.......",
+    "......qNNqGGGGGGGGqNNNq.......",
+    "......qNqGGGGGGGGGGqNNq.......",
+    ".......qqGGGGGGGGGGqqq........",
+    "........qqGGGqqqGGGGGq........",
+    "........qGGGGGGGGGGGqq........",
+    "........qGGGGGGGGGGGqq........",
+    ".......qGGGGGGGGGGGGGqq.......",
+    ".......qGGGGGGGGGGGGGGq.......",
+    "......qGGGGGGGGGGGGGGGq.......",
+    "......qGGGGGGqqqGGGGGGq.......",
+    "......qGGGGGqqGGqGGGGGGq......",
+    "......qqGGGGqGqGqGGGGGqq......",
+    ".......qGGGGqGGqqGGGGGqq......",
+    ".......qqGGGGqGGGGqGGqq.......",
+    "........qGqqqqqqqqqGq.........",
+    ".........qq.......qqq.........",
+];
+const OLGA_SLEEP: &[&str] = &[
+    "..............................",
+    "..............................",
+    "..............................",
+    "..........qqqqqq..............",
+    ".......qqqGGGGGGqqq...........",
+    ".....qqqGGGGGGGGGGqqq.........",
+    ".....qqGGGGGGGGGGqqqq.........",
+    "....qNqGGGGGGGGGqqNNNq........",
+    "...qNNqGGGGqqGGGqqNNNNq.......",
+    "..qNNqqGGGGGGGGGqqNNNNNq......",
+    "..qNNNNNGGGGGGGGGqqNNNNq......",
+    "..qqqNNNNGGGGGGGGGqNNNNq......",
+    "...qqNqqNGqGGGqGGGGqqqq.......",
+    "...qqNNNNGGqqqGGGGGGqq........",
+    "...qNNNNNqNGGGGGGGGGGq........",
+    "...qNNNNqNNNwqGGGGGGGq........",
+    "...qNNNNqNNNNqGGGGGGGGq.......",
+    "....qNNqrqNNNNqGGGGGGGq.......",
+    "....qqqqrqNNNqGGGqGGGGqqqq....",
+    "...qGGGqqqqqqGGGGGGGGGGqGGq...",
+    "..qGGGGGGGGGqqqGGGGGGGGqqGq...",
+    "..qGGGGGGGGqGGGGGGqGGGGqqqq...",
+    "..qGGGqGGGGGGqGGGGqGGGGqqq....",
+    "..qqGGqqGGGGGqGGGqqGGGGq......",
+    "...qqGqqGGGqqqGGqqGGGqq.......",
+    "....qqqqqqqqqqqqqqqqqq........",
+];
+/// Trotting (the first two) and running (the last two).
+const OLGA_WALK: [&[&str]; 4] = [
+    &[
+        "..............................",
+        "..............................",
+        "..............................",
+        "..............................",
+        "..............................",
+        "..............................",
+        ".........qqqq.................",
+        ".......qqGGGGqqq..............",
+        ".....qqGGGGGGGGqq.............",
+        "....qNGGGGGGqqqNq.............",
+        "...qNqGGqGGGqNNNNq....qqq.....",
+        "...qqGGwwwGGqNNNNNq..qGqGq....",
+        "....qwwwqqwGGqNNNNqqqqGqGq....",
+        "....qqwqqqwGGqqNNqGGGGqGGq....",
+        "...qqqqwqwwGGGqqqGGGGGGqqq....",
+        "...qNqNNwwGGGGGGGGGGGGGGq.....",
+        "...qNqNNNNGGGGGGGGGGGGGGq.....",
+        "...qqrqNNqGGGGGGGGGGGGGGGq....",
+        "....qrqNNNGGGGqGGGGGGGGGGq....",
+        ".....qqqqqqGGGGGGGGGGGGGGq....",
+        "......qqGGGGGGGGGGGGGGGGGq....",
+        "......qqGGGGqGGGGGGGqGGGq.....",
+        ".......qGqGqqGqGGGGqqqGqq.....",
+        "........qGqqGGqqqqqqqqGq......",
+        ".........qqqGGq....qqqqq......",
+        "...........qqq................",
+    ],
+    &[
+        "..............................",
+        "..............................",
+        "..............................",
+        "..............................",
+        "..............................",
+        "..............................",
+        ".........qqq..................",
+        "......qqqqGGqqq...............",
+        "....qqGGGGGGGGqqq.............",
+        "...qqGGGGGGGqqNNq.....qq......",
+        "..qNqGGqGGGqqNNNNq...qqGqq....",
+        "..qNqGwwwGGqNNNNNqqqqqGqGqq...",
+        "...qwGwqqwGGqNNNNqGGGqGGqqq...",
+        "...qqGwqqwGGGqNNqGGGGGqqGqq...",
+        "..qqqqwqqwGGGqqqGGGGGGGqqq....",
+        "..qNqNNwwwGGGGGGGGGGGGGGq.....",
+        "..qNrqNNNGGGGGGGGGGGGGGGq.....",
+        "..qqrqNNNqGGGGGGGGGGGGGGGq....",
+        "....qqqqGGGGGGGGGGGGGGGGGq....",
+        "......qqqqGGGGGGGGGGGGGGGq....",
+        ".......qqGGGGGGGGGGqGGGGq.....",
+        ".......qGqGGGqGGGGGqGGGGq.....",
+        ".......qqqqGGqqqGGqqqqGGq.....",
+        "..........qGqq..qqqq..qGq.....",
+        "..........qGq....qqq..qqq.....",
+        "..........qqq.................",
+    ],
+    &[
+        "..............................",
+        "..............................",
+        "..............................",
+        "..............................",
+        "..............................",
+        "..............................",
+        ".........qqqq.................",
+        ".......qqqGGGqq...............",
+        "......qGGGGGGGGqq.............",
+        "....qNqGGGGGGqqqqq............",
+        "...qNqGGqGGGGqNNNqq....qqq....",
+        "...qNqGGwwGGGqNNNNq...qGGGq...",
+        "....qGGwqqwGGqNNNNqqqqqGqGq...",
+        "....qqGwqqwGGGqNNqGGGGqqGGq...",
+        "...qqqqwqqwGGGqqqqGGGGGqGGq...",
+        "...qNqNNwwwGGGGGGGGGGGGGqq....",
+        "...qNqNNNNGGGGGGGGGGGGGGGq....",
+        "...qqrqNNqGGGGGGGGGGGGGGGq....",
+        "....qrqNNGGGGGqGGGGGGGGGGGq...",
+        ".....qqqqqGGGGGGGGGGGGGGGGq...",
+        "........qqGGGGGGGGGGGqGGGGq...",
+        "........qGGGGGGGGGGGGqGGGGq...",
+        "........qGGqqqqGGGGGGqqGGq....",
+        ".........qqqGqqqqqqqqqqGqq....",
+        "...........qGq.......qqqq.....",
+        "...........qqq.........qq.....",
+    ],
+    &[
+        "..............................",
+        "..............................",
+        "..............................",
+        "..............................",
+        "..............................",
+        "..............................",
+        "..............................",
+        ".........qqqq.................",
+        ".......qqGGGqqq...............",
+        "....qqqGGGGGGGGq..............",
+        "...qNqGGGGGqqqNGq.....qqq.....",
+        "..qNNGGqGGGqNNNNGq...qGGGq....",
+        "..qNGGwwwGGqNNNNqGqqqqGqqGq...",
+        "...qGwqqqwGGqNNNqGGGGqqGGGq...",
+        "...qqwqqqwGGqNNNqGGGGGGqGq....",
+        "..qNqNwqwwGGGqqqGGGGGGGGqq....",
+        "..qNqNwwwGGGGGGGGGGGGGGGq.....",
+        "..qqrNNNqGGGGGGGGGGGGGGGGq....",
+        "...qrqNNqGGGGGGGGGGGGGGGGq....",
+        "....qqqNGGGGGqGGGGGGGGGGGq....",
+        "......qqqGGGGGGGGGGGGGGGGq....",
+        "........qGGGGGGGGGGGGqGGqq....",
+        ".......qGGGGqGGGGGGGqqqGGq....",
+        "......qGGGqq.qqqGGGqGq.qGq....",
+        ".......qGqq....qqqqqGq..qq....",
+        "........q..........qqq........",
+    ],
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Face {
@@ -633,6 +748,22 @@ impl Face {
     }
 }
 
+/// What the legs do: still, or the two alternating frames of a walk. Most
+/// pets stand in their first walking frame; Olga sits instead.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Gait {
+    Still,
+    Stride,
+    Step,
+}
+
+impl Gait {
+    /// The second frame of a walk, where the legs are lifted.
+    fn stepping(self) -> bool {
+        self == Gait::Step
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Emote {
     Heart,
@@ -672,11 +803,11 @@ fn cells(character: Character) -> (usize, usize) {
     })
 }
 
-/// `character` with `face`, standing or mid-step, `cell` pixels a cell.
-fn pose_image(character: Character, face: Face, step: bool, cell: u32) -> IconImage {
+/// `character` with `face` and `gait`, `cell` pixels a cell.
+fn pose_image(character: Character, face: Face, gait: Gait, cell: u32) -> IconImage {
     match pet(character) {
-        Some(pet) => paint(&pet.grid(face, step), cell),
-        None => crab_image(face, step, cell),
+        Some(pet) => paint(&pet.grid(face, gait), cell),
+        None => crab_image(face, gait.stepping(), cell),
     }
 }
 
@@ -816,9 +947,9 @@ fn shrink(image: &IconImage, width: u32, height: u32) -> IconImage {
 }
 
 /// `character`'s pose drawn at exactly `width` x `height` (the menu bar).
-fn pose_image_sized(character: Character, face: Face, step: bool, size: (u32, u32)) -> IconImage {
+fn pose_image_sized(character: Character, face: Face, gait: Gait, size: (u32, u32)) -> IconImage {
     // Large enough that the reduction has detail to average.
-    shrink(&pose_image(character, face, step, 8), size.0, size.1)
+    shrink(&pose_image(character, face, gait, 8), size.0, size.1)
 }
 
 /* ------------------------------------------------------------------ Acts */
@@ -1159,10 +1290,12 @@ impl Script {
             .map_or(Face::Neutral, |(_, face)| *face)
     }
 
-    fn step_at(&self, t: f32) -> bool {
-        self.walking
-            .iter()
-            .any(|(from, to)| t >= *from && t < *to && ((t - from) * STEP_FPS) as u32 % 2 == 1)
+    fn gait_at(&self, t: f32) -> Gait {
+        match self.walking.iter().find(|(from, to)| t >= *from && t < *to) {
+            Some((from, _)) if ((t - from) * STEP_FPS) as u32 % 2 == 1 => Gait::Step,
+            Some(_) => Gait::Stride,
+            None => Gait::Still,
+        }
     }
 }
 
@@ -1413,12 +1546,12 @@ fn choreograph(
 
     // Faces and steps: every pose the act uses is a sprite, shown only
     // while it is current. Sampled at the step rate, cut, not faded.
-    let mut poses: Vec<(Face, bool)> = Vec::new();
+    let mut poses: Vec<(Face, Gait)> = Vec::new();
     let samples = (seconds * STEP_FPS).ceil() as u32 + 1;
-    let timeline: Vec<(f32, (Face, bool))> = (0..samples)
+    let timeline: Vec<(f32, (Face, Gait))> = (0..samples)
         .map(|index| {
             let t = (index as f32 / STEP_FPS).min(seconds);
-            (t, (script.face_at(t), script.step_at(t)))
+            (t, (script.face_at(t), script.gait_at(t)))
         })
         .collect();
     for (_, pose) in &timeline {
@@ -1432,7 +1565,38 @@ fn choreograph(
     reaction.SetSize(Vector2::new(crab.0, crab.1))?;
     reaction.SetCenterPoint(Vector3::new(crab.0 / 2.0, crab.1, 0.0))?;
     hop.Children()?.InsertAtTop(&reaction)?;
-    let poses_layer = reaction.Children()?;
+    // Turned to look the way it walks: mirrored about its middle.
+    let facing = c.CreateContainerVisual()?;
+    facing.SetSize(Vector2::new(crab.0, crab.1))?;
+    facing.SetCenterPoint(Vector3::new(crab.0 / 2.0, 0.0, 0.0))?;
+    reaction.Children()?.InsertAtTop(&facing)?;
+    let turns: Vec<(f32, bool)> = script
+        .path
+        .windows(2)
+        .filter(|leg| (leg[1].1 - leg[0].1).abs() > 0.5)
+        .map(|leg| (leg[0].0, mirrored(character, leg[1].1 > leg[0].1)))
+        .collect();
+    if let Some(&(_, first)) = turns.first() {
+        let scale = |flip: bool| Vector3::new(if flip { -1.0 } else { 1.0 }, 1.0, 1.0);
+        let turn = c.CreateVector3KeyFrameAnimation()?;
+        turn.SetDuration(duration)?;
+        turn.InsertKeyFrame(0.0, scale(first))?;
+        let mut current = first;
+        for &(time, flip) in &turns {
+            if flip != current {
+                turn.InsertKeyFrameWithEasingFunction(
+                    (at(time) - 0.0005).max(0.0),
+                    scale(current),
+                    &linear,
+                )?;
+                turn.InsertKeyFrameWithEasingFunction(at(time), scale(flip), &linear)?;
+                current = flip;
+            }
+        }
+        turn.InsertKeyFrameWithEasingFunction(1.0, scale(current), &linear)?;
+        facing.StartAnimation(h!("Scale"), &turn)?;
+    }
+    let poses_layer = facing.Children()?;
     for pose in &poses {
         let sprite = sprite(gfx, &pose_image(character, pose.0, pose.1, cell_px))?;
         poses_layer.InsertAtTop(&sprite)?;
@@ -1628,7 +1792,7 @@ mod tests {
                 );
             }
             for face in Face::ALL {
-                let bare = pet.body(face, false);
+                let bare = pet.body(face, Gait::Still);
                 assert!(bare.iter().all(|row| row.len() == bare[0].len()), "{name}");
                 for (row, column, cell) in pet.marks(face) {
                     assert!(color(cell).is_some(), "{name} {face:?}");
@@ -1638,8 +1802,8 @@ mod tests {
                         "{name} {face:?} at {row},{column}"
                     );
                 }
-                for step in [false, true] {
-                    let grid = pet.grid(face, step);
+                for gait in [Gait::Still, Gait::Stride, Gait::Step] {
+                    let grid = pet.grid(face, gait);
                     assert!(
                         grid.iter()
                             .flatten()
@@ -1651,7 +1815,7 @@ mod tests {
                 let changed = bare
                     .iter()
                     .flatten()
-                    .zip(pet.body(face, true).iter().flatten())
+                    .zip(pet.body(face, Gait::Step).iter().flatten())
                     .filter(|(a, b)| a != b)
                     .count();
                 assert!(changed > 0, "{name} {face:?}");
@@ -1683,7 +1847,11 @@ mod tests {
         assert_eq!(script.x_at(0.0), 0.0);
         assert!((script.x_at(script.seconds) - (1000.0 - 44.0)).abs() < 0.01);
         assert_eq!(script.face_at(2.5), Face::Love);
-        assert!(!script.step_at(2.5), "it stands still while hopping");
+        assert_eq!(
+            script.gait_at(2.5),
+            Gait::Still,
+            "it stands still while hopping"
+        );
     }
 
     #[test]

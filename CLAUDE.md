@@ -120,10 +120,14 @@ cd apps\settings; pnpm test; pnpm build
 
 5. **Pets: the crab, the capybara and Olga** (`apps/dock/src/mascot.rs`): the cat, fox,
    mochi and girl were removed; a config naming one reads as the crab (`serde(other)`).
-   Olga is a pug in soft dark brown lines (`OLGA`, `olga_face`, `olga_pose`; colours `q`
-   `G` `N`), 34 cells wide, whole rows (`cells` takes the widest row). Designed from the
-   owner's reference picture; the Settings preview (`apps/settings/src/mascots.ts`) is her
-   happy face, generated from the same rows.
+   Olga is a pug from the owner's own sprite sheet, snapped to a grid (~11 px a cell):
+   whole frames on one 30×26 canvas, feet on the bottom row (`OLGA_*`, `olga_frame`;
+   colours `q` `G` `N`). Sitting at rest, "!!" when happy, wink and heart in love, back
+   turned when sad, eyes shut to blink/sleep; trots side on (runs when happy). Pets can
+   now differ at rest and walking: `Gait` (`Still`, `Stride`, `Step`) replaced the old
+   step flag, and `Pet::frames` gives whole frames. Pets turn to the way they walk:
+   `Pet::facing` (`mirrored`), a mirrored `facing` layer in acts and the companion.
+   The Settings preview (`apps/settings/src/mascots.ts`) is her excited frame.
 
 ## Open items
 

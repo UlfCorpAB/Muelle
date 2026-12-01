@@ -7,8 +7,8 @@
 //! with a double hop.
 
 use super::{
-    Character, Face, Gfx, Place, create_window, placement::Geometry, pose_image, pose_image_sized,
-    sprite,
+    Character, Face, Gait, Gfx, Place, create_window, mirrored, placement::Geometry, pose_image,
+    pose_image_sized, sprite,
 };
 use anyhow::Result;
 use std::{
@@ -237,7 +237,12 @@ pub struct Companion {
     hwnd: HWND,
     _target: DesktopWindowTarget,
     path: ContainerVisual,
+    /// Holds the poses, mirrored to look the way it last walked.
+    facing: ContainerVisual,
     neutral: SpriteVisual,
+    /// The two frames of its walk (for most pets `stride` is `neutral`'s
+    /// picture; Olga sits at rest and trots side on).
+    stride: SpriteVisual,
     step: SpriteVisual,
     blink: SpriteVisual,
     happy: SpriteVisual,
@@ -333,27 +338,34 @@ impl Companion {
             path.SetSize(Vector2::new(crab.0, crab.1))?;
             root.Children()?.InsertAtTop(&path)?;
             path.SetOffset(Vector3::new(home, crab_top, 0.0))?;
-            let pose = |face, walking, visible| -> Result<SpriteVisual> {
+            let facing = gfx.compositor.CreateContainerVisual()?;
+            facing.SetSize(Vector2::new(crab.0, crab.1))?;
+            facing.SetCenterPoint(Vector3::new(crab.0 / 2.0, 0.0, 0.0))?;
+            path.Children()?.InsertAtTop(&facing)?;
+            let pose = |face, gait, visible| -> Result<SpriteVisual> {
                 let image = match size {
-                    Some(size) => pose_image_sized(character, face, walking, size),
-                    None => pose_image(character, face, walking, cell as u32),
+                    Some(size) => pose_image_sized(character, face, gait, size),
+                    None => pose_image(character, face, gait, cell as u32),
                 };
                 let pose = sprite(gfx, &image)?;
                 pose.SetOpacity(if visible { 1.0 } else { 0.0 })?;
-                path.Children()?.InsertAtTop(&pose)?;
+                facing.Children()?.InsertAtTop(&pose)?;
                 Ok(pose)
             };
-            let neutral = pose(Face::Neutral, false, true)?;
-            let step = pose(Face::Neutral, true, false)?;
-            let blink = pose(Face::Sleep, false, false)?;
-            let happy = pose(Face::Happy, false, false)?;
-            let love = pose(Face::Love, false, false)?;
+            let neutral = pose(Face::Neutral, Gait::Still, true)?;
+            let stride = pose(Face::Neutral, Gait::Stride, false)?;
+            let step = pose(Face::Neutral, Gait::Step, false)?;
+            let blink = pose(Face::Sleep, Gait::Still, false)?;
+            let happy = pose(Face::Happy, Gait::Still, false)?;
+            let love = pose(Face::Love, Gait::Still, false)?;
             target.SetRoot(&root)?;
             Ok(Self {
                 hwnd,
                 _target: target,
                 path,
+                facing,
                 neutral,
+                stride,
                 step,
                 blink,
                 happy,
@@ -463,6 +475,7 @@ impl Companion {
             .SetOffset(Vector3::new(self.x, self.ground, 0.0))?;
         for pose in [
             &self.neutral,
+            &self.stride,
             &self.step,
             &self.blink,
             &self.happy,
@@ -666,14 +679,26 @@ impl Companion {
             &linear,
         )?;
         self.path.StartAnimation(h!("Offset"), &animation)?;
-        // Eight steps a second, alternating the standing and stepping poses.
+        // It looks the way it goes, and keeps looking that way at rest.
+        let flip = mirrored(self.character, to > self.x);
+        self.facing
+            .SetScale(Vector3::new(if flip { -1.0 } else { 1.0 }, 1.0, 1.0))?;
+        // Its rest pose is away while it walks, back when it arrives.
+        let away = c.CreateScalarKeyFrameAnimation()?;
+        away.SetDuration(span(time))?;
+        away.InsertKeyFrame(0.0, 0.0)?;
+        away.InsertKeyFrameWithEasingFunction(0.9995, 0.0, &linear)?;
+        away.InsertKeyFrameWithEasingFunction(1.0, 1.0, &linear)?;
+        self.neutral.StartAnimation(h!("Opacity"), &away)?;
+        // Eight steps a second, alternating the two frames of its walk.
         let frames = ((time.as_secs_f32() * 8.0).round() as u32).max(2);
-        for (pose, phase) in [(&self.neutral, false), (&self.step, true)] {
+        for (pose, phase) in [(&self.stride, false), (&self.step, true)] {
             let steps = c.CreateScalarKeyFrameAnimation()?;
             steps.SetDuration(span(time))?;
-            for frame in 0..=frames {
+            let mut value = 0.0;
+            for frame in 0..frames {
                 let at = frame as f32 / frames as f32;
-                let value = if (frame % 2 == 0) == phase { 1.0 } else { 0.0 };
+                value = if (frame % 2 == 0) == phase { 1.0 } else { 0.0 };
                 if frame > 0 {
                     steps.InsertKeyFrameWithEasingFunction(
                         (at - 0.0005).max(0.0),
@@ -683,6 +708,9 @@ impl Companion {
                 }
                 steps.InsertKeyFrameWithEasingFunction(at, value, &linear)?;
             }
+            // Both gone on arrival, where the rest pose shows again.
+            steps.InsertKeyFrameWithEasingFunction(0.9995, value, &linear)?;
+            steps.InsertKeyFrameWithEasingFunction(1.0, 0.0, &linear)?;
             pose.StartAnimation(h!("Opacity"), &steps)?;
         }
         self.x = to;
@@ -816,8 +844,11 @@ mod tests {
                         Companion::new(&gfx, character, place, scale, Entrance::Greet, None)?;
                     view.set_trip_due(true);
                     let hwnd = view.hwnd;
-                    let poses = view.path.Children()?;
-                    assert_eq!(poses.Count()?, 5);
+                    // Rest, the two walk frames, blink, happy and love, in
+                    // the layer that turns it to the way it walks.
+                    assert_eq!(view.path.Children()?.Count()?, 1);
+                    let poses = view.facing.Children()?;
+                    assert_eq!(poses.Count()?, 6);
                     let retained = poses.First()?.Current()?;
                     assert_eq!(view.set_motion(false)?, None);
                     assert_eq!(view.advance(&gfx)?, Next::Wait(Duration::MAX));

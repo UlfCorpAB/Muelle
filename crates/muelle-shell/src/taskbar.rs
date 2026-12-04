@@ -13,19 +13,23 @@ use std::{
     io::{self, Write},
     mem::size_of,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+    thread,
+    time::{Duration, Instant},
 };
 
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HWND, LPARAM, WPARAM},
+        Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM},
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow},
         UI::{
             Controls::TTM_POP,
             Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage},
             WindowsAndMessaging::{
                 FindWindowExW, FindWindowW, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor,
-                GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
-                IsWindow, LWA_ALPHA, PostMessageW, SetLayeredWindowAttributes, SetWindowLongPtrW,
-                WS_EX_LAYERED, WS_EX_TRANSPARENT,
+                GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW, GetWindowRect,
+                GetWindowThreadProcessId, IsWindow, LWA_ALPHA, PostMessageW,
+                SetLayeredWindowAttributes, SetWindowLongPtrW, WS_EX_LAYERED, WS_EX_TRANSPARENT,
             },
         },
     },
@@ -102,6 +106,86 @@ fn take_over_taskbars(bars: &[HWND], file: &std::path::Path) -> bool {
         hidden &= is_ghosted(hwnd) || set_ghost(hwnd, true);
     }
     hidden
+}
+
+/// Whether Explorer still keeps a hidden taskbar's strip out of the work
+/// area although auto-hide is on, so maximized windows stop that much short
+/// of the screen's edge. Seen when one dock hands over to the next (an
+/// update, or quitting one and starting another), and not freed again since
+/// the last try. Cheap: no Explorer call.
+#[must_use]
+pub fn holds_stale_space() -> bool {
+    repair_due()
+        && taskbars()
+            .into_iter()
+            .any(|bar| is_ghosted(bar) && reserves_its_strip(bar))
+}
+
+/// Explorer can take a few seconds to free it, and might never: try again
+/// only after this long.
+const SPACE_REPAIR_INTERVAL: Duration = Duration::from_secs(300);
+static LAST_REPAIR: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn repair_due() -> bool {
+    LAST_REPAIR
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_none_or(|at| at.elapsed() >= SPACE_REPAIR_INTERVAL)
+}
+
+/// Turning auto-hide off and on again makes Explorer free the strip that
+/// [`holds_stale_space`] found. Blocks for half a second: call it off the UI
+/// thread.
+pub fn free_stale_space() {
+    if !holds_stale_space() {
+        return;
+    }
+    {
+        let mut last = LAST_REPAIR.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.is_some_and(|at| at.elapsed() < SPACE_REPAIR_INTERVAL) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    crate::log::line("Explorer retenía la franja de la barra de Windows; se libera");
+    set_autohide(false);
+    thread::sleep(Duration::from_millis(500));
+    // Given back meanwhile (the dock quit): its saved state stands.
+    if taskbars().into_iter().any(is_ghosted) && !set_autohide(true) {
+        crate::log::line("no se pudo volver a ocultar la barra de Windows");
+    }
+}
+
+fn reserves_its_strip(bar: HWND) -> bool {
+    let mut rect = RECT::default();
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Read-only queries with valid outputs; a destroyed window fails them.
+    unsafe {
+        let monitor = MonitorFromWindow(bar, MONITOR_DEFAULTTONULL);
+        if GetWindowRect(bar, &mut rect).is_err()
+            || monitor.is_invalid()
+            || !GetMonitorInfoW(monitor, &mut info).as_bool()
+        {
+            return false;
+        }
+    }
+    stale_strip(info.rcMonitor, info.rcWork, rect)
+}
+
+/// Whether the work area stops exactly a taskbar's thickness short of the
+/// screen edge the taskbar rests against. Auto-hidden, it is either out of
+/// sight past the edge or over the work area, never beside it.
+fn stale_strip(screen: RECT, work: RECT, bar: RECT) -> bool {
+    let (tall, wide) = (bar.bottom - bar.top, bar.right - bar.left);
+    let across = bar.left <= screen.left && bar.right >= screen.right;
+    let down = bar.top <= screen.top && bar.bottom >= screen.bottom;
+    (across && tall > 0 && bar.bottom == screen.bottom && screen.bottom - work.bottom == tall)
+        || (across && tall > 0 && bar.top == screen.top && work.top - screen.top == tall)
+        || (down && wide > 0 && bar.left == screen.left && work.left - screen.left == wide)
+        || (down && wide > 0 && bar.right == screen.right && screen.right - work.right == wide)
 }
 
 /// What the dock and its watchdog do when the dock stops: give the taskbar
@@ -401,6 +485,46 @@ mod tests {
             assert_eq!(fs::read_to_string(&backup.0)?, saved);
         }
         Ok(())
+    }
+
+    #[test]
+    fn only_a_work_area_short_by_the_taskbar_beside_it_is_stale() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let screen = rect(0, 0, 2560, 1440);
+        let shown = rect(0, 1392, 2560, 1440);
+        // Seen on the owner's PC: menu bar on top, taskbar's strip kept below.
+        assert!(stale_strip(screen, rect(0, 28, 2560, 1392), shown));
+        // Auto-hide working: shown over the work area, or out of sight.
+        assert!(!stale_strip(screen, rect(0, 28, 2560, 1440), shown));
+        assert!(!stale_strip(
+            screen,
+            rect(0, 28, 2560, 1440),
+            rect(0, 1438, 2560, 1486)
+        ));
+        // A dock that keeps its own, deeper strip is not the taskbar's doing.
+        assert!(!stale_strip(screen, rect(0, 28, 2560, 1350), shown));
+        // On a side, and on a second screen placed to the right.
+        assert!(stale_strip(
+            screen,
+            rect(48, 0, 2560, 1440),
+            rect(0, 0, 48, 1440)
+        ));
+        let second = rect(2560, -302, 3640, 1618);
+        assert!(stale_strip(
+            second,
+            rect(2560, -274, 3640, 1570),
+            rect(2560, 1570, 3640, 1618)
+        ));
+        assert!(!stale_strip(
+            second,
+            rect(2560, -274, 3640, 1618),
+            rect(2560, 1616, 3640, 1664)
+        ));
     }
 
     #[test]

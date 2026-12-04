@@ -62,6 +62,13 @@ use super::{
     with_app, with_app_then,
 };
 
+/// How long Explorer is given to apply auto-hide before the taskbar's strip
+/// of the screen is checked, and then before it is checked again.
+const TASKBAR_SETTLE: [std::time::Duration; 2] = [
+    std::time::Duration::from_millis(1500),
+    std::time::Duration::from_secs(5),
+];
+
 pub fn request_quit() {
     // SAFETY: Searches for the window and posts a message with no associated data.
     unsafe {
@@ -592,6 +599,15 @@ impl App {
                         WPARAM(usize::from(rebuild)),
                         LPARAM(isize::from(hidden)),
                     );
+                }
+                if hidden {
+                    // Once Explorer has applied auto-hide, it must have freed
+                    // the taskbar's strip; make it if not. It applies a dock
+                    // quitting just before late too, so look twice.
+                    for settle in TASKBAR_SETTLE {
+                        thread::sleep(settle);
+                        taskbar::free_stale_space();
+                    }
                 }
             },
         )?);

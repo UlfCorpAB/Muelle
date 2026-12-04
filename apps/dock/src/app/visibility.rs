@@ -212,9 +212,10 @@ impl App {
     pub(super) fn edge_changed(&mut self) -> Result<()> {
         // Explorer can recreate a secondary taskbar while the dock is running.
         // Check on monitor entry so it is transparent before the edge dwell.
-        if self.config.hides_automatically()
-            && self.taskbar_worker.is_none()
-            && taskbar::needs_visibility_repair()
+        // Taking it over again also frees a strip Explorer kept for it.
+        if self.taskbar_worker.is_none()
+            && ((self.config.hides_automatically() && taskbar::needs_visibility_repair())
+                || taskbar::holds_stale_space())
         {
             self.request_taskbar(false)?;
         }

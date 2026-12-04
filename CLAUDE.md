@@ -13,6 +13,8 @@ Read this first; it picks up where earlier work (in a claude.ai chat) left off.
 - A message ending in `//simp` wants a very short reply.
 - Commit as `UlfCorpAB` (`356274124+UlfCorpAB@users.noreply.github.com`). They are the only
   person working on this fork: commit straight to `main` unless asked otherwise.
+- Since 2026-12-04: commit locally and push to GitHub only when they ask (they batch
+  features into one update). `git log origin/main..main` shows what is waiting.
 
 ## Layout
 
@@ -149,6 +151,12 @@ cd apps\settings; pnpm test; pnpm build
    - Each part has its own switch: `Config::player_lyrics`, `Config::menu_bar_lyrics`
      (both default on, so a config saved by an older Settings without them means on).
    - Mirrors on other displays get the timeline forwarded (`lend`) to stay in sync.
+
+8. **Taskbar strip freed** (`taskbar::holds_stale_space`/`free_stale_space`): when one dock
+   hands over to the next, Explorer can keep the hidden taskbar's 48 px out of the work
+   area although auto-hide is on, so maximized windows stop short. The dock checks 1.5 s
+   and 6.5 s after taking the taskbar over, and on edge entry, then toggles auto-hide
+   off and on (at most every 5 min). Explorer may take a few seconds to let go.
 
 ## Open items
 

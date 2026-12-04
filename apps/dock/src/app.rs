@@ -308,6 +308,8 @@ const CMD_REMOVE_FOLDER: u32 = 16;
 const CMD_FORGET_RECENT: u32 = 17;
 const CMD_END_TASK: u32 = 18;
 const CMD_HIDE_FIXED: u32 = 19;
+const CMD_CHANGE_ICON: u32 = 20;
+const CMD_RESTORE_ICON: u32 = 21;
 const CMD_WINDOW: u32 = 100;
 /// Jump list entries start here, after any window command.
 const CMD_JUMP: u32 = 1000;
@@ -444,6 +446,8 @@ pub(crate) enum Outside {
         program: String,
     },
     ShowDesktop,
+    /// Ask for a picture to draw in place of the app's icon.
+    ChangeIcon(String),
 }
 
 pub(crate) struct MenuRequest {

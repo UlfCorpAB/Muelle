@@ -227,6 +227,10 @@ pub fn notify_end_task_failed() {
     notify_failure(crate::strings::text().end_task_failed);
 }
 
+pub fn notify_icon_unreadable() {
+    notify_failure(crate::strings::text().icon_unreadable);
+}
+
 fn notify_failure(message: &'static str) {
     use std::sync::atomic::{AtomicBool, Ordering};
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW};

@@ -134,6 +134,17 @@ pub fn pick_file(owner: isize, initial: Option<&str>, apps: &str, all: &str) -> 
     pick_with(owner, initial, Pick::File { apps, all })
 }
 
+/// Asks for a picture or a file with icons in it (an `.ico`, a program, a
+/// library) with the standard Windows dialog; `None` if the user cancels.
+/// `pictures` and `all` name the dialog's two file types: those, and every
+/// file. A shortcut picked is followed to what it opens.
+///
+/// Initializes COM on the calling thread for the duration of the call.
+#[must_use]
+pub fn pick_icon_file(owner: isize, pictures: &str, all: &str) -> Option<String> {
+    pick_with(owner, None, Pick::Icon { pictures, all })
+}
+
 /// What the standard dialog asks for.
 #[derive(Clone, Copy)]
 enum Pick<'a> {
@@ -141,6 +152,11 @@ enum Pick<'a> {
     /// Names of the two file types listed.
     File {
         apps: &'a str,
+        all: &'a str,
+    },
+    /// Names of the two file types listed: pictures and icons, and all.
+    Icon {
+        pictures: &'a str,
         all: &'a str,
     },
 }
@@ -161,7 +177,7 @@ fn pick_with(owner: isize, initial: Option<&str>, kind: Pick<'_>) -> Option<Stri
 fn start_folder(initial: &str, kind: Pick<'_>) -> Option<String> {
     match kind {
         Pick::Folder => Some(initial.to_owned()),
-        Pick::File { .. } => std::path::Path::new(initial)
+        Pick::File { .. } | Pick::Icon { .. } => std::path::Path::new(initial)
             .parent()
             .filter(|parent| parent.is_absolute())
             .map(|parent| parent.to_string_lossy().into_owned()),
@@ -183,18 +199,16 @@ fn pick_in_apartment(
             Pick::Folder => dialog.SetOptions(options | FOS_PICKFOLDERS)?,
             Pick::File { apps, all } => {
                 dialog.SetOptions(options | FOS_FILEMUSTEXIST | FOS_NODEREFERENCELINKS)?;
-                let (apps, all) = (HSTRING::from(apps), HSTRING::from(all));
-                let types = [
-                    COMDLG_FILTERSPEC {
-                        pszName: PCWSTR(apps.as_ptr()),
-                        pszSpec: w!("*.exe;*.lnk;*.url;*.appref-ms"),
-                    },
-                    COMDLG_FILTERSPEC {
-                        pszName: PCWSTR(all.as_ptr()),
-                        pszSpec: w!("*.*"),
-                    },
-                ];
-                dialog.SetFileTypes(&types)?;
+                set_file_types(&dialog, apps, w!("*.exe;*.lnk;*.url;*.appref-ms"), all)?;
+            }
+            Pick::Icon { pictures, all } => {
+                dialog.SetOptions(options | FOS_FILEMUSTEXIST)?;
+                set_file_types(
+                    &dialog,
+                    pictures,
+                    w!("*.png;*.ico;*.exe;*.dll;*.jpg;*.jpeg;*.bmp;*.gif"),
+                    all,
+                )?;
             }
         }
         if let Some(start) = initial
@@ -212,6 +226,32 @@ fn pick_in_apartment(
         CoTaskMemFree(Some(raw.0.cast()));
         path.map_err(|_| E_FAIL.into())
     }
+}
+
+/// The dialog's two file types: `name`, the files `spec` matches, and `all`
+/// files.
+///
+/// # Safety
+/// `dialog` must be a live file dialog.
+unsafe fn set_file_types(
+    dialog: &IFileOpenDialog,
+    name: &str,
+    spec: PCWSTR,
+    all: &str,
+) -> windows::core::Result<()> {
+    let (name, all) = (HSTRING::from(name), HSTRING::from(all));
+    let types = [
+        COMDLG_FILTERSPEC {
+            pszName: PCWSTR(name.as_ptr()),
+            pszSpec: spec,
+        },
+        COMDLG_FILTERSPEC {
+            pszName: PCWSTR(all.as_ptr()),
+            pszSpec: w!("*.*"),
+        },
+    ];
+    // SAFETY: The names live until the dialog has copied them.
+    unsafe { dialog.SetFileTypes(&types) }
 }
 
 #[cfg(test)]

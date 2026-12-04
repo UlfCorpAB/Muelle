@@ -1,6 +1,7 @@
 //! Persistent Muelle configuration stored in `%APPDATA%\Muelle\config.json`.
 
 use std::{
+    collections::BTreeMap,
     env,
     fs::{self, File, TryLockError},
     io,
@@ -182,6 +183,11 @@ pub struct Config {
     /// menu, with a submenu for each folder inside, like a Windows 10 taskbar
     /// toolbar. Only one: the user arranges the folder as they like.
     pub shortcuts_folder: Option<String>,
+    /// Icons the user chose for dock apps, by the app's dock id (its pinned
+    /// path, program path or `shell:AppsFolder\…` id): the file name of the
+    /// picture Muelle keeps in `%LOCALAPPDATA%\Muelle\custom-icons`. The
+    /// dock owns it, so updating or reinstalling the app does not undo it.
+    pub custom_icons: BTreeMap<String, String>,
     // Retired switches, whose saved values are ignored: the attention
     // indicator follows Windows' own "Show badges on taskbar apps"; icons
     // always bounce for attention; window previews always have a close
@@ -545,6 +551,13 @@ impl Config {
             .menu_bar_clock_target
             .map(|target| target.trim().to_owned())
             .filter(|target| !target.is_empty());
+        // Only plain file names in Muelle's own folder, never a path.
+        self.custom_icons.retain(|id, file| {
+            !id.trim().is_empty()
+                && !file.is_empty()
+                && !file.starts_with('.')
+                && !file.contains(['\\', '/', ':'])
+        });
         self.weather_location = self.weather_location.filter(|location| location.valid());
         self.weather_city = self.weather_city.filter(WeatherCity::valid);
         (self.appearance, self.appearance_mode) = self.appearance.migrated(self.appearance_mode);
@@ -647,6 +660,7 @@ impl Default for Config {
             transparency: DEFAULT_TRANSPARENCY,
             menu_bar_appearance: None,
             shortcuts_folder: None,
+            custom_icons: BTreeMap::new(),
         }
     }
 }
@@ -705,8 +719,9 @@ pub fn update(
     Ok(config)
 }
 
-/// Updates only preferences explicitly changed in Settings. The roster and
-/// schema version belong to the dock and may have changed since Settings opened.
+/// Updates only preferences explicitly changed in Settings. The roster, the
+/// chosen icons and the schema version belong to the dock and may have
+/// changed since Settings opened.
 pub fn update_preferences(
     path: &Path,
     patch: serde_json::Map<String, serde_json::Value>,
@@ -718,7 +733,7 @@ pub fn update_preferences(
                 if fields.contains_key(&key)
                     && !matches!(
                         key.as_str(),
-                        "version" | "pinned" | "groups" | "recent" | "taskbarPins"
+                        "version" | "pinned" | "groups" | "recent" | "taskbarPins" | "customIcons"
                     )
                 {
                     fields.insert(key, value);
@@ -1118,6 +1133,44 @@ mod tests {
         let saved = update_preferences(&path, patch)?;
         assert_eq!(saved.groups, [group]);
         assert_eq!(saved.icon_size, 64);
+        Ok(())
+    }
+
+    #[test]
+    fn settings_patch_keeps_the_chosen_icons() -> Result<(), ConfigError> {
+        let path = scratch("settings-patch-icons");
+        let icons = BTreeMap::from([(r"C:\Apps\Notes.exe".to_owned(), "1-a.png".to_owned())]);
+        save(
+            &path,
+            &Config {
+                custom_icons: icons.clone(),
+                ..Config::default()
+            },
+        )?;
+        let patch = serde_json::Map::from_iter([
+            ("iconSize".into(), 64.into()),
+            ("customIcons".into(), serde_json::json!({})),
+        ]);
+        let saved = update_preferences(&path, patch)?;
+        assert_eq!(saved.custom_icons, icons);
+        assert_eq!(saved.icon_size, 64);
+        Ok(())
+    }
+
+    #[test]
+    fn chosen_icons_name_only_files_in_muelles_folder() -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(
+            r#"{"customIcons":{
+                "C:\\Apps\\Notes.exe":"1-a.png",
+                "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App":"2-b.png",
+                "C:\\Apps\\Away.exe":"..\\..\\secret.png",
+                "C:\\Apps\\Drive.exe":"D:\\icon.png",
+                "C:\\Apps\\Empty.exe":"",
+                " ":"3-c.png"
+            }}"#,
+        )?;
+        let kept: Vec<String> = config.sanitized().custom_icons.into_values().collect();
+        assert_eq!(kept, ["1-a.png", "2-b.png"]);
         Ok(())
     }
 

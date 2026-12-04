@@ -115,6 +115,7 @@ pub(super) fn save_dock_config(
             .collect();
         saved.recent = roster.recent().to_vec();
         saved.taskbar_pins.clone_from(&config.taskbar_pins);
+        saved.custom_icons.clone_from(&config.custom_icons);
         if toggle_hide {
             saved.auto_hide = !saved.hides_automatically();
             saved.smart_hide = false;
@@ -159,13 +160,14 @@ impl App {
         let Ok(Some(saved)) = muelle_config::load(&muelle_config::default_path()) else {
             return Ok(());
         };
-        // Pinned and recent apps belong to the dock; the settings app only
-        // changes the rest.
+        // Pinned and recent apps, and the icons chosen for apps, belong to
+        // the dock; the settings app only changes the rest.
         let config = Config {
             pinned: self.config.pinned.clone(),
             groups: self.config.groups.clone(),
             recent: self.config.recent.clone(),
             taskbar_pins: self.config.taskbar_pins.clone(),
+            custom_icons: self.config.custom_icons.clone(),
             ..saved
         };
         if config == self.config {

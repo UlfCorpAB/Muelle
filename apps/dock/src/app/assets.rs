@@ -1,10 +1,19 @@
-//! DPI/theme-aware icon and label cache; bounded shell asset delivery.
+//! DPI/theme-aware icon and label cache; bounded shell asset delivery; the
+//! icons the user chose for apps.
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use anyhow::Result;
 use muelle_core::frame::DockEdge;
-use muelle_shell::{icons::IconImage, recycle_bin, tracker};
+use muelle_shell::{custom_icons, icons::IconImage, recycle_bin, tracker};
 
-use crate::{assets::fallback_name, strings::text};
+use crate::{assets::fallback_name, shell_work, strings::text};
 
 use super::{
     App, Asset, GROUP_LABEL_CHARS, Role, START_ID, WINDOW_TITLE_CHARS, preferences::explorer_id,
@@ -181,6 +190,52 @@ impl App {
         });
     }
 
+    /// Draws `icon` for the app `id` from now on, in place of its own. Muelle
+    /// keeps a copy, so the app's updates and the original file do not
+    /// matter. A failure is logged and told; the icon stays as it was.
+    pub(super) fn change_icon(&mut self, id: &str, icon: &IconImage) {
+        let folder = custom_icons::folder();
+        let file = chosen_icon_file(id);
+        let path = folder.join(&file);
+        let mut chosen = self.config.custom_icons.clone();
+        chosen.insert(id.to_owned(), file);
+        let saved = fs::create_dir_all(&folder)
+            .map_err(anyhow::Error::from)
+            .and_then(|()| Ok(custom_icons::save(icon, &path)?))
+            .and_then(|()| self.save_chosen_icons(chosen));
+        if let Err(error) = saved {
+            let _ = fs::remove_file(&path);
+            muelle_shell::log::line(&format!("cambiar el icono de `{id}`: {error:#}"));
+            shell_work::notify_not_started();
+        }
+    }
+
+    /// Draws the app's own icon again.
+    pub(super) fn restore_icon(&mut self, id: &str) {
+        let mut chosen = self.config.custom_icons.clone();
+        chosen.remove(id);
+        if let Err(error) = self.save_chosen_icons(chosen) {
+            muelle_shell::log::line(&format!("restaurar el icono de `{id}`: {error:#}"));
+            shell_work::notify_not_started();
+        }
+    }
+
+    /// Saves `chosen` as the icons chosen for apps and draws them. The dock's
+    /// own list is what counts, as for pins: an older Settings may have
+    /// saved the file without it. The pictures no app uses any more are
+    /// deleted.
+    fn save_chosen_icons(&mut self, chosen: BTreeMap<String, String>) -> Result<()> {
+        let saved = muelle_config::update(&muelle_config::default_path(), |saved| {
+            let mut saved = saved.unwrap_or_else(|| self.config.clone());
+            saved.custom_icons = chosen;
+            Ok(saved)
+        })?;
+        self.icons.choose_icons(&saved.custom_icons);
+        forget_unused_icons(&custom_icons::folder(), &saved.custom_icons);
+        self.config.custom_icons = saved.custom_icons;
+        Ok(())
+    }
+
     pub(super) fn assets_ready(&mut self) -> Result<()> {
         let loaded = self.icons.collect();
         if loaded.is_empty() {
@@ -203,5 +258,69 @@ impl App {
         self.stage = None;
         self.refresh()?;
         self.update_menu_bar_app()
+    }
+}
+
+/// A new file name for a picture chosen for the app `id`: never one in use,
+/// so the icon loaders never read a half-written file.
+fn chosen_icon_file(id: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    id.hash(&mut hasher);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis());
+    format!("{:016x}-{now}.png", hasher.finish())
+}
+
+/// Deletes the pictures in `folder` that no app in `chosen` uses: replaced
+/// and restored icons, and any left by a failed change.
+fn forget_unused_icons(folder: &Path, chosen: &BTreeMap<String, String>) {
+    let Ok(files) = fs::read_dir(folder) else {
+        return;
+    };
+    for file in files.flatten() {
+        let name = file.file_name();
+        let picture = Path::new(&name)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
+        let used = chosen
+            .values()
+            .any(|used| name.to_str() == Some(used.as_str()));
+        if picture && !used {
+            let _ = fs::remove_file(file.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_pictures_no_app_uses_are_deleted() -> std::io::Result<()> {
+        let folder =
+            std::env::temp_dir().join(format!("muelle-chosen-icons-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder)?;
+        for name in ["used.png", "old.png", "notes.txt"] {
+            fs::write(folder.join(name), b"x")?;
+        }
+        let chosen = BTreeMap::from([("app".to_owned(), "used.png".to_owned())]);
+        forget_unused_icons(&folder, &chosen);
+        let mut left: Vec<String> = fs::read_dir(&folder)?
+            .flatten()
+            .map(|file| file.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let _ = fs::remove_dir_all(&folder);
+        assert_eq!(left, ["notes.txt", "used.png"]);
+        Ok(())
+    }
+
+    #[test]
+    fn each_chosen_picture_gets_a_png_name_without_a_path() {
+        let name = chosen_icon_file(r"C:\Apps\Notes.exe");
+        assert!(name.ends_with(".png"));
+        assert!(!name.contains(['\\', '/', ':']));
     }
 }

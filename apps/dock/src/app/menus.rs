@@ -4,7 +4,11 @@ use std::{env, sync::atomic::Ordering, thread};
 
 use anyhow::Result;
 use muelle_core::{layout::Rect, magnify::magnify};
-use muelle_shell::{end_task::PreparedEndTask, jumplist, launcher, pins, tracker};
+use muelle_shell::{
+    custom_icons::{self, Chosen},
+    end_task::PreparedEndTask,
+    jumplist, launcher, pins, tracker,
+};
 use windows::Win32::Foundation::{HWND, POINT};
 
 use crate::{
@@ -15,11 +19,12 @@ use crate::{
 };
 
 use super::{
-    App, CMD_CLOSE_WINDOW, CMD_EMPTY_BIN, CMD_END_TASK, CMD_FORGET_RECENT, CMD_HIDE_FIXED,
-    CMD_JUMP, CMD_OPEN, CMD_QUIT_APP, CMD_QUIT_DOCK, CMD_REMOVE_FOLDER, CMD_REVEAL,
-    CMD_RUN_AS_ADMIN, CMD_SETTINGS, CMD_SHOW_DESKTOP, CMD_TASK_MANAGER, CMD_TASKBAR_SETTINGS,
-    CMD_TOGGLE_HIDING, CMD_TOGGLE_PIN, CMD_UNGROUP, CMD_WINDOW, MAIN_WINDOW, MENU_TITLE_CHARS,
-    MENU_WINDOWS, MenuRequest, MenuTarget, Outside, Role, Stage,
+    App, CMD_CHANGE_ICON, CMD_CLOSE_WINDOW, CMD_EMPTY_BIN, CMD_END_TASK, CMD_FORGET_RECENT,
+    CMD_HIDE_FIXED, CMD_JUMP, CMD_OPEN, CMD_QUIT_APP, CMD_QUIT_DOCK, CMD_REMOVE_FOLDER,
+    CMD_RESTORE_ICON, CMD_REVEAL, CMD_RUN_AS_ADMIN, CMD_SETTINGS, CMD_SHOW_DESKTOP,
+    CMD_TASK_MANAGER, CMD_TASKBAR_SETTINGS, CMD_TOGGLE_HIDING, CMD_TOGGLE_PIN, CMD_UNGROUP,
+    CMD_WINDOW, MAIN_WINDOW, MENU_TITLE_CHARS, MENU_WINDOWS, MenuRequest, MenuTarget, Outside,
+    Role, Stage,
     events::menu_bar_refresh,
     lifecycle::{main_window, request_quit},
     preferences::{
@@ -153,6 +158,29 @@ pub(super) fn run_outside(outside: Outside) {
                 with_app_then("orden del menú", |app| {
                     app.on_command(request.target, command)
                 });
+            }
+        }
+        Outside::ChangeIcon(id) => {
+            // Like a menu: the dock stays out while the dialogs are open.
+            with_app("elegir icono", |app| {
+                app.menu_open = true;
+                app.render()
+            });
+            let t = strings::text();
+            let chosen = custom_icons::pick(
+                main_window().0 as isize,
+                t.icon_pictures,
+                t.all_files,
+                crate::assets::ICON_SIZE,
+            );
+            with_app("icono elegido", App::after_menu);
+            match chosen {
+                Chosen::Cancelled => {}
+                Chosen::Unreadable => shell_work::notify_icon_unreadable(),
+                Chosen::Icon(icon) => with_app("cambiar icono", |app| {
+                    app.change_icon(&id, &icon);
+                    Ok(())
+                }),
             }
         }
         Outside::FolderMenu {
@@ -419,6 +447,10 @@ impl App {
                     items.push(MenuItem::action(CMD_RUN_AS_ADMIN, t.run_as_admin));
                     items.push(MenuItem::action(CMD_REVEAL, t.show_in_explorer));
                 }
+                items.push(MenuItem::action(CMD_CHANGE_ICON, t.change_icon));
+                if self.config.custom_icons.contains_key(id) {
+                    items.push(MenuItem::action(CMD_RESTORE_ICON, t.restore_icon));
+                }
                 if !windows.is_empty() {
                     items.push(MenuItem::Separator);
                     items.push(MenuItem::action(CMD_QUIT_APP, t.quit_app));
@@ -571,6 +603,11 @@ impl App {
                 (unpinning && on_taskbar).then_some(Outside::UnpinFromTaskbar(id))
             }
             CMD_RUN_AS_ADMIN => Some(Outside::OpenAsAdmin(id)),
+            CMD_CHANGE_ICON => Some(Outside::ChangeIcon(id)),
+            CMD_RESTORE_ICON => {
+                self.restore_icon(&id);
+                None
+            }
             CMD_REVEAL => Some(Outside::Reveal(id)),
             CMD_QUIT_APP => {
                 launcher::close(&windows);

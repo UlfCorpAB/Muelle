@@ -2,10 +2,11 @@
 //! Only plain pixel buffers cross threads; composition brushes stay on the UI.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, PoisonError, RwLock,
         atomic::{AtomicIsize, Ordering},
         mpsc::{Receiver, SyncSender, sync_channel},
     },
@@ -14,6 +15,7 @@ use std::{
 
 use anyhow::Result;
 use muelle_shell::{
+    custom_icons,
     icon_cache::{AppVisual, IconCache},
     power,
 };
@@ -25,7 +27,8 @@ use windows::Win32::{
 
 const WORKERS: usize = 2;
 const QUEUE_CAPACITY: usize = 64;
-const ICON_SIZE: u32 = 256;
+/// Pixels a side icons are loaded at, chosen ones included.
+pub const ICON_SIZE: u32 = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Request {
@@ -39,6 +42,10 @@ struct Loaded {
     visual: Option<AppVisual>,
 }
 
+/// The pictures the user chose in place of apps' icons, by app id; shared
+/// with the workers that load icons.
+type Chosen = Arc<RwLock<HashMap<String, PathBuf>>>;
+
 pub struct Visuals {
     requests: SyncSender<Request>,
     results: Receiver<Loaded>,
@@ -48,16 +55,57 @@ pub struct Visuals {
     generations: HashMap<String, u64>,
     generation: u64,
     window: Arc<AtomicIsize>,
+    chosen: Chosen,
 }
 
 impl Visuals {
     pub fn new(window: HWND, message: u32) -> Result<Self> {
-        Self::start(window, message, |id, variant| {
-            IconCache::default()
+        let chosen = Chosen::default();
+        let shared = Arc::clone(&chosen);
+        let mut visuals = Self::start(window, message, move |id, variant| {
+            let picture = shared
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(id)
+                .cloned();
+            let visual = IconCache::default()
                 .get_variant(id, variant, ICON_SIZE)
                 .inspect_err(|error| eprintln!("muelle: {error}"))
-                .ok()
-        })
+                .ok();
+            match picture {
+                Some(picture) => with_chosen_icon(id, visual, &picture),
+                None => visual,
+            }
+        })?;
+        visuals.chosen = chosen;
+        Ok(visuals)
+    }
+
+    /// Draws the pictures in `chosen` (file names in
+    /// `custom_icons::folder()`, by app id) in place of those apps' icons.
+    /// Apps whose picture changed load again; the previous one shows until
+    /// then, as for `invalidate`.
+    pub fn choose_icons(&mut self, chosen: &BTreeMap<String, String>) {
+        let folder = custom_icons::folder();
+        let wanted: HashMap<String, PathBuf> = chosen
+            .iter()
+            .map(|(id, file)| (id.clone(), folder.join(file)))
+            .collect();
+        let changed: Vec<String> = {
+            let mut current = self.chosen.write().unwrap_or_else(PoisonError::into_inner);
+            let changed = current
+                .keys()
+                .chain(wanted.keys())
+                .filter(|id| current.get(*id) != wanted.get(*id))
+                .cloned()
+                .collect::<HashSet<String>>();
+            *current = wanted;
+            changed.into_iter().collect()
+        };
+        for id in &changed {
+            self.invalidate(id);
+            let _ = self.get(id, "");
+        }
     }
 
     fn start(
@@ -125,6 +173,7 @@ impl Visuals {
             generations: HashMap::new(),
             generation: 0,
             window,
+            chosen: Chosen::default(),
         })
     }
 
@@ -235,6 +284,26 @@ impl Drop for Visuals {
         // Do not join shell workers: an unresponsive extension must not hold
         // the UI during shutdown. Disconnecting the channels ends idle workers.
     }
+}
+
+/// `visual` with the picture at `path` as its icon, and none of its own
+/// layers (a browser profile's avatar). The app's name stays, or a
+/// temporary one when the shell could not give it. An unreadable picture
+/// leaves the app's own icon.
+fn with_chosen_icon(id: &str, visual: Option<AppVisual>, path: &Path) -> Option<AppVisual> {
+    let Some(icon) = custom_icons::load(path, ICON_SIZE) else {
+        muelle_shell::log::line(&format!(
+            "icono elegido ilegible para `{id}`: {}",
+            path.display()
+        ));
+        return visual;
+    };
+    Some(AppVisual {
+        name: visual.map_or_else(|| fallback_name(id), |visual| visual.name),
+        icon,
+        unbadged: None,
+        avatar: None,
+    })
 }
 
 /// A temporary label that does no file access or shell lookup.
@@ -448,6 +517,27 @@ mod tests {
         assert!(visuals.pending.is_empty());
         visuals.retain(|_| false);
         assert!(visuals.ready.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn choosing_icons_reloads_only_the_apps_whose_picture_changed() -> Result<()> {
+        let mut visuals = Visuals::start(HWND::default(), 0, |_, _| None)?;
+        let chosen = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(id, file)| ((*id).to_owned(), (*file).to_owned()))
+                .collect()
+        };
+        visuals.choose_icons(&chosen(&[("a", "1.png"), ("b", "2.png")]));
+        let first = visuals.generations.clone();
+        assert!(first.contains_key("a") && first.contains_key("b"));
+        visuals.choose_icons(&chosen(&[("a", "1.png"), ("b", "3.png")]));
+        assert_eq!(visuals.generations.get("a"), first.get("a"));
+        assert_ne!(visuals.generations.get("b"), first.get("b"));
+        // Restoring an app's own icon loads it again too.
+        visuals.choose_icons(&chosen(&[("b", "3.png")]));
+        assert_ne!(visuals.generations.get("a"), first.get("a"));
         Ok(())
     }
 

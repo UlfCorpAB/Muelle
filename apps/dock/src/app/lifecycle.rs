@@ -308,6 +308,8 @@ pub fn run() -> Result<()> {
             amount: Spring::at(0.0, HOVER_OMEGA),
             last_frame: Instant::now(),
         };
+        // Before any icon loads: the pictures the user chose for apps.
+        app.icons.choose_icons(&app.config.custom_icons);
         let _ = TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         let _ = CONFIG_CHANGED.set(RegisterWindowMessageW(
             muelle_shell::dock_link::CONFIG_CHANGED,

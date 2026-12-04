@@ -56,6 +56,12 @@ pub struct Strings {
     pub folder_unavailable: &'static str,
     pub change_folder: &'static str,
     pub remove_from_dock: &'static str,
+    pub change_icon: &'static str,
+    pub restore_icon: &'static str,
+    /// The icon dialog's file types: pictures and icon files, and every file.
+    pub icon_pictures: &'static str,
+    pub all_files: &'static str,
+    pub icon_unreadable: &'static str,
     pub shell_operation_failed: &'static str,
     pub keyboard_settings: &'static str,
     /// Opens Windows Sound settings, at the end of the player's output menu.

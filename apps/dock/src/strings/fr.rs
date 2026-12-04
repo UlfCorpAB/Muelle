@@ -48,4 +48,9 @@ pub(super) const TEXT: Strings = Strings {
     folder_unavailable: "Dossier introuvable",
     change_folder: "&Changer de dossier…",
     remove_from_dock: "&Retirer du Dock",
+    change_icon: "Changer l’&icône…",
+    restore_icon: "Ré&tablir l’icône d’origine",
+    icon_pictures: "Images et icônes",
+    all_files: "Tous les fichiers",
+    icon_unreadable: "Muelle n’a pas trouvé d’icône dans ce fichier. Choisissez une image (.png ou .jpg), une icône (.ico) ou un programme (.exe ou .dll).",
 };

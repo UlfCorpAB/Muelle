@@ -14,7 +14,18 @@ use windows::Win32::{
 /// downscaled BGRA buffer is retained. No URI fetching or shell extensions.
 #[must_use]
 pub fn decode(bytes: &[u8], side: u32, max_pixels: u64) -> Option<IconImage> {
-    if bytes.is_empty() || bytes.len() > 32 * 1024 * 1024 || !(1..=512).contains(&side) {
+    decode_frame(bytes, side, max_pixels, false)
+}
+
+/// Like [`decode`], but reads the file's largest image: an `.ico` holds
+/// one for each size, and its first may be the smallest.
+#[must_use]
+pub fn decode_largest(bytes: &[u8], side: u32, max_pixels: u64) -> Option<IconImage> {
+    decode_frame(bytes, side, max_pixels, true)
+}
+
+fn decode_frame(bytes: &[u8], side: u32, max_pixels: u64, largest: bool) -> Option<IconImage> {
+    if bytes.is_empty() || bytes.len() > 32 * 1024 * 1024 || !(1..=1024).contains(&side) {
         return None;
     }
     // SAFETY: Input bytes and all WIC objects remain alive until CopyPixels
@@ -26,7 +37,26 @@ pub fn decode(bytes: &[u8], side: u32, max_pixels: u64) -> Option<IconImage> {
         let decoder = factory
             .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
             .ok()?;
-        let frame = decoder.GetFrame(0).ok()?;
+        let frames = if largest {
+            decoder.GetFrameCount().ok()?.min(64)
+        } else {
+            1
+        };
+        let mut chosen = None;
+        for index in 0..frames {
+            let Ok(frame) = decoder.GetFrame(index) else {
+                continue;
+            };
+            let (mut width, mut height) = (0, 0);
+            if frame.GetSize(&mut width, &mut height).is_err() {
+                continue;
+            }
+            let area = u64::from(width) * u64::from(height);
+            if chosen.as_ref().is_none_or(|(_, best)| area > *best) {
+                chosen = Some((frame, area));
+            }
+        }
+        let (frame, _) = chosen?;
         let (mut width, mut height) = (0, 0);
         frame.GetSize(&mut width, &mut height).ok()?;
         if width == 0 || height == 0 || u64::from(width) * u64::from(height) > max_pixels {

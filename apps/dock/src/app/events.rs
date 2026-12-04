@@ -210,6 +210,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                 MirrorEvent::Scroll(point, delta) => used = bar.scroll_island_at(point, delta)?,
                 MirrorEvent::VolumeFlush => bar.flush_volume()?,
                 MirrorEvent::ProgressTick => bar.progress_tick(&gfx)?,
+                MirrorEvent::LyricsTick => bar.lyrics_tick(&gfx)?,
                 MirrorEvent::Dismiss => bar.dismiss_island(&gfx)?,
                 MirrorEvent::FinishPanelClose => bar.finish_panel_close(&gfx)?,
                 MirrorEvent::LeaveGraceOver => bar.leave_grace_over(&gfx)?,
@@ -276,6 +277,13 @@ pub fn menu_bar_music_focus_lost() {
 pub fn menu_bar_progress_tick() {
     with_app("progreso multimedia", |app| match &mut app.menubar {
         Some(bar) => bar.progress_tick(&app.gfx),
+        None => Ok(()),
+    });
+}
+
+pub fn menu_bar_lyrics_tick() {
+    with_app("letra de la canción", |app| match &mut app.menubar {
+        Some(bar) => bar.lyrics_tick(&app.gfx),
         None => Ok(()),
     });
 }

@@ -56,6 +56,10 @@ export interface Config {
   menuBarIslandMaterial?: IslandMaterial;
   /** Audio outputs (Windows endpoint ids) left out of the player's output menu. */
   menuBarHiddenOutputs?: string[];
+  /** Synced lyrics in the player, from LRCLIB. */
+  playerLyrics?: boolean;
+  /** The line being sung, in the menu bar. */
+  menuBarLyrics?: boolean;
   /** A bell at the right end of the menu bar that opens the notification center. */
   menuBarNotifications: boolean;
   /** What the clock opens (an app, shortcut or URI); null for the notification center. */

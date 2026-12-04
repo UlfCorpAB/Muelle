@@ -114,6 +114,11 @@ pub struct Config {
     /// Audio outputs (Windows endpoint ids) left out of the player's output
     /// menu. A list of hidden ones, so a newly plugged device shows at once.
     pub menu_bar_hidden_outputs: Vec<String>,
+    /// Synced lyrics in the player (LRCLIB is sent each song's title and
+    /// artist).
+    pub player_lyrics: bool,
+    /// The line being sung, in the menu bar beside the island.
+    pub menu_bar_lyrics: bool,
     /// A bell at the right end of the menu bar that opens the Windows
     /// notification center (issue #55). Off by default, so the bar looks as
     /// it always did; the clock opens notifications either way unless
@@ -635,6 +640,8 @@ impl Default for Config {
             menu_bar_island_style: IslandStyle::Notch,
             menu_bar_island_material: IslandMaterial::Black,
             menu_bar_hidden_outputs: Vec::new(),
+            player_lyrics: true,
+            menu_bar_lyrics: true,
             menu_bar_notifications: false,
             menu_bar_system_monitor: false,
             menu_bar_all_displays: true,
@@ -1393,6 +1400,7 @@ mod tests {
     -> Result<(), serde_json::Error> {
         let older: Config = serde_json::from_str(r#"{"iconSize":56}"#)?;
         assert!(!older.menu_bar_notifications);
+        assert!(older.menu_bar_lyrics && older.player_lyrics);
         assert_eq!(older.menu_bar_clock_target, None);
         let chosen: Config = serde_json::from_str(
             r#"{"menuBarNotifications":true,"menuBarClockTarget":"C:\\Apps\\Calendar.lnk"}"#,

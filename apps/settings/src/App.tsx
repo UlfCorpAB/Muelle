@@ -794,6 +794,12 @@ export function App() {
                     onChange={(menuBarIslandMaterial) => update({ menuBarIslandMaterial })}
                   />
                 </SubRow>
+                <SubRow label={t.playerLyrics} hint={t.playerLyricsHint} open={config.menuBar && config.menuBarMusic}>
+                  <Toggle label={t.playerLyrics} checked={config.playerLyrics ?? true} onChange={(playerLyrics) => update({ playerLyrics })} />
+                </SubRow>
+                <SubRow label={t.menuBarLyrics} hint={t.menuBarLyricsHint} open={config.menuBar && config.menuBarMusic}>
+                  <Toggle label={t.menuBarLyrics} checked={config.menuBarLyrics ?? true} onChange={(menuBarLyrics) => update({ menuBarLyrics })} />
+                </SubRow>
                 <SubRow
                   label={t.audioOutputs}
                   hint={t.audioOutputsHint}

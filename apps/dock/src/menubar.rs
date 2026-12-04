@@ -43,8 +43,8 @@ use windows::{
             AnimationIterationBehavior, CompositionAnimation, CompositionBatchTypes,
             CompositionBrush, CompositionObject, CompositionRoundedRectangleGeometry,
             CompositionScopedBatch, CompositionStretch, CompositionSurfaceBrush, Compositor,
-            ContainerVisual, Desktop::DesktopWindowTarget, ShapeVisual, SpriteVisual,
-            VisualCollection,
+            ContainerVisual, Desktop::DesktopWindowTarget, InsetClip, ScalarKeyFrameAnimation,
+            ShapeVisual, SpriteVisual, VisualCollection,
         },
     },
     Win32::{
@@ -78,7 +78,7 @@ use crate::{
     appearance::{self, Material},
     bluetooth, edge_watch,
     gfx::{Gfx, Ink, LabelBrush, MediaSymbol},
-    mascot,
+    lyrics, mascot,
     media::{self, Control as MediaControl, Track},
     scene::Theme,
     strings, tray,
@@ -104,6 +104,8 @@ const BLUETOOTH_CHANGED: u32 = WM_APP + 34;
 const MUSIC_FOCUS_LOST: u32 = WM_APP + 35;
 const VOLUME_TIMER: usize = 4;
 const PROGRESS_TIMER: usize = 5;
+/// The next line of the lyrics.
+const LYRICS_TIMER: usize = 10;
 /// The system monitor's samples (issue #64): every 2 s while it shows, and
 /// a first one soon after it appears.
 const MONITOR_TIMER: usize = 6;
@@ -185,6 +187,38 @@ const MARQUEE_MAX: f32 = 1600.0;
 const OUTPUT_GLYPH: char = '\u{E7F5}';
 /// The player's height, as the music panel's (`Look::panel_content_height`).
 const PLAYER_HEIGHT: f32 = 174.0;
+/// The lyrics under the controls (logical pixels): the room they add, the
+/// part of it lines scroll in, the text and the gap between lines. A line
+/// lights up a touch before it is sung, so it is bright when it is.
+const LYRICS_HEIGHT: f32 = 190.0;
+const LYRICS_VIEW: f32 = 146.0;
+const LYRICS_FONT: f32 = 16.0;
+const LYRICS_GAP: f32 = 9.0;
+const LYRICS_DIM: f32 = 0.32;
+const LYRICS_MOVE_MS: u32 = 420;
+const LYRICS_LEAD_MS: i64 = 160;
+const LYRICS_NUDGE_MS: i32 = 250;
+/// The live line in the bar (logical pixels): its widest and narrowest
+/// pill, the gap to the island, and how far lines slide as they change.
+const LIVE_WIDTH: f32 = 340.0;
+const LIVE_MIN_WIDTH: f32 = 130.0;
+const LIVE_GAP: f32 = 4.0;
+/// Its bottom corner towards the notch.
+const LIVE_CORNER: f32 = 5.0;
+const LIVE_PADDING: f32 = 12.0;
+const LIVE_SLIDE: f32 = 9.0;
+const LIVE_MOVE_MS: u32 = 260;
+/// Its button that puts it away behind the island, and the microphone
+/// that then comes out from there and brings it back.
+const LIVE_BUTTON: f32 = 28.0;
+const LIVE_HOVER_MS: u32 = 160;
+const LIVE_TUCK_MS: u32 = 520;
+/// The microphone's tab: how much shows beside the island, and how much
+/// stays behind it.
+const LIVE_MIC: f32 = 30.0;
+const LIVE_MIC_OVERLAP: f32 = 44.0;
+const LIVE_MIC_OUT_MS: u32 = 340;
+const LIVE_MIC_IN_MS: u32 = 220;
 /// The player's small movements (see `PlayerMotion`), in milliseconds, and
 /// how far (logical pixels) a player slides when switching apps.
 const PLAY_MORPH_MS: u32 = 280;
@@ -360,10 +394,20 @@ pub struct MenuBarWidgets {
     pub island_style: IslandStyle,
     /// What the notch grows into: black or frosted glass.
     pub island_material: IslandMaterial,
+    /// Synced lyrics in the player (`Config::player_lyrics`).
+    pub player_lyrics: bool,
+    /// The line being sung, in the bar (`Config::menu_bar_lyrics`).
+    pub live_lyrics: bool,
     /// The notification bell at the right end (`Config::menu_bar_notifications`).
     pub notifications: bool,
     /// CPU, memory and network speed (`Config::menu_bar_system_monitor`).
     pub system_monitor: bool,
+}
+
+impl MenuBarWidgets {
+    fn wants_lyrics(self) -> bool {
+        self.player_lyrics || self.live_lyrics
+    }
 }
 
 impl Default for MenuBarWidgets {
@@ -371,6 +415,8 @@ impl Default for MenuBarWidgets {
         Self {
             island_style: IslandStyle::Notch,
             island_material: IslandMaterial::Black,
+            player_lyrics: false,
+            live_lyrics: false,
             notifications: false,
             system_monitor: false,
         }
@@ -422,6 +468,9 @@ struct Look {
     panel: Option<Island>,
     usage_refreshing: bool,
     track: Option<Track>,
+    lyrics: lyrics::State,
+    /// The live line is behind the island (`lyrics::tucked`).
+    lyrics_tucked: bool,
     /// The player's output menu while open: each output's name and
     /// whether sound plays there now.
     outputs: Option<Vec<(String, bool)>>,
@@ -452,10 +501,15 @@ impl Look {
             transparency: self.transparency,
         })
     }
+    fn player_lyrics_shown(&self) -> bool {
+        self.widgets.player_lyrics && self.lyrics.shown()
+    }
+
     fn panel_content_height(&self) -> f32 {
         match self.panel {
             // Even margins: as much under the controls as above the artwork.
-            Some(Island::Music) => 174.0,
+            Some(Island::Music) if self.player_lyrics_shown() => PLAYER_HEIGHT + LYRICS_HEIGHT,
+            Some(Island::Music) => PLAYER_HEIGHT,
             Some(Island::Volume) => 180.0,
             Some(Island::Usage) => {
                 74.0 + Provider::ALL
@@ -563,6 +617,10 @@ enum IslandAction {
     ScrollUsage(i8),
     /// The player's output button: opens or closes its menu.
     Output,
+    /// Shows the lyrics later, by this many milliseconds.
+    NudgeLyrics(i32),
+    /// Puts the live line away behind the island, or brings it back.
+    TuckLyrics(bool),
     /// A row of the output menu (`u8::MAX`: Sound settings).
     ChooseOutput(u8),
 }
@@ -817,6 +875,18 @@ pub struct MenuBar {
     volume_controls: Option<VolumeControls>,
     progress_controls: Option<ProgressControls>,
     progress_timer: bool,
+    /// Looks up lyrics while the setting is on (the primary bar only).
+    lyrics: Option<lyrics::Watch>,
+    lyrics_view: Option<LyricsView>,
+    /// The lines' pictures, kept from draw to draw.
+    lyrics_labels: Option<LyricsLabels>,
+    lyrics_timer: bool,
+    live_line: Option<LiveLine>,
+    /// The live line set off behind the island, or back, then.
+    live_tuck: Option<Instant>,
+    live_hover: bool,
+    /// Where the live line is in the bar, if it shows.
+    live_span: Span,
     usage_scroll: f32,
     usage_viewport: Option<UsageViewport>,
     suppress_volume_release: bool,
@@ -877,6 +947,7 @@ pub enum MirrorEvent {
     Scroll(POINT, i16),
     VolumeFlush,
     ProgressTick,
+    LyricsTick,
     Dismiss,
 }
 
@@ -924,6 +995,7 @@ unsafe extern "system" fn mirror_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         WM_TIMER if w.0 == LEAVE_GRACE_TIMER => MirrorEvent::LeaveGraceOver,
         WM_TIMER if w.0 == VOLUME_TIMER => MirrorEvent::VolumeFlush,
         WM_TIMER if w.0 == PROGRESS_TIMER => MirrorEvent::ProgressTick,
+        WM_TIMER if w.0 == LYRICS_TIMER => MirrorEvent::LyricsTick,
         HIDE_ANIMATION_DONE => MirrorEvent::FinishHide(Some(w.0)),
         DISMISS_ISLAND => MirrorEvent::Dismiss,
         WM_CAPTURECHANGED => {
@@ -1007,6 +1079,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         WM_TIMER if w.0 == POINTER_TIMER => app::menu_bar_check_pointer(),
         WM_TIMER if w.0 == VOLUME_TIMER => app::menu_bar_volume_flush(),
         WM_TIMER if w.0 == PROGRESS_TIMER => app::menu_bar_progress_tick(),
+        WM_TIMER if w.0 == LYRICS_TIMER => app::menu_bar_lyrics_tick(),
         WM_TIMER if w.0 == MONITOR_TIMER => app::menu_bar_monitor_tick(),
         WM_CAPTURECHANGED => {
             // Avoid reentering the app borrow inside Set/ReleaseCapture.
@@ -1667,6 +1740,16 @@ impl MenuBar {
             volume_controls: None,
             progress_controls: None,
             progress_timer: false,
+            lyrics: (primary && media_enabled && widgets.wants_lyrics())
+                .then(|| lyrics::Watch::start(hwnd, MEDIA_CHANGED))
+                .flatten(),
+            lyrics_view: None,
+            lyrics_labels: None,
+            lyrics_timer: false,
+            live_line: None,
+            live_tuck: None,
+            live_hover: false,
+            live_span: Span::default(),
             usage_scroll: 0.0,
             usage_viewport: None,
             suppress_volume_release: false,
@@ -1917,6 +2000,7 @@ impl MenuBar {
             }
         }
         self.look = Some(look);
+        self.sync_progress_watch();
     }
 
     /// Runs `action` on the copy at `index` with the primary bar's player,
@@ -1954,7 +2038,17 @@ impl MenuBar {
             else {
                 return Ok(None);
             };
-            self.lend(index, action)?
+            let result = self.lend(index, action)?;
+            self.sync_progress_watch();
+            // Put away there: here too.
+            if self
+                .look
+                .as_ref()
+                .is_some_and(|look| look.lyrics_tucked != lyrics::tucked())
+            {
+                self.refresh(gfx)?;
+            }
+            result
         };
         self.close_other_panels(gfx, hwnd)?;
         Ok(Some(result))
@@ -2047,6 +2141,7 @@ impl MenuBar {
         self.media = enabled
             .then(|| media::Watch::start(self.hwnd, MEDIA_CHANGED))
             .flatten();
+        self.sync_lyrics_watch();
         self.refresh(gfx)
     }
 
@@ -2093,7 +2188,24 @@ impl MenuBar {
             return Ok(());
         }
         self.widgets = widgets;
+        self.sync_lyrics_watch();
         self.refresh(gfx)
+    }
+
+    /// Off, the watch stops too: nothing is looked up.
+    fn sync_lyrics_watch(&mut self) {
+        let wanted = self.widgets.wants_lyrics() && self.media_enabled && self.mirror.is_none();
+        if wanted != self.lyrics.is_some() {
+            self.lyrics = wanted
+                .then(|| lyrics::Watch::start(self.hwnd, MEDIA_CHANGED))
+                .flatten();
+        }
+    }
+
+    fn lyrics_of(&self, track: Option<&Track>) -> lyrics::State {
+        self.lyrics
+            .as_ref()
+            .map_or(lyrics::State::Off, |watch| watch.follow(track))
     }
 
     /// The volume slider under the speaker icon (issue #55).
@@ -2290,11 +2402,86 @@ impl MenuBar {
         // SAFETY: Read-only cursor query in the same DPI context as `bounds`.
         unsafe { GetCursorPos(&mut point)? };
         // Off the output menu's rows now, the highlight goes.
-        self.hover_output(
+        let (x, y) = (
             (point.x - self.bounds.left) as f32,
             (point.y - self.bounds.top) as f32,
-        )?;
+        );
+        self.hover_output(x, y)?;
+        self.hover_live_line(x, y)?;
         self.pointer_left_at(gfx, point)
+    }
+
+    /// The live line's button fades in under the pointer, and out again.
+    fn hover_live_line(&mut self, x: f32, y: f32) -> Result<()> {
+        let Some(live) = &self.live_line else {
+            return Ok(());
+        };
+        // Put away, the island itself brings out the microphone.
+        let tucked = lyrics::tucked();
+        let (left, right) = if tucked {
+            let (mic_left, ..) = live.mic_hit.bounds;
+            (
+                if self.live_hover {
+                    mic_left
+                } else {
+                    self.triggers_span.left
+                },
+                self.triggers_span.right,
+            )
+        } else {
+            (self.live_span.left, self.live_span.right)
+        };
+        let over = !(tucked && self.panel.is_some())
+            && x >= left
+            && x < right
+            && y >= 0.0
+            && y < (self.bounds.bottom - self.bounds.top) as f32;
+        if over == self.live_hover {
+            return Ok(());
+        }
+        self.live_hover = over;
+        let c = live.button.Compositor()?;
+        let fade = |to: f32| -> Result<ScalarKeyFrameAnimation> {
+            let fade = c.CreateScalarKeyFrameAnimation()?;
+            fade.SetDuration(duration_ms(LIVE_HOVER_MS))?;
+            fade.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+            fade.InsertKeyFrame(1.0, to)?;
+            Ok(fade)
+        };
+        if tucked {
+            let to = if over { live.mic_home } else { live.mic_hidden };
+            if system::animations_enabled() {
+                slide_mic(&c, &live.mic, None, to, over)?;
+            } else {
+                live.mic.SetOffset(Vector3::new(to, 0.0, 0.0))?;
+                live.mic.SetOpacity(if over { 1.0 } else { 0.0 })?;
+            }
+            self.island_hits
+                .retain(|hit| !matches!(hit.action, IslandAction::TuckLyrics(false)));
+            if over {
+                // Before the island's own, which it overlaps a little.
+                self.island_hits.insert(0, live.mic_hit);
+            }
+        } else {
+            let (opacity, inset) = if over {
+                (1.0, live.covered)
+            } else {
+                (0.0, 0.0)
+            };
+            live.button.StartAnimation(h!("Opacity"), &fade(opacity)?)?;
+            live.clip.StartAnimation(h!("RightInset"), &fade(inset)?)?;
+        }
+        if over {
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.hwnd,
+                dwHoverTime: 0,
+            };
+            // SAFETY: `track` describes our live window.
+            unsafe { TrackMouseEvent(&mut track)? };
+        }
+        Ok(())
     }
 
     /// Lights the output menu's row under the pointer, as macOS menus do:
@@ -2397,6 +2584,7 @@ impl MenuBar {
             return self.paint_volume_preview(gfx);
         }
         self.hover_output(x, y)?;
+        self.hover_live_line(x, y)?;
         let span = if y >= (self.bounds.bottom - self.bounds.top) as f32 {
             self.panel_span
         } else if self.panel == Some(Island::Volume) {
@@ -2505,14 +2693,16 @@ impl MenuBar {
     /// Where the island takes the pointer in the bar's row: the notch, and
     /// the top of a panel the notch has grown into, which covers the bar.
     fn island_row_span(&self) -> Span {
+        let mut row = self.triggers_span;
         if self.morph.is_some() {
-            Span {
-                left: self.triggers_span.left.min(self.panel_span.left),
-                right: self.triggers_span.right.max(self.panel_span.right),
-            }
-        } else {
-            self.triggers_span
+            row.left = row.left.min(self.panel_span.left);
+            row.right = row.right.max(self.panel_span.right);
         }
+        // The live line opens and closes the player too.
+        if self.live_span.width() > 0.0 {
+            row.left = row.left.min(self.live_span.left);
+        }
+        row
     }
 
     /// The notch has shrunk back: the panel closes for real.
@@ -2913,6 +3103,18 @@ impl MenuBar {
                     return Ok(());
                 }
                 IslandAction::Output => return self.toggle_output_menu(gfx),
+                IslandAction::TuckLyrics(away) => {
+                    lyrics::tuck(away);
+                    self.live_hover = false;
+                    return self.refresh(gfx);
+                }
+                IslandAction::NudgeLyrics(by) => {
+                    if let Some(view) = &mut self.lyrics_view {
+                        view.sheet.nudge(by);
+                        view.paint_shift(gfx)?;
+                    }
+                    return self.lyrics_tick(gfx);
+                }
                 IslandAction::ChooseOutput(index) => return self.choose_output(gfx, index),
                 // Handled on press/drag.
                 IslandAction::Volume(_) | IslandAction::Seek(_) => return Ok(()),
@@ -3147,6 +3349,8 @@ impl MenuBar {
             active_providers,
             panel: self.panel,
             usage_refreshing: self.usage.as_ref().is_some_and(UsageMonitor::is_refreshing),
+            lyrics: self.lyrics_of(track.as_ref()),
+            lyrics_tucked: lyrics::tucked(),
             track,
             outputs: self.output_rows(),
         };
@@ -3243,8 +3447,24 @@ impl MenuBar {
             .is_some_and(|(old, new)| {
                 old.same_content(new) && old.timeline.is_some() == new.timeline.is_some()
             });
+        let lyrics = self.lyrics_of(track.as_ref());
+        let timeline_only = timeline_only && lyrics == look.lyrics;
+        look.lyrics = lyrics;
         look.track = track;
         if timeline_only {
+            // The copies keep the same clock.
+            for index in 0..self.mirrors.len() {
+                let track = look.track.clone();
+                self.lend(index, |bar| {
+                    if let Some(source) = bar.mirror.as_mut().and_then(|m| m.source.as_mut()) {
+                        source.track = track.clone();
+                    }
+                    if let Some(look) = &mut bar.look {
+                        look.track = track;
+                    }
+                    bar.progress_tick(gfx)
+                })?;
+            }
             self.look = Some(look);
             return self.progress_tick(gfx);
         }
@@ -3259,6 +3479,14 @@ impl MenuBar {
     }
 
     fn apply_look(&mut self, gfx: &Gfx, mut look: Look) -> Result<()> {
+        look.lyrics_tucked = lyrics::tucked();
+        if self
+            .look
+            .as_ref()
+            .is_some_and(|old| old.lyrics_tucked != look.lyrics_tucked)
+        {
+            self.live_tuck = system::animations_enabled().then(Instant::now);
+        }
         look.active_providers = look.usage.visible_providers(look.active_providers);
         look.usage_enabled &= look.active_providers.any();
         self.panel = available_panel(
@@ -3704,6 +3932,9 @@ impl MenuBar {
         self.island_hits.clear();
         self.volume_controls = None;
         self.progress_controls = None;
+        self.lyrics_view = None;
+        self.live_line = None;
+        self.live_span = Span::default();
         self.usage_viewport = None;
         self.triggers_span = Span::default();
         self.panel_span = Span::default();
@@ -3713,7 +3944,16 @@ impl MenuBar {
         let clear = px(16.0);
         let gaps = if self.triggers_span.width() > 0.0 {
             [
-                (left_end, self.triggers_span.left),
+                (
+                    left_end,
+                    if self.live_span.width() > 0.0 {
+                        self.live_span.left
+                    } else {
+                        self.live_line
+                            .as_ref()
+                            .map_or(self.triggers_span.left, |live| live.mic_home)
+                    },
+                ),
                 (self.triggers_span.right, right),
             ]
         } else {
@@ -3887,6 +4127,10 @@ impl MenuBar {
             left: first.left,
             right: last.right,
         };
+        if music.is_some() {
+            // Under the island, so it can slide behind it.
+            self.draw_live_line(gfx, look, layers, bar_height, left_end)?;
+        }
         let geometry = IslandGeometry::new(self.triggers_span, 0.0, look);
         let (compact, compact_height, divider_inset) = match style {
             IslandStyle::Notch => (
@@ -4060,11 +4304,16 @@ impl MenuBar {
                 Island::Music => {
                     if let Some(track) = &look.track {
                         self.draw_player(gfx, &content, geometry, track, cover.as_ref())?;
+                        if look.player_lyrics_shown() {
+                            self.draw_lyrics(gfx, &content, geometry, &look.lyrics)?;
+                        }
                     }
                     if let Some(rows) = &look.outputs {
                         self.draw_output_menu(gfx, layers, look, geometry, height, rows)?;
                     }
                     if let Some(span) = volume_span {
+                        // Beside the player itself, not its lyrics.
+                        let height = height.min(px(PLAYER_HEIGHT));
                         let volume_geometry = IslandGeometry::new(span, geometry.top, look);
                         let volume_content = if morph {
                             // A small bubble beside the island, of its stuff.
@@ -5015,10 +5264,447 @@ impl MenuBar {
         Ok(())
     }
 
+    /// The lyrics under the controls, lines scrolling by as they are sung,
+    /// and the two small buttons that shift them.
+    fn draw_lyrics(
+        &mut self,
+        gfx: &Gfx,
+        layers: &VisualCollection,
+        geometry: IslandGeometry,
+        state: &lyrics::State,
+    ) -> Result<()> {
+        let px = |v| geometry.px(v);
+        let c = &gfx.compositor;
+        let ink = geometry.ink();
+        let margin = px(PLAYER_MARGIN);
+        let width = geometry.width - 2.0 * margin;
+        let top = px(PLAYER_HEIGHT);
+        let view_height = px(LYRICS_VIEW);
+        let sheet = match state {
+            lyrics::State::Off | lyrics::State::Missing => return Ok(()),
+            lyrics::State::Searching => {
+                let label = gfx.text_brush_fitted(
+                    strings::text().lyrics_searching,
+                    geometry.scale,
+                    13.0,
+                    false,
+                    ink,
+                    width,
+                )?;
+                add_visual(
+                    c,
+                    layers,
+                    &label.brush.cast()?,
+                    ((geometry.width - label.width) / 2.0).round(),
+                    (top + (view_height - label.height) / 2.0).round(),
+                    label.width,
+                    label.height,
+                )?
+                .SetOpacity(0.45)?;
+                return Ok(());
+            }
+            lyrics::State::Found(sheet) => sheet,
+        };
+        // Pausing and the like draw the player again: the lines stay.
+        let reused = self.lyrics_labels.as_ref().is_some_and(|labels| {
+            Arc::ptr_eq(&labels.sheet, sheet)
+                && labels.width == width
+                && labels.scale == geometry.scale
+                && labels.light == geometry.light
+        });
+        if !reused {
+            let labels = sheet
+                .lines
+                .iter()
+                .map(|line| {
+                    let text = if line.text.is_empty() {
+                        "\u{266A}"
+                    } else {
+                        &line.text
+                    };
+                    gfx.text_brush_wrapped(text, geometry.scale, LYRICS_FONT, true, ink, width)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            self.lyrics_labels = Some(LyricsLabels {
+                sheet: sheet.clone(),
+                width,
+                scale: geometry.scale,
+                light: geometry.light,
+                labels,
+            });
+        }
+        let Some(labels) = &self.lyrics_labels else {
+            return Ok(());
+        };
+        let window = c.CreateContainerVisual()?;
+        window.SetSize(Vector2::new(width, view_height))?;
+        window.SetOffset(Vector3::new(margin, top, 0.0))?;
+        window.SetClip(&c.CreateInsetClip()?)?;
+        let strip = c.CreateContainerVisual()?;
+        let rows = strip.Children()?;
+        let mut y = 0.0;
+        let mut lines = Vec::with_capacity(labels.labels.len());
+        for label in &labels.labels {
+            let line = add_visual(
+                c,
+                &rows,
+                &label.brush.cast()?,
+                0.0,
+                y,
+                label.width,
+                label.height,
+            )?;
+            line.SetOpacity(LYRICS_DIM)?;
+            lines.push((line, y, label.height));
+            y = (y + label.height + px(LYRICS_GAP)).round();
+        }
+        let content = (y - px(LYRICS_GAP)).max(0.0);
+        strip.SetSize(Vector2::new(width, content))?;
+        window.Children()?.InsertAtTop(&strip)?;
+        layers.InsertAtTop(&window)?;
+
+        let row = top + view_height + px(21.0);
+        for (text, by, right) in [
+            (strings::text().lyrics_earlier, -LYRICS_NUDGE_MS, false),
+            (strings::text().lyrics_later, LYRICS_NUDGE_MS, true),
+        ] {
+            let label =
+                gfx.text_brush_fitted(text, geometry.scale, 11.5, true, ink, width / 3.0)?;
+            let (box_width, box_height) = (label.width + px(20.0), px(24.0));
+            let x = if right {
+                geometry.width - margin - box_width
+            } else {
+                margin
+            };
+            let y = (row - box_height / 2.0).round();
+            add_rounded_box(
+                c,
+                layers,
+                x,
+                y,
+                box_width,
+                box_height,
+                box_height / 2.0,
+                player_ink(geometry, 28),
+                None,
+            )?;
+            add_visual(
+                c,
+                layers,
+                &label.brush.cast()?,
+                (x + px(10.0)).round(),
+                (y + (box_height - label.height) / 2.0).round(),
+                label.width,
+                label.height,
+            )?
+            .SetOpacity(0.85)?;
+            self.island_hits.push(geometry.hit(
+                x,
+                y,
+                box_width,
+                box_height,
+                IslandAction::NudgeLyrics(by),
+            ));
+        }
+        let shift = c.CreateSpriteVisual()?;
+        shift.SetOpacity(0.5)?;
+        layers.InsertAtTop(&shift)?;
+        let view = LyricsView {
+            sheet: sheet.clone(),
+            strip,
+            lines,
+            content,
+            height: view_height,
+            current: None,
+            shift,
+            geometry,
+            row,
+        };
+        view.paint_shift(gfx)?;
+        self.lyrics_view = Some(view);
+        Ok(())
+    }
+
+    /// The line being sung, in a pill of the bar beside the island.
+    fn draw_live_line(
+        &mut self,
+        gfx: &Gfx,
+        look: &Look,
+        layers: &VisualCollection,
+        bar_height: f32,
+        left_end: f32,
+    ) -> Result<()> {
+        let lyrics::State::Found(sheet) = &look.lyrics else {
+            return Ok(());
+        };
+        let px = |logical: f32| (logical * look.scale).round();
+        let inset = px(BUBBLE_VERTICAL_INSET);
+        // As close to the island as to the bar's edges: on a notch, in under
+        // its flared shoulder.
+        let shoulder = (12.0 * look.scale).min(bar_height / 2.0);
+        let right = match look.widgets.island_style {
+            IslandStyle::Notch => (self.triggers_span.left + shoulder - inset).round(),
+            IslandStyle::Bubble => self.triggers_span.left - px(LIVE_GAP),
+        };
+        let width = px(LIVE_WIDTH).min(right - left_end - 2.0 * px(LIVE_GAP));
+        if !look.widgets.live_lyrics || width < px(LIVE_MIN_WIDTH) {
+            return Ok(());
+        }
+        let span = Span {
+            left: right - width,
+            right,
+        };
+        let c = &gfx.compositor;
+        let geometry = IslandGeometry::new(span, 0.0, look);
+        let height = bar_height - 2.0 * inset;
+        // Nothing of it reaches past the middle of the island.
+        let stage = c.CreateContainerVisual()?;
+        stage.SetSize(Vector2::new(
+            ((self.triggers_span.left + self.triggers_span.right) / 2.0).round(),
+            bar_height,
+        ))?;
+        stage.SetClip(&c.CreateInsetClip()?)?;
+        layers.InsertAtTop(&stage)?;
+        let pill = c.CreateContainerVisual()?;
+        pill.SetSize(Vector2::new(width, bar_height))?;
+        stage.Children()?.InsertAtTop(&pill)?;
+        let layers = &pill.Children()?;
+        match look.widgets.island_style {
+            IslandStyle::Notch => {
+                let brush = c.CreateMaskBrush()?;
+                brush.SetSource(&c.CreateColorBrushWithColor(geometry.control_fill())?)?;
+                brush.SetMask(&gfx.snug_pill_mask(
+                    width,
+                    height,
+                    shoulder,
+                    inset,
+                    px(LIVE_CORNER),
+                )?)?;
+                add_visual(c, layers, &brush.cast()?, 0.0, inset, width, height)?;
+            }
+            IslandStyle::Bubble => add_rounded_box(
+                c,
+                layers,
+                0.0,
+                inset,
+                width,
+                height,
+                height / 2.0,
+                geometry.control_fill(),
+                None,
+            )?,
+        }
+        let window = c.CreateContainerVisual()?;
+        window.SetSize(Vector2::new(width - 2.0 * px(LIVE_PADDING), height))?;
+        window.SetOffset(Vector3::new(px(LIVE_PADDING), inset, 0.0))?;
+        let clip = c.CreateInsetClip()?;
+        window.SetClip(&clip)?;
+        layers.InsertAtTop(&window)?;
+
+        // Shown while the pointer is over the line.
+        let ink = player_ink(geometry, 235);
+        let button_width = px(LIVE_BUTTON);
+        let button = c.CreateContainerVisual()?;
+        button.SetSize(Vector2::new(button_width, bar_height))?;
+        button.SetOffset(Vector3::new(width - button_width, 0.0, 0.0))?;
+        layers.InsertAtTop(&button)?;
+        let icon = px(13.0);
+        button.Children()?.InsertAtTop(&media_symbol_visual(
+            gfx,
+            MediaSymbol::SlideAway,
+            icon,
+            ink,
+            ((button_width - icon) / 2.0).round(),
+            ((bar_height - icon) / 2.0).round(),
+        )?)?;
+
+        // The microphone, behind the island until the line is and the
+        // pointer is on it: the island grown a little to the left, of the
+        // same stuff and outline, its other end out of sight behind it.
+        let notch = NotchBody::new(self.triggers_span, bar_height, look.scale);
+        let tab = px(LIVE_MIC);
+        let (tab_left, tab_top, tab_height, lip, edge) = match look.widgets.island_style {
+            IslandStyle::Notch => {
+                let lip = (12.0 * look.scale).min(bar_height / 2.0);
+                (notch.left - tab - lip, 0.0, bar_height, lip, notch.left)
+            }
+            IslandStyle::Bubble => {
+                let edge = self.triggers_span.left;
+                (edge - tab, inset, height, 0.0, edge)
+            }
+        };
+        let tab_left = tab_left.round();
+        let tab_width = (lip + tab + px(LIVE_MIC_OVERLAP)).round();
+        let mic = c.CreateContainerVisual()?;
+        mic.SetSize(Vector2::new(tab_width, bar_height))?;
+        stage.Children()?.InsertAtTop(&mic)?;
+        match look.widgets.island_style {
+            IslandStyle::Notch => {
+                let brush = c.CreateMaskBrush()?;
+                brush.SetSource(&c.CreateColorBrushWithColor(notch_fill(look))?)?;
+                brush.SetMask(&gfx.island_mask(tab_width, tab_height, look.scale)?)?;
+                add_visual(
+                    c,
+                    &mic.Children()?,
+                    &brush.cast()?,
+                    0.0,
+                    tab_top,
+                    tab_width,
+                    tab_height,
+                )?;
+            }
+            IslandStyle::Bubble => add_rounded_box(
+                c,
+                &mic.Children()?,
+                0.0,
+                tab_top,
+                tab_width,
+                tab_height,
+                tab_height / 2.0,
+                notch_fill(look),
+                None,
+            )?,
+        }
+        let icon = px(16.0);
+        mic.Children()?.InsertAtTop(&media_symbol_visual(
+            gfx,
+            MediaSymbol::Microphone,
+            icon,
+            ink,
+            // A touch towards the island: the outer corner is round.
+            (lip + (tab - icon) / 2.0 + px(3.0)).round(),
+            ((bar_height - icon) / 2.0).round(),
+        )?)?;
+        let mic_hit = IslandHit {
+            bounds: (tab_left + lip / 2.0, 0.0, edge + px(4.0), bar_height),
+            action: IslandAction::TuckLyrics(false),
+        };
+
+        if look.lyrics_tucked {
+            // An open panel covers its place.
+            self.live_hover &= look.panel.is_none();
+            if self.live_hover {
+                self.island_hits.push(mic_hit);
+            }
+        } else {
+            self.island_hits.push(IslandHit {
+                bounds: (span.right - button_width, 0.0, span.right, bar_height),
+                action: IslandAction::TuckLyrics(true),
+            });
+            self.island_hits.push(IslandHit {
+                bounds: (span.left, 0.0, span.right, bar_height),
+                action: IslandAction::Toggle(Island::Music),
+            });
+            self.live_span = span;
+        }
+        let mic_hidden = (edge + px(8.0)).round();
+        let hidden_at = self.triggers_span.left + px(26.0);
+        let progress = self.live_tuck.map_or(1.0, |since| {
+            motion_progress(since, Instant::now(), LIVE_TUCK_MS)
+        });
+        if progress >= 1.0 {
+            self.live_tuck = None;
+        }
+        place_live_line(c, &pill, span.left, hidden_at, look.lyrics_tucked, progress)?;
+        let mic_out = look.lyrics_tucked && self.live_hover;
+        mic.SetOffset(Vector3::new(
+            if mic_out { tab_left } else { mic_hidden },
+            0.0,
+            0.0,
+        ))?;
+        mic.SetOpacity(if mic_out { 1.0 } else { 0.0 })?;
+        if !look.lyrics_tucked && progress < 1.0 {
+            // Clicked: it goes back in as the line comes out.
+            slide_mic(c, &mic, Some(tab_left), mic_hidden, false)?;
+        }
+        let button_shown = self.live_hover && !look.lyrics_tucked;
+        button.SetOpacity(if button_shown { 1.0 } else { 0.0 })?;
+        // Keeps the words clear of the button while it shows.
+        let covered = button_width - px(LIVE_PADDING);
+        clip.SetRightInset(if button_shown { covered } else { 0.0 })?;
+        self.live_line = Some(LiveLine {
+            sheet: sheet.clone(),
+            window,
+            width: width - 2.0 * px(LIVE_PADDING),
+            height,
+            geometry,
+            button,
+            clip,
+            covered,
+            mic,
+            mic_hit,
+            mic_home: tab_left,
+            mic_hidden,
+            current: None,
+            text: None,
+        });
+        Ok(())
+    }
+
+    /// Lights up the line sung now and waits for the next. Nothing runs in
+    /// between: the clock is the player's, kept in `Timeline`.
+    pub fn lyrics_tick(&mut self, gfx: &Gfx) -> Result<()> {
+        let shown = self.music_popup_shown();
+        let timeline = match &self.seek_gesture {
+            Some(gesture) => gesture
+                .track
+                .timeline
+                .map(|timeline| timeline.preview(gesture.fraction)),
+            None => self
+                .look
+                .as_ref()
+                .and_then(|look| look.track.as_ref())
+                .and_then(|track| track.timeline),
+        };
+        let mut wait = None;
+        let sheet = self
+            .lyrics_view
+            .as_ref()
+            .filter(|_| shown)
+            .map(|view| view.sheet.clone())
+            .or_else(|| self.live_line.as_ref().map(|live| live.sheet.clone()));
+        if let Some(sheet) = sheet
+            && let Some(timeline) = timeline
+        {
+            let now = Instant::now();
+            let position = timeline.position_at(now).as_millis() as i64 + LYRICS_LEAD_MS;
+            let (line, next) = sheet.at(position);
+            let advancing = timeline.advancing(now);
+            if let Some(view) = &mut self.lyrics_view
+                && shown
+            {
+                view.show(&gfx.compositor, line)?;
+            }
+            if let Some(live) = &mut self.live_line {
+                live.show(gfx, line, next.filter(|_| advancing))?;
+            }
+            if advancing {
+                wait = next;
+            }
+        }
+        // SAFETY: A timer on our own window, for one line at a time.
+        unsafe {
+            if let Some(wait) = wait {
+                let wait = (wait + 1).clamp(10, 60_000) as u32;
+                self.lyrics_timer = SetTimer(Some(self.hwnd), LYRICS_TIMER, wait, None) != 0;
+            } else if std::mem::take(&mut self.lyrics_timer) {
+                let _ = KillTimer(Some(self.hwnd), LYRICS_TIMER);
+            }
+        }
+        Ok(())
+    }
+
     fn sync_progress_watch(&mut self) {
         let shown = self.music_popup_shown() || self.mirrors.iter().any(MenuBar::music_popup_shown);
-        if let Some(media) = &self.media {
-            media.show_progress(shown);
+        let follows = shown
+            || self.live_line.is_some()
+            || self.mirrors.iter().any(|bar| bar.live_line.is_some());
+        // A copy with the reader on loan cannot tell what the other bars
+        // show: it only ever starts it, and the primary bar stops it.
+        if let Some(media) = &self.media
+            && (follows || self.mirror.is_none())
+        {
+            media.show_progress(follows);
         }
         let ticking = shown
             && self.progress_controls.is_some()
@@ -5091,7 +5777,7 @@ impl MenuBar {
             controls.paint(gfx, preview, Instant::now())?;
         }
         self.sync_progress_watch();
-        Ok(())
+        self.lyrics_tick(gfx)
     }
 
     fn seeking(&self) -> bool {
@@ -5883,6 +6569,262 @@ struct PlayerMotion {
     /// another place (its x) since then.
     dot: Option<usize>,
     dot_move: Option<(f32, Instant)>,
+}
+
+/// The lines' pictures, and what they were drawn for.
+struct LyricsLabels {
+    sheet: Arc<lyrics::Sheet>,
+    width: f32,
+    scale: f32,
+    light: bool,
+    labels: Vec<LabelBrush>,
+}
+
+/// The lyrics on screen: the strip that scrolls, each line's place in it
+/// (its top and height), and the one lit (`None` until shown at all).
+struct LyricsView {
+    sheet: Arc<lyrics::Sheet>,
+    strip: ContainerVisual,
+    lines: Vec<(SpriteVisual, f32, f32)>,
+    content: f32,
+    height: f32,
+    current: Option<Option<usize>>,
+    shift: SpriteVisual,
+    geometry: IslandGeometry,
+    row: f32,
+}
+
+impl LyricsView {
+    /// Lights `line` and scrolls it to just above the middle.
+    fn show(&mut self, c: &Compositor, line: Option<usize>) -> Result<()> {
+        if self.current == Some(line) {
+            return Ok(());
+        }
+        let first = self.current.is_none();
+        let previous = self.current.flatten();
+        self.current = Some(line);
+        let offset = line
+            .and_then(|line| self.lines.get(line))
+            .map_or(0.0, |(_, top, height)| {
+                (top + height / 2.0 - self.height * 0.42)
+                    .clamp(0.0, (self.content - self.height).max(0.0))
+            });
+        let target = -offset.round();
+        if first || !system::animations_enabled() {
+            // Just drawn: already where it belongs.
+            self.strip.StopAnimation(h!("Offset.Y"))?;
+            self.strip.SetOffset(Vector3::new(0.0, target, 0.0))?;
+            for (index, (visual, ..)) in self.lines.iter().enumerate() {
+                visual.StopAnimation(h!("Opacity"))?;
+                visual.SetOpacity(if Some(index) == line { 1.0 } else { LYRICS_DIM })?;
+            }
+            return Ok(());
+        }
+        // From wherever it is now, as the lines may come quickly.
+        let ease =
+            c.CreateCubicBezierEasingFunction(Vector2::new(0.25, 0.1), Vector2::new(0.2, 1.0))?;
+        let glide = |to: f32| -> Result<CompositionAnimation> {
+            let animation = c.CreateScalarKeyFrameAnimation()?;
+            animation.SetDuration(duration_ms(LYRICS_MOVE_MS))?;
+            animation.InsertKeyFrameWithEasingFunction(1.0, to, &ease)?;
+            Ok(animation.cast()?)
+        };
+        self.strip.StartAnimation(h!("Offset.Y"), &glide(target)?)?;
+        for (line, to) in [(previous, LYRICS_DIM), (line, 1.0)] {
+            if let Some((visual, ..)) = line.and_then(|line| self.lines.get(line)) {
+                visual.StartAnimation(h!("Opacity"), &glide(to)?)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// How much later the lines show, between its two buttons.
+    fn paint_shift(&self, gfx: &Gfx) -> Result<()> {
+        let geometry = self.geometry;
+        let seconds = f64::from(self.sheet.shift_ms()) / 1000.0;
+        let text = if self.sheet.shift_ms() == 0 {
+            "0 s".to_owned()
+        } else {
+            format!("{seconds:+.2} s").replace('-', "\u{2212}")
+        };
+        let label = gfx.text_brush_sized(&text, geometry.scale, 11.0, false, geometry.ink())?;
+        self.shift
+            .SetBrush(&label.brush.cast::<CompositionBrush>()?)?;
+        self.shift
+            .SetSize(Vector2::new(label.width, label.height))?;
+        self.shift.SetOffset(Vector3::new(
+            ((geometry.width - label.width) / 2.0).round(),
+            (self.row - label.height / 2.0).round(),
+            0.0,
+        ))?;
+        Ok(())
+    }
+}
+
+/// The line being sung, in the bar: the window it shows through, and the
+/// text in it (`current` as in `LyricsView`).
+struct LiveLine {
+    sheet: Arc<lyrics::Sheet>,
+    window: ContainerVisual,
+    width: f32,
+    height: f32,
+    geometry: IslandGeometry,
+    button: ContainerVisual,
+    clip: InsetClip,
+    covered: f32,
+    mic: ContainerVisual,
+    /// Clickable only while it is out.
+    mic_hit: IslandHit,
+    mic_home: f32,
+    mic_hidden: f32,
+    current: Option<Option<usize>>,
+    text: Option<SpriteVisual>,
+}
+
+/// The line at its place in the bar (`home`) or behind the island, and on
+/// its way between them while `progress` is below 1.
+fn place_live_line(
+    c: &Compositor,
+    pill: &ContainerVisual,
+    home: f32,
+    hidden_at: f32,
+    tucked: bool,
+    progress: f32,
+) -> Result<()> {
+    let (from, to) = if tucked {
+        (home, hidden_at)
+    } else {
+        (hidden_at, home)
+    };
+    pill.SetOffset(Vector3::new(to, 0.0, 0.0))?;
+    pill.SetOpacity(if tucked { 0.0 } else { 1.0 })?;
+    if progress >= 1.0 {
+        return Ok(());
+    }
+    let linear = c.CreateLinearEasingFunction()?;
+    let glide =
+        c.CreateCubicBezierEasingFunction(Vector2::new(0.45, 0.0), Vector2::new(0.15, 1.0))?;
+    let slide = c.CreateScalarKeyFrameAnimation()?;
+    slide.SetDuration(duration_ms(LIVE_TUCK_MS))?;
+    slide.InsertKeyFrame(0.0, from)?;
+    slide.InsertKeyFrameWithEasingFunction(1.0, to, &glide)?;
+    let show = c.CreateScalarKeyFrameAnimation()?;
+    show.SetDuration(duration_ms(LIVE_TUCK_MS))?;
+    show.InsertKeyFrame(0.0, 1.0)?;
+    show.InsertKeyFrameWithEasingFunction(0.99, 1.0, &linear)?;
+    show.InsertKeyFrameWithEasingFunction(1.0, if tucked { 0.0 } else { 1.0 }, &linear)?;
+    start_at(pill, h!("Offset.X"), &slide.cast()?, progress)?;
+    start_at(pill, h!("Opacity"), &show.cast()?, progress)
+}
+
+/// The microphone out from behind the island with a slight bounce, or back
+/// behind it; from where it is now unless `from` says otherwise.
+fn slide_mic(
+    c: &Compositor,
+    mic: &ContainerVisual,
+    from: Option<f32>,
+    to: f32,
+    out: bool,
+) -> Result<()> {
+    let ms = if out { LIVE_MIC_OUT_MS } else { LIVE_MIC_IN_MS };
+    let ease = if out {
+        c.CreateCubicBezierEasingFunction(Vector2::new(0.3, 1.25), Vector2::new(0.55, 1.0))?
+    } else {
+        c.CreateCubicBezierEasingFunction(Vector2::new(0.5, 0.0), Vector2::new(0.8, 0.6))?
+    };
+    let slide = c.CreateScalarKeyFrameAnimation()?;
+    slide.SetDuration(duration_ms(ms))?;
+    match from {
+        Some(from) => slide.InsertKeyFrame(0.0, from)?,
+        None => slide.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?,
+    }
+    slide.InsertKeyFrameWithEasingFunction(1.0, to, &ease)?;
+    mic.StartAnimation(h!("Offset.X"), &slide)?;
+    let linear = c.CreateLinearEasingFunction()?;
+    let show = c.CreateScalarKeyFrameAnimation()?;
+    show.SetDuration(duration_ms(ms))?;
+    show.InsertKeyFrame(0.0, 1.0)?;
+    show.InsertKeyFrameWithEasingFunction(0.97, 1.0, &linear)?;
+    show.InsertKeyFrameWithEasingFunction(1.0, if out { 1.0 } else { 0.0 }, &linear)?;
+    mic.StartAnimation(h!("Opacity"), &show)?;
+    Ok(())
+}
+
+impl LiveLine {
+    /// Shows `line`, sung for the next `left_ms` if known: it slides in as
+    /// the one before slides out, and a long one glides along as it is sung.
+    fn show(&mut self, gfx: &Gfx, line: Option<usize>, left_ms: Option<i64>) -> Result<()> {
+        if self.current == Some(line) {
+            return Ok(());
+        }
+        let moving = self.current.is_some() && system::animations_enabled();
+        self.current = Some(line);
+        let c = &gfx.compositor;
+        let words = line
+            .and_then(|line| self.sheet.lines.get(line))
+            .map_or("", |line| line.text.as_str());
+        let words = if words.is_empty() { "\u{266A}" } else { words };
+        let geometry = self.geometry;
+        let label = gfx.text_brush_fitted(
+            words,
+            geometry.scale,
+            13.0,
+            true,
+            geometry.ink(),
+            geometry.px(MARQUEE_MAX),
+        )?;
+        let layers = self.window.Children()?;
+        let before = self.text.take();
+        layers.RemoveAll()?;
+        let overflow = (label.width - self.width).max(0.0);
+        let x = ((self.width - label.width) / 2.0).round().max(0.0);
+        let y = ((self.height - label.height) / 2.0).round();
+        let text = add_visual(
+            c,
+            &layers,
+            &label.brush.cast()?,
+            x,
+            y,
+            label.width,
+            label.height,
+        )?;
+        text.SetOpacity(0.92)?;
+        let ease =
+            c.CreateCubicBezierEasingFunction(Vector2::new(0.25, 0.1), Vector2::new(0.2, 1.0))?;
+        let glide = |from: f32, to: f32| -> Result<CompositionAnimation> {
+            let animation = c.CreateScalarKeyFrameAnimation()?;
+            animation.SetDuration(duration_ms(LIVE_MOVE_MS))?;
+            animation.InsertKeyFrame(0.0, from)?;
+            animation.InsertKeyFrameWithEasingFunction(1.0, to, &ease)?;
+            Ok(animation.cast()?)
+        };
+        if moving {
+            let slide = geometry.px(LIVE_SLIDE);
+            if let Some(before) = before {
+                layers.InsertAtTop(&before)?;
+                let from = before.Offset()?.Y;
+                before.StartAnimation(h!("Offset.Y"), &glide(from, from - slide)?)?;
+                before.StartAnimation(h!("Opacity"), &glide(0.92, 0.0)?)?;
+            }
+            text.StartAnimation(h!("Offset.Y"), &glide(y + slide, y)?)?;
+            text.StartAnimation(h!("Opacity"), &glide(0.0, 0.92)?)?;
+        }
+        if overflow > 0.0
+            && let Some(left_ms) = left_ms
+        {
+            // Read from the left first, and all of it seen before the end.
+            let along = c.CreateScalarKeyFrameAnimation()?;
+            let linear = c.CreateLinearEasingFunction()?;
+            along.SetDuration(duration_ms(left_ms.clamp(600, 12_000) as u32))?;
+            along.InsertKeyFrameWithEasingFunction(0.0, x, &linear)?;
+            along.InsertKeyFrameWithEasingFunction(0.22, x, &linear)?;
+            along.InsertKeyFrameWithEasingFunction(0.85, x - overflow, &linear)?;
+            along.InsertKeyFrameWithEasingFunction(1.0, x - overflow, &linear)?;
+            text.StartAnimation(h!("Offset.X"), &along)?;
+        }
+        self.text = Some(text);
+        Ok(())
+    }
 }
 
 /// The output menu's row highlight: the wash, each row's place in the

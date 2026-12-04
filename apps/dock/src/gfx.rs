@@ -39,19 +39,21 @@ use windows::{
         Graphics::{
             Direct2D::{
                 Common::{
-                    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT,
-                    D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
+                    D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
+                    D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
                     D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
                 },
+                D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
                 D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
-                D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-                D2D1_COLOR_SPACE_SRGB, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
-                D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE,
-                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_CAP_STYLE_ROUND,
+                D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED, D2D1_COLOR_SPACE_SRGB,
+                D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+                D2D1_INTERPOLATION_MODE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
                 D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_LINE_JOIN_ROUND,
                 D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRIMITIVE_BLEND_COPY,
                 D2D1_PRIMITIVE_BLEND_SOURCE_OVER, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
-                D2D1CreateDevice, ID2D1Device, ID2D1DeviceContext,
+                D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1CreateDevice, ID2D1Device, ID2D1DeviceContext,
             },
             Direct3D::D3D_DRIVER_TYPE_WARP,
             Direct3D11::{
@@ -144,6 +146,10 @@ pub enum MediaSymbol {
     Pause,
     Previous,
     Next,
+    /// An arrow to a line: slide away to the right.
+    SlideAway,
+    /// A slanted microphone, outlined: lyrics.
+    Microphone,
 }
 
 pub struct LabelBrush {
@@ -351,7 +357,7 @@ impl Gfx {
                     [(0.92, 0.26), (0.92, 0.74), (0.52, 0.5)],
                     [(0.48, 0.26), (0.48, 0.74), (0.08, 0.5)],
                 ],
-                MediaSymbol::Pause => &[],
+                MediaSymbol::Pause | MediaSymbol::SlideAway | MediaSymbol::Microphone => &[],
             };
             // SAFETY: The geometries, sinks, style and brush stay alive
             // through the drawing calls.
@@ -377,11 +383,55 @@ impl Gfx {
                 let factory = dc.GetFactory()?;
                 let style = factory.CreateStrokeStyle(
                     &D2D1_STROKE_STYLE_PROPERTIES {
+                        startCap: D2D1_CAP_STYLE_ROUND,
+                        endCap: D2D1_CAP_STYLE_ROUND,
                         lineJoin: D2D1_LINE_JOIN_ROUND,
                         ..Default::default()
                     },
                     None,
                 )?;
+                let outlines: &[&[(f32, f32)]] = match symbol {
+                    MediaSymbol::SlideAway => &[
+                        &[(0.12, 0.5), (0.66, 0.5)],
+                        &[(0.44, 0.27), (0.67, 0.5), (0.44, 0.73)],
+                        &[(0.88, 0.2), (0.88, 0.8)],
+                    ],
+                    // The handle; the head is the arc below.
+                    MediaSymbol::Microphone => {
+                        &[&[(0.467, 0.289), (0.15, 0.775), (0.225, 0.85), (0.711, 0.533)]]
+                    }
+                    _ => &[],
+                };
+                let line = (s * 0.085).max(1.2);
+                for points in outlines {
+                    let shape = factory.CreatePathGeometry()?;
+                    let sink = shape.Open()?;
+                    sink.BeginFigure(point(points[0]), D2D1_FIGURE_BEGIN_HOLLOW);
+                    for &next in &points[1..] {
+                        sink.AddLine(point(next));
+                    }
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    sink.Close()?;
+                    dc.DrawGeometry(&shape, &white, line, &style);
+                }
+                if symbol == MediaSymbol::Microphone {
+                    let shape = factory.CreatePathGeometry()?;
+                    let sink = shape.Open()?;
+                    sink.BeginFigure(point((0.467, 0.289)), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink.AddArc(&D2D1_ARC_SEGMENT {
+                        point: point((0.711, 0.533)),
+                        size: D2D_SIZE_F {
+                            width: s * 0.2,
+                            height: s * 0.2,
+                        },
+                        rotationAngle: 0.0,
+                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                        arcSize: D2D1_ARC_SIZE_LARGE,
+                    });
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    sink.Close()?;
+                    dc.DrawGeometry(&shape, &white, line, &style);
+                }
                 for corners in triangles {
                     let shape = factory.CreatePathGeometry()?;
                     let sink = shape.Open()?;
@@ -393,6 +443,61 @@ impl Gfx {
                     dc.FillGeometry(&shape, &white, None);
                     dc.DrawGeometry(&shape, &white, rounding, &style);
                 }
+            }
+            Ok(())
+        })
+    }
+
+    /// The live lyrics' pill beside the notch: round at its left end; at its
+    /// right one the notch's curved shoulder (see `island_mask`) moved in by
+    /// `gap`, so the space between them is the same all along.
+    pub fn snug_pill_mask(
+        &self,
+        width: f32,
+        height: f32,
+        shoulder: f32,
+        gap: f32,
+        corner: f32,
+    ) -> Result<CompositionSurfaceBrush> {
+        self.draw(width.ceil() as u32, height.ceil() as u32, |dc| {
+            let round = height / 2.0;
+            let inner = (shoulder - gap).clamp(0.0, round);
+            let corner = corner.min(height - inner);
+            let at = |x: f32, y: f32| Vector2 { X: x, Y: y };
+            let end = |x: f32, y: f32| D2D1_ARC_SEGMENT {
+                point: at(x, y),
+                size: D2D_SIZE_F {
+                    width: round,
+                    height: round,
+                },
+                rotationAngle: 0.0,
+                sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                arcSize: D2D1_ARC_SIZE_SMALL,
+            };
+            // SAFETY: The geometry, sink and brush stay alive through the drawing calls.
+            unsafe {
+                let white = dc.CreateSolidColorBrush(&WHITE, None)?;
+                let shape = dc.GetFactory()?.CreatePathGeometry()?;
+                let sink = shape.Open()?;
+                sink.BeginFigure(at(round, 0.0), D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(at(width - inner, 0.0));
+                sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                    point1: at(width - gap * 0.12, 0.0),
+                    point2: at(width, (shoulder * 0.7 - gap * 0.9).max(0.0)),
+                    point3: at(width, inner),
+                });
+                sink.AddLine(at(width, height - corner));
+                sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                    point1: at(width, height - corner * 0.45),
+                    point2: at(width - corner * 0.45, height),
+                    point3: at(width - corner, height),
+                });
+                sink.AddLine(at(round, height));
+                sink.AddArc(&end(0.0, round));
+                sink.AddArc(&end(round, 0.0));
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink.Close()?;
+                dc.FillGeometry(&shape, &white, None);
             }
             Ok(())
         })
@@ -1188,7 +1293,7 @@ impl Gfx {
         bold: bool,
         ink: Ink,
     ) -> Result<LabelBrush> {
-        self.draw_text_brush(text, scale, font_size, bold, ink, None)
+        self.draw_text_brush(text, scale, font_size, bold, ink, None, false)
     }
 
     /// Single line, elided to the available physical width.
@@ -1201,9 +1306,23 @@ impl Gfx {
         ink: Ink,
         max_width: f32,
     ) -> Result<LabelBrush> {
-        self.draw_text_brush(text, scale, font_size, bold, ink, Some(max_width))
+        self.draw_text_brush(text, scale, font_size, bold, ink, Some(max_width), false)
     }
 
+    /// As many lines as it takes within the available physical width.
+    pub fn text_brush_wrapped(
+        &self,
+        text: &str,
+        scale: f32,
+        font_size: f32,
+        bold: bool,
+        ink: Ink,
+        max_width: f32,
+    ) -> Result<LabelBrush> {
+        self.draw_text_brush(text, scale, font_size, bold, ink, Some(max_width), true)
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "Text, its look and how it fits")]
     fn draw_text_brush(
         &self,
         text: &str,
@@ -1212,6 +1331,7 @@ impl Gfx {
         bold: bool,
         ink: Ink,
         fitted: Option<f32>,
+        wrap: bool,
     ) -> Result<LabelBrush> {
         let mut utf16: Vec<u16> = text.encode_utf16().collect();
         if fitted.is_some() {
@@ -1242,7 +1362,7 @@ impl Gfx {
             let layout = self
                 .dwrite
                 .CreateTextLayout(&utf16, &format, max_width, 256.0)?;
-            if fitted.is_some() {
+            if fitted.is_some() && !wrap {
                 layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
                 let ellipsis = self.dwrite.CreateEllipsisTrimmingSign(&format)?;
                 layout.SetTrimming(

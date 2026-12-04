@@ -152,6 +152,7 @@ pub struct Track {
     pub players: Vec<Player>,
     pub title: String,
     pub artist: String,
+    pub album: String,
     pub playing: bool,
     pub previous: bool,
     pub toggle: bool,
@@ -188,6 +189,7 @@ impl Track {
             && self.players == other.players
             && self.title == other.title
             && self.artist == other.artist
+            && self.album == other.album
             && self.playing == other.playing
             && self.previous == other.previous
             && self.toggle == other.toggle
@@ -487,6 +489,7 @@ struct Current {
     timeline_event: Option<i64>,
     title: String,
     artist: String,
+    album: String,
     artwork: Option<Arc<IconImage>>,
     needs_track: bool,
 }
@@ -545,6 +548,7 @@ impl Current {
             timeline_event: None,
             title: String::new(),
             artist: String::new(),
+            album: String::new(),
             artwork: None,
             needs_track: true,
         }
@@ -555,6 +559,7 @@ impl Current {
         // song. Never pair yesterday's title/artist with the current session.
         self.title.clear();
         self.artist.clear();
+        self.album.clear();
         self.artwork = None;
         if let Some(properties) = self
             .session
@@ -568,6 +573,10 @@ impl Current {
                 .unwrap_or_default();
             self.artist = properties
                 .Artist()
+                .map(|value| value.to_string_lossy())
+                .unwrap_or_default();
+            self.album = properties
+                .AlbumTitle()
                 .map(|value| value.to_string_lossy())
                 .unwrap_or_default();
             self.artwork = properties.Thumbnail().ok().and_then(read_artwork);
@@ -637,6 +646,7 @@ impl Current {
             players: Vec::new(),
             title: self.title.clone(),
             artist: self.artist.clone(),
+            album: self.album.clone(),
             artwork: self.artwork.clone(),
             playing,
             timeline,

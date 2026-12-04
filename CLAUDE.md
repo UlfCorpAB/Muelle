@@ -129,6 +129,27 @@ cd apps\settings; pnpm test; pnpm build
    `Pet::facing` (`mirrored`), a mirrored `facing` layer in acts and the companion.
    The Settings preview (`apps/settings/src/mascots.ts`) is her excited frame.
 
+6. **Change an app's icon** (dock right-click → Change Icon… / Restore Original Icon):
+   `crates/muelle-shell/src/custom_icons.rs` keeps a PNG copy of the chosen picture, so
+   app updates cannot undo it.
+
+7. **Synced lyrics** (`apps/dock/src/lyrics.rs`, drawn in `menubar.rs`): from LRCLIB
+   (`lrclib.net/api/search`, no key), timed by the media session's timeline (SMTC).
+   - Only songs with an album are looked up (so videos are never sent); titles are never
+     logged. `choose()` ranks entries by exact title, closeness of length and agreeing
+     timing, because LRCLIB's listed lengths are unreliable and Spotify's crossfade
+     shortens the reported one by ~3 s. Earlier/Later nudges are saved per song in
+     `%LOCALAPPDATA%\Muelle\lyrics.json`.
+   - In the Music panel: a scrolling strip under the player (`draw_lyrics`, `LYRICS_*`).
+   - Live line in the menu bar beside the notch (`draw_live_line`, `LIVE_*`): a pill
+     whose right end follows the notch's shoulder (`Gfx::snug_pill_mask`); click opens
+     the Music panel. Hover shows a slide-away button that tucks it behind the notch
+     (`lyrics::tuck`, a `lyrics-tucked` file); tucked, hovering the notch slides out a
+     notch-shaped mic tab that brings it back.
+   - Each part has its own switch: `Config::player_lyrics`, `Config::menu_bar_lyrics`
+     (both default on, so a config saved by an older Settings without them means on).
+   - Mirrors on other displays get the timeline forwarded (`lend`) to stay in sync.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never
@@ -139,5 +160,7 @@ cd apps\settings; pnpm test; pnpm build
   the vibrancy effect probably fell back: look for "vibrancia" in `muelle.log`.
 - The notch player (item 4) was tuned from the owner's screenshots on 2026-11-30; the
   frosted panel and switching outputs on real devices were not yet seen working.
+- Lyrics (item 7) pushed 2026-12-04; the snug pill shape beside the notch was the last
+  visual change and the owner had not yet sent a screenshot of it.
 - Magnification feel: `FOCUS_OMEGA` (higher = snappier, lower = floatier) and
   `HOVER_OMEGA` (entry/exit), both in `apps/dock/src/app.rs`.

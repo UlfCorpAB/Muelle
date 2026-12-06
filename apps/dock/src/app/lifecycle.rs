@@ -51,10 +51,10 @@ use crate::{assets::Visuals, drop::DropTarget, gfx::Gfx, strings, thumbnails::Th
 use super::{
     APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
     FOCUS_OMEGA, FOREGROUND_HOOK, HOVER_OMEGA, LAST_FRONT, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK,
-    MAIN_WINDOW, MAX_SNAPSHOTS, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside, PINS_CHANGED, PreviewOrder,
-    SHELL_HOOK, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS, TASKBAR_MAX_ATTEMPTS,
-    TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, UPDATE_AFTER_START, UPDATE_EVERY,
-    UPDATE_RETRY, UPDATE_TIMER, WINDOW_CLASS,
+    MAIN_WINDOW, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside, PINS_CHANGED, PreviewOrder, SHELL_HOOK,
+    SNAPSHOT_BYTES, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS,
+    TASKBAR_MAX_ATTEMPTS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, UPDATE_AFTER_START,
+    UPDATE_EVERY, UPDATE_RETRY, UPDATE_TIMER, WINDOW_CLASS,
     events::{on_win_event, wndproc},
     feedback::query_bin_in_background,
     millis,
@@ -135,6 +135,12 @@ pub(super) fn message_loop() {
                         return;
                     }
                     DispatchMessageW(&msg);
+                    // A minimize's strips leave the moment they can, not
+                    // after the burst of messages that minimizing brings.
+                    with_app("despegue", |app| {
+                        app.take_off_ready();
+                        Ok(())
+                    });
                 }
                 with_app_then("animación", App::tick);
                 // Wait for the next refresh to pace animation without timers.
@@ -285,6 +291,9 @@ pub fn run() -> Result<()> {
             minimized: Vec::new(),
             thumbnails: Thumbnails::new(visual),
             flights: Vec::new(),
+            armed: None,
+            press_watch: None,
+            missed_press: None,
             snapshots: Vec::new(),
             menubar: None,
             edge_watch: None,
@@ -546,10 +555,12 @@ impl App {
                 restore = Some(flight.hwnd);
             }
             if !going && let Some(snapshot) = flight.take_snapshot_for_restore() {
-                if snapshots.len() >= MAX_SNAPSHOTS {
-                    snapshots.remove(0);
-                }
+                snapshots.retain(|(owner, _)| *owner != flight.hwnd);
                 snapshots.push((flight.hwnd, snapshot));
+                let mut kept: usize = snapshots.iter().map(|(_, kept)| kept.bytes()).sum();
+                while kept > SNAPSHOT_BYTES && snapshots.len() > 1 {
+                    kept -= snapshots.remove(0).1.bytes();
+                }
             }
             going
         });

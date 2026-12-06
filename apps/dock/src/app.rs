@@ -59,7 +59,7 @@ use muelle_shell::{
     end_task::PreparedEndTask,
     jumplist, power,
     recycle_bin::BinWatch,
-    tracker::{TrackedWindow, WindowTracker},
+    tracker::{CornerPress, TrackedWindow, WindowTracker},
 };
 use windows::{
     UI::Composition::{CompositionSurfaceBrush, Desktop::DesktopWindowTarget},
@@ -78,13 +78,14 @@ use windows::{
 use crate::{
     assets::Visuals,
     edge_watch::EdgeWatch,
-    flight::{Flight, Snapshot},
+    flight::{Armed, Flight, Snapshot},
     gfx::{Gfx, LabelBrush},
     group_view::{DragGhost, GroupView},
     mascot,
     menu::{self, MenuItem},
     menubar::MenuBar,
     multi_window_view::MultiWindowView,
+    press_watch::PressWatch,
     scene::Scene,
     thumbnails::Thumbnails,
 };
@@ -191,10 +192,11 @@ const REFRESH_DELAY_MS: u32 = 120;
 /// Window notifications also arrive in bursts when an app opens.
 const SYNC_TIMER: usize = 2;
 const SYNC_DELAY_MS: u32 = 40;
-/// Minimized windows whose snapshot is kept to fly them back out of the dock.
-/// Each costs a quarter of the window's pixels; older ones restore without
-/// the genie.
-const MAX_SNAPSHOTS: usize = 4;
+/// Memory for the pictures of minimized windows, kept to fly them back out
+/// of the dock (see `flight::Snapshot`): some 0.2-1 MB each for a full-screen
+/// window, up to 3.6 MB for one showing a photo or video. Past it, the
+/// oldest go, and those windows restore with Windows' own animation.
+const SNAPSHOT_BYTES: usize = 48 << 20;
 /// After Explorer restarts or the system resumes, the new taskbar needs time
 /// to apply its initial state before it can be taken over again.
 const TASKBAR_TIMER: usize = 3;
@@ -267,6 +269,16 @@ const WELCOME_RETRY_MS: u32 = 30_000;
 const WELCOME_TRIES: u8 = 10;
 /// The break reminder's minute, only while it is on.
 const BREAK_TIMER: usize = 18;
+/// Takes down a genie armed ahead of a minimize that did not come.
+const ARM_TIMER: usize = 22;
+/// How long a held minimize button keeps its genie armed.
+const ARM_PRESS_MS: u32 = 3000;
+/// How long after the button is released, or the dock asked the window to
+/// minimize, the window has to start minimizing.
+const ARM_RELEASE_MS: u32 = 300;
+/// A window that minimizes this soon after a press in its corner that was
+/// not taken for its minimize button is noted in the log.
+const MISSED_PRESS: std::time::Duration = std::time::Duration::from_millis(1500);
 const BREAK_CHECK_MS: u32 = 60_000;
 const DRAG_POLL_MS: u32 = 16;
 
@@ -329,6 +341,12 @@ static CLOAK_HOOK: AtomicIsize = AtomicIsize::new(0);
 static FOREGROUND_HOOK: AtomicIsize = AtomicIsize::new(0);
 static LOCATION_HOOK: AtomicIsize = AtomicIsize::new(0);
 static MOVESIZE_HOOK: AtomicIsize = AtomicIsize::new(0);
+/// The window whose genie is armed (see `App::arm_minimize`), or 0: checked
+/// on every window move without borrowing the app.
+static ARMED_WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// Watches the armed window's app for windows shown, hidden or destroyed,
+/// only while a genie is armed; or 0.
+static ARM_HOOK: AtomicIsize = AtomicIsize::new(0);
 /// The window in front before the Alt+Tab switcher opened.
 static LAST_FRONT: AtomicIsize = AtomicIsize::new(0);
 
@@ -776,6 +794,13 @@ pub(crate) struct App {
     thumbnails: Thumbnails,
     /// Genie animations in progress.
     flights: Vec<Flight>,
+    /// A genie made ready before its window goes (see `App::arm_minimize`).
+    armed: Option<Armed>,
+    /// Presses anywhere on screen, while a genie can start.
+    press_watch: Option<PressWatch>,
+    /// The last press in a window's corner that was not on its minimize
+    /// button, and when (see `App::note_missed_press`).
+    missed_press: Option<(CornerPress, Instant)>,
     /// What the windows minimized with the genie looked like, oldest first.
     snapshots: Vec<(isize, Snapshot)>,
     menubar: Option<MenuBar>,

@@ -7,24 +7,33 @@ use muelle_core::bounce;
 use muelle_shell::{
     launcher, status,
     system::{animations_enabled, set_window_transitions},
-    tracker,
+    tracker::{self, CornerPress},
 };
 use windows::Win32::{
-    Foundation::{HWND, RECT},
+    Foundation::{HWND, POINT, RECT},
     UI::{
+        Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, VIRTUAL_KEY, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_LWIN, VK_MENU,
             VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB, VK_UP,
         },
-        WindowsAndMessaging::{KillTimer, SetTimer},
+        WindowsAndMessaging::{
+            EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, GetWindowThreadProcessId, KillTimer, SetTimer,
+            WINEVENT_OUTOFCONTEXT,
+        },
     },
 };
 
-use crate::flight::{Flight, Placement as FlightPlacement};
+use crate::{
+    flight::{Armed, Flight, Minimizing, Placement as FlightPlacement},
+    press_watch::PressWatch,
+};
 
 use super::{
-    App, HIDE_TIMER, LAST_FRONT, Outside, Role, SWITCHER_APPEAR, SWITCHER_ECHO, SWITCHER_POLL_MS,
-    SWITCHER_TIMER, SwitcherFollow,
+    ARM_HOOK, ARM_PRESS_MS, ARM_RELEASE_MS, ARM_TIMER, ARMED_WINDOW, App, HIDE_TIMER, LAST_FRONT,
+    MISSED_PRESS, Outside, Role, SWITCHER_APPEAR, SWITCHER_ECHO, SWITCHER_POLL_MS, SWITCHER_TIMER,
+    SwitcherFollow,
+    events::on_win_event,
     feedback::active_attention_window,
     preferences::{explorer_id, save_settings},
     window_id,
@@ -90,20 +99,190 @@ impl App {
 
     /// A window starts minimizing: put it in the dock right away and fly it there.
     pub(super) fn on_minimize_start(&mut self, hwnd: isize) -> Result<()> {
+        let armed = self.armed.take_if(|armed| armed.hwnd == hwnd);
+        self.disarm();
+        if armed.is_none() {
+            self.note_missed_press(hwnd);
+        }
         if self.fullscreen
             || self.minimized.contains(&hwnd)
             || !self.windows.iter().any(|window| window.hwnd == hwnd)
         {
             return Ok(());
         }
-        // The window has already vanished (its system transition is off):
-        // the stand-in goes up before anything else, or the desktop shows.
-        self.show_stand_ins(&[hwnd]);
+        // The window has already vanished (its system transition is off).
+        // Its stand-in is up already if the dock saw this coming; otherwise
+        // it goes up before anything else, or the desktop shows.
+        match armed {
+            Some(armed) if self.flights.is_empty() => {
+                if let Some(flight) = Flight::launch(armed, self.config.genie_speed.seconds()) {
+                    self.flights.push(flight);
+                    self.last_frame = Instant::now();
+                }
+            }
+            _ => self.show_stand_ins(&[hwnd]),
+        }
+        // Flying into its app's icon, the slot is known already: the strips
+        // can leave before the dock is rebuilt.
+        self.aim_flights();
+        self.take_off_ready();
         self.minimized.push(hwnd);
         self.sync_thumbnails();
         self.refresh()?;
         self.aim_flights();
+        self.take_off_ready();
         Ok(())
+    }
+
+    /// Starts every minimize flight whose slot and copy are both ready.
+    pub(super) fn take_off_ready(&mut self) {
+        let gfx = &self.gfx;
+        for flight in &mut self.flights {
+            flight.take_off_if_ready(gfx);
+        }
+    }
+
+    fn genie_can_start(&self) -> bool {
+        self.config.genie && animations_enabled() && self.flights.is_empty() && !self.fullscreen
+    }
+
+    /// The left button went down (`pressed`) or up anywhere on screen (see
+    /// `press_watch`). On a window's minimize button, the window goes when it
+    /// is released, so its genie gets ready now; once released anywhere, the
+    /// minimize comes at once or not at all.
+    pub(super) fn on_screen_press(&mut self, pressed: bool, point: POINT) -> Result<()> {
+        if !pressed {
+            if self.armed.is_some() {
+                // SAFETY: Timer on our own window.
+                unsafe { SetTimer(Some(self.input), ARM_TIMER, ARM_RELEASE_MS, None) };
+            }
+            return Ok(());
+        }
+        if self.armed.is_some() || !self.genie_can_start() {
+            return Ok(());
+        }
+        match tracker::corner_press(point) {
+            Some(CornerPress::Minimize(hwnd)) => self.arm_minimize(hwnd, ARM_PRESS_MS),
+            Some(other) => self.missed_press = Some((other, Instant::now())),
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// Notes in the log a window that minimized right after a press in its
+    /// corner that was not taken for its minimize button: where that app
+    /// keeps its button, to recognize it next time.
+    fn note_missed_press(&mut self, minimized: isize) {
+        let Some((
+            CornerPress::Other {
+                hwnd,
+                left,
+                down,
+                hit,
+            },
+            at,
+        )) = self.missed_press.take()
+        else {
+            return;
+        };
+        if hwnd == minimized && at.elapsed() < MISSED_PRESS {
+            muelle_shell::log::line(&format!(
+                "genio sin aviso: {} se minimizó tras una pulsación a {left} px del borde \
+                 derecho y {down} px del superior (respuesta {hit:?})",
+                tracker::window_class(hwnd)
+            ));
+        }
+    }
+
+    /// Gets the genie of `hwnd` ready before the window goes: its stand-in
+    /// covers it, looking just like it, and the screen copy starts (see
+    /// [`Armed`]). Taken down if the window has not started minimizing
+    /// within `limit_ms`, or if it moves, closes or opens another window
+    /// meanwhile.
+    pub(super) fn arm_minimize(&mut self, hwnd: isize, limit_ms: u32) {
+        self.disarm();
+        if !self.genie_can_start()
+            || self.minimized.contains(&hwnd)
+            || !self.windows.iter().any(|window| window.hwnd == hwnd)
+        {
+            return;
+        }
+        let Some(screen) = self.stage.as_ref().map(|stage| stage.key.screen) else {
+            return;
+        };
+        let Some(frame) = tracker::rect_on_screen(hwnd) else {
+            return;
+        };
+        self.armed = Armed::new(
+            &self.gfx,
+            Minimizing {
+                hwnd,
+                frame,
+                screen,
+                edge: self.position(),
+                below: self.visual,
+            },
+        );
+        if self.armed.is_none() {
+            return;
+        }
+        ARMED_WINDOW.store(hwnd, Ordering::Relaxed);
+        // SAFETY: Timer on our own window; the hook only watches the armed
+        // window's app and is removed by `disarm`.
+        unsafe {
+            SetTimer(Some(self.input), ARM_TIMER, limit_ms, None);
+            let mut process = 0;
+            GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut process));
+            let hook = SetWinEventHook(
+                EVENT_OBJECT_DESTROY,
+                EVENT_OBJECT_HIDE,
+                None,
+                Some(on_win_event),
+                process,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            );
+            ARM_HOOK.store(hook.0 as isize, Ordering::Relaxed);
+        }
+    }
+
+    /// Takes down a genie armed for a minimize that did not come.
+    pub(super) fn disarm(&mut self) {
+        self.armed = None;
+        ARMED_WINDOW.store(0, Ordering::Relaxed);
+        let hook = ARM_HOOK.swap(0, Ordering::Relaxed);
+        // SAFETY: Our own timer, and the hook `arm_minimize` set, removed once.
+        unsafe {
+            let _ = KillTimer(Some(self.input), ARM_TIMER);
+            if hook != 0 {
+                let _ = UnhookWinEvent(HWINEVENTHOOK(hook as *mut _));
+            }
+        }
+    }
+
+    /// Watches presses only while a press on a minimize button can start a
+    /// genie: never while an app has the screen to itself (a game), where
+    /// every movement of the mouse would pass through the dock.
+    pub(super) fn sync_press_watch(&mut self) {
+        let wanted = self.config.genie && animations_enabled() && !self.fullscreen;
+        if wanted && self.press_watch.is_none() {
+            self.press_watch = PressWatch::start(self.input)
+                .inspect_err(|error| muelle_shell::log::line(&format!("{error:#}")))
+                .ok();
+        } else if !wanted {
+            self.press_watch = None;
+        }
+    }
+
+    /// The dock minimizes `windows` itself: the genie of the one in front is
+    /// made ready first, and that window goes first.
+    pub(super) fn minimizing(&mut self, mut windows: Vec<isize>) -> Outside {
+        let front = tracker::foreground_window();
+        if let Some(index) = windows.iter().position(|&hwnd| hwnd == front) {
+            windows[..=index].rotate_right(1);
+            self.arm_minimize(front, ARM_RELEASE_MS);
+        }
+        Outside::Minimize(windows)
     }
 
     /// Live thumbnails exist only for minimized windows shown in the dock:
@@ -123,6 +302,7 @@ impl App {
     /// advance for the genie to be the only animation. The cost: those windows
     /// also lose the system's maximize and close animations while the dock runs.
     pub(super) fn calm_windows(&mut self) {
+        self.sync_press_watch();
         if !self.config.genie || !animations_enabled() {
             return;
         }
@@ -165,7 +345,7 @@ impl App {
     /// restore. `false` if the genie does not apply and the caller must
     /// restore it directly.
     pub(super) fn start_restore_flight(&mut self, windows: &[isize]) -> bool {
-        if !self.config.genie || !animations_enabled() || !self.flights.is_empty() {
+        if !self.config.genie || !animations_enabled() {
             return false;
         }
         // Activation restores a window only when all of them are minimized,
@@ -180,8 +360,22 @@ impl App {
         }) {
             return false;
         }
+        // From here on the window comes back with Windows' own animation
+        // instead: worth a line in the log.
+        let without = |why: &str| {
+            muelle_shell::log::line(&format!("restaurar sin genio: {why}"));
+            false
+        };
+        if !self.flights.is_empty() {
+            return without("otra animación en curso");
+        }
         let Some(position) = self.snapshots.iter().position(|(owner, _)| *owner == hwnd) else {
-            return false;
+            // Minimized before the dock started, all at once (Win+D), or
+            // pushed out by the pictures of windows minimized since.
+            return without(&format!(
+                "sin imagen guardada ({} guardadas)",
+                self.snapshots.len()
+            ));
         };
         let Some(screen) = self.stage.as_ref().map(|stage| stage.key.screen) else {
             return false;
@@ -202,7 +396,7 @@ impl App {
             )
         });
         let Some(flight) = flight else {
-            return false;
+            return without("sin hueco en el dock o la imagen no sirve");
         };
         self.snapshots.remove(position);
         self.flights.push(flight);
@@ -246,18 +440,19 @@ impl App {
         };
         for &hwnd in windows {
             let last_seen = self.last_rects.get(&hwnd).copied();
-            let Some((from, frame)) = tracker::rect_before_minimize(hwnd, last_seen) else {
+            let Some(frame) = tracker::rect_before_minimize(hwnd, last_seen) else {
                 continue;
             };
-            if let Some(flight) = Flight::start(
-                &self.gfx,
+            let minimizing = Minimizing {
                 hwnd,
-                from,
                 frame,
                 screen,
-                self.config.genie_speed.seconds(),
-                self.position(),
-            ) {
+                edge: self.position(),
+                below: self.visual,
+            };
+            if let Some(flight) =
+                Flight::start(&self.gfx, minimizing, self.config.genie_speed.seconds())
+            {
                 self.flights.push(flight);
                 self.last_frame = Instant::now();
                 break;
@@ -288,6 +483,7 @@ impl App {
         self.close_preview();
         self.close_group_view();
         self.flights.clear();
+        self.disarm();
         self.switch_started = Instant::now();
         // SAFETY: Timers on our own window.
         unsafe {
@@ -669,8 +865,10 @@ impl App {
     /// could be taken after it is un-maximized.
     pub(super) fn remember_rect(&mut self, hwnd: isize) {
         match tracker::screen_rect(hwnd) {
-            Some((rect, false)) => {
-                self.last_rects.insert(hwnd, rect);
+            Some((_, false)) => {
+                if let Some(rect) = tracker::visible_rect(hwnd) {
+                    self.last_rects.insert(hwnd, rect);
+                }
             }
             Some((_, true)) => {
                 self.last_rects.remove(&hwnd);

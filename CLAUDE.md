@@ -158,6 +158,36 @@ cd apps\settings; pnpm test; pnpm build
    and 6.5 s after taking the taskbar over, and on edge entry, then toggles auto-hide
    off and on (at most every 5 min). Explorer may take a few seconds to let go.
 
+9. **Folders unfold on the compositor** (`apps/dock/src/group_view.rs`, `unfold`): the apps
+   of an opened group slide and fade in with keyframe animations that the system compositor
+   runs at the display's refresh rate; a 16 ms timer used to step them (~64 updates a second
+   at best). The timer now only lights the app under the pointer.
+
+10. **Genie without the flash** (`apps/dock/src/flight.rs`, `app/activation.rs`):
+    - The window vanishes before the dock hears of a minimize, so the dock arms the genie
+      ahead of time (`Armed`, `arm_minimize`): on the press of a minimize button (released
+      ~100 ms later), or when it minimizes a window itself. The stand-in (a live DWM
+      thumbnail) is up and the screen copy under way before the window goes.
+    - Presses come from a low-level mouse hook on its own thread (`apps/dock/src/press_watch.rs`),
+      off while an app runs full screen. `tracker::corner_press` decides what was pressed:
+      Windows' own buttons by DWM's caption button bounds or WM_NCHITTEST; buttons an app
+      draws itself (Discord, Firefox, Steam, Photoshop answer "client area") by a band along
+      the top edge, 46-150 px from the right. A press there on something else is taken down
+      unseen: on release + 300 ms, or at once if the window moves, hides, or its app shows
+      another window (a WinEvent hook on that app, only while armed).
+    - Not armed: keyboard minimizes (Win+Down) and apps minimizing themselves still flash
+      for a frame or two. A minimize right after an unrecognized corner press logs
+      "genio sin aviso" with where the press was.
+    - The stand-in and the copy use the visible frame (`tracker::rect_on_screen`): DWM draws
+      a thumbnail without the invisible borders, so drawn over the whole window rect it came
+      out 14 px wider and 7 taller. Maximized: the work area.
+    - Restore pictures (`Snapshot`) are packed by runs (`Packed`) and kept up to
+      `SNAPSHOT_BYTES` (48 MB) instead of 4 windows. Windows minimized before the dock
+      started or all at once (Win+D) have none and restore with Windows' animation
+      ("restaurar sin genio" in the log).
+    - A restore's last frame stays up until the window has restored and painted
+      (`tracker::still_painting`, up to `SETTLE_LIMIT`): FL Studio needs ~340 ms.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

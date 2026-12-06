@@ -31,6 +31,7 @@ mod menubar;
 mod moments;
 mod multi_window_view;
 mod overlays;
+mod press_watch;
 mod recovery;
 mod scene;
 mod shell_work;

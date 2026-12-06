@@ -514,6 +514,7 @@ impl App {
             ));
             let previous = self.fullscreen;
             self.fullscreen = fullscreen;
+            self.sync_press_watch();
             if fullscreen {
                 self.stop_mascot();
                 self.close_preview();

@@ -11,32 +11,34 @@ use windows::Win32::{
         Accessibility::HWINEVENTHOOK,
         Input::KeyboardAndMouse::GetCapture,
         WindowsAndMessaging::{
-            DefWindowProcW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_LOCATIONCHANGE,
-            EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-            EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, HMENU, KillTimer, MA_ACTIVATE,
-            MA_NOACTIVATE, OBJID_WINDOW, PostMessageW, PostQuitMessage, SPI_SETDESKWALLPAPER,
-            SetTimer, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-            WM_DWMCOLORIZATIONCOLORCHANGED, WM_INITMENUPOPUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
-            WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP,
-            WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK,
-            WTS_SESSION_UNLOCK,
+            DefWindowProcW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE,
+            EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED,
+            EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+            EVENT_SYSTEM_MOVESIZEEND, GWL_EXSTYLE, GWL_STYLE, GetWindowLongW, HMENU, IsIconic,
+            KillTimer, MA_ACTIVATE, MA_NOACTIVATE, OBJID_WINDOW, PostMessageW, PostQuitMessage,
+            SPI_SETDESKWALLPAPER, SetTimer, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE,
+            WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_INITMENUPOPUP, WM_LBUTTONDOWN,
+            WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+            WM_RBUTTONUP, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE,
+            WS_CHILD, WS_EX_TOPMOST, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
         },
     },
 };
 
-use crate::{edge_watch, folder_menu, multi_window_view::MultiWindowAction};
+use crate::{edge_watch, folder_menu, multi_window_view::MultiWindowAction, press_watch};
 
 use super::{
-    APP_BADGES_CHANGED, APPBAR_CALLBACK, ASSETS_DELAY_MS, ASSETS_READY, ASSETS_TIMER, App,
-    BIN_CHANGED, BIN_DELAY_MS, BIN_STATE, BIN_TIMER, BREAK_TIMER, CONFIG_CHANGED, DOCK_MOVED,
-    DRAG_CANCELLED, DRAG_TIMER, DROP_RUN, EDGE_TIMER, FULLSCREEN_TIMER, HEALTH_CHECK, HIDE_TIMER,
-    HSHELL_FLASH, HSHELL_LANGUAGE, HSHELL_REDRAW, HSHELL_RUDEAPPACTIVATED, HSHELL_WINDOWACTIVATED,
-    HSHELL_WINDOWDESTROYED, LAST_FRONT, LEAVE_TIMER, MASCOT_TIMER, Outside,
-    PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, PINS_CHANGED,
-    PINS_DELAY_MS, PINS_TIMER, PREVIEW_TIMER, REFRESH_DELAY_MS, REFRESH_TIMER, SHELL_HOOK,
-    SPI_SETWORKAREA, SPRING_TIMER, SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
-    TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER,
-    UPDATE_TIMER, WELCOME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST,
+    APP_BADGES_CHANGED, APPBAR_CALLBACK, ARM_TIMER, ARMED_WINDOW, ASSETS_DELAY_MS, ASSETS_READY,
+    ASSETS_TIMER, App, BIN_CHANGED, BIN_DELAY_MS, BIN_STATE, BIN_TIMER, BREAK_TIMER,
+    CONFIG_CHANGED, DOCK_MOVED, DRAG_CANCELLED, DRAG_TIMER, DROP_RUN, EDGE_TIMER, FULLSCREEN_TIMER,
+    HEALTH_CHECK, HIDE_TIMER, HSHELL_FLASH, HSHELL_LANGUAGE, HSHELL_REDRAW,
+    HSHELL_RUDEAPPACTIVATED, HSHELL_WINDOWACTIVATED, HSHELL_WINDOWDESTROYED, LAST_FRONT,
+    LEAVE_TIMER, MASCOT_TIMER, Outside, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
+    PBT_POWERSETTINGCHANGE, PINS_CHANGED, PINS_DELAY_MS, PINS_TIMER, PREVIEW_TIMER,
+    REFRESH_DELAY_MS, REFRESH_TIMER, SHELL_HOOK, SPI_SETWORKAREA, SPRING_TIMER, SWITCHER_TIMER,
+    SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED,
+    TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER, UPDATE_TIMER, WELCOME_TIMER, WM_MOUSELEAVE,
+    WM_POWERBROADCAST,
     feedback::query_bin_in_background,
     lifecycle::{is_tracked, main_window},
     with_app, with_app_then,
@@ -77,6 +79,26 @@ pub(super) unsafe extern "system" fn on_win_event(
     }
     if event == EVENT_SYSTEM_MINIMIZESTART {
         with_app("minimizar", |app| app.on_minimize_start(hwnd.0 as isize));
+    } else if event == EVENT_OBJECT_SHOW
+        || event == EVENT_OBJECT_HIDE
+        || event == EVENT_OBJECT_DESTROY
+    {
+        // Only while a genie is armed, from its window's app: the window
+        // closed, or the press opened another window, which the stand-in
+        // (above every ordinary window) would cover.
+        let armed = ARMED_WINDOW.load(Ordering::Relaxed);
+        if armed != 0 && child == 0 && unsettles_armed(hwnd, event, armed) {
+            let why = if event == EVENT_OBJECT_SHOW {
+                "la app abrió otra ventana"
+            } else {
+                "la ventana se ocultó o se cerró"
+            };
+            muelle_shell::log::line(&format!("genio preparado cancelado: {why}"));
+            with_app("genio cancelado", |app| {
+                app.disarm();
+                Ok(())
+            });
+        }
     } else if event == EVENT_SYSTEM_MINIMIZEEND {
         // Restored from outside the dock (Alt+Tab, the app itself): no shell
         // hook reports it, and a window the dock still thought minimized kept
@@ -92,6 +114,20 @@ pub(super) unsafe extern "system" fn on_win_event(
             with_app("ventana activa", App::on_foreground_changed);
         }
     } else if event == EVENT_OBJECT_LOCATIONCHANGE {
+        // A window whose genie is armed moved or changed size instead of
+        // minimizing: its stand-in would show it where it no longer is.
+        let armed = ARMED_WINDOW.load(Ordering::Relaxed);
+        if child == 0
+            && armed != 0
+            && hwnd.0 as isize == armed
+            && !unsafe { IsIconic(hwnd) }.as_bool()
+        {
+            muelle_shell::log::line("genio preparado cancelado: la ventana se movió");
+            with_app("genio cancelado", |app| {
+                app.disarm();
+                Ok(())
+            });
+        }
         // Only the foreground top-level window matters. Ignore child controls,
         // carets and background animations, and coalesce resize bursts using
         // the existing full-screen timer, without enumerating apps or polling.
@@ -113,6 +149,23 @@ pub(super) unsafe extern "system" fn on_win_event(
             SetTimer(Some(main_window()), SYNC_TIMER, SYNC_DELAY_MS, None);
         }
     }
+}
+
+/// Whether `event` on `hwnd` means the window armed for a minimize is not
+/// going to minimize: it is hidden or destroyed, or its app shows a window
+/// of its own (a menu or a dialog) that is not kept on top anyway.
+fn unsettles_armed(hwnd: HWND, event: u32, armed: isize) -> bool {
+    if hwnd.0 as isize == armed {
+        return event != EVENT_OBJECT_SHOW;
+    }
+    // SAFETY: Read-only style queries; a stale handle reads as 0.
+    let (style, extended) = unsafe {
+        (
+            GetWindowLongW(hwnd, GWL_STYLE) as u32,
+            GetWindowLongW(hwnd, GWL_EXSTYLE) as u32,
+        )
+    };
+    event == EVENT_OBJECT_SHOW && style & WS_CHILD.0 == 0 && extended & WS_EX_TOPMOST.0 == 0
 }
 
 /// Like `with_app`, for callers that need a value back (OLE callbacks).
@@ -744,6 +797,13 @@ pub(super) unsafe extern "system" fn wndproc(
         }
         WM_TIMER if w.0 == WELCOME_TIMER => with_app("bienvenida", App::welcome),
         WM_TIMER if w.0 == BREAK_TIMER => with_app("descanso", App::break_tick),
+        press_watch::PRESSED => with_app("pulsación", |app| {
+            app.on_screen_press(w.0 != 0, press_watch::point(l))
+        }),
+        WM_TIMER if w.0 == ARM_TIMER => with_app("genio sin minimizar", |app| {
+            app.disarm();
+            Ok(())
+        }),
         // Unlocked: maybe the first time today (see `App::welcome`).
         WM_WTSSESSION_CHANGE if w.0 == WTS_SESSION_LOCK as usize => {
             with_app("pausar mascota", |app| {

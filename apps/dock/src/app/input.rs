@@ -392,7 +392,7 @@ impl App {
             self.start_bounce(id.clone(), None);
             Some(Outside::Open(id))
         } else if group_is_foreground(&windows, tracker::foreground_window()) {
-            Some(Outside::Minimize(windows))
+            Some(self.minimizing(windows))
         } else {
             self.activating(windows)
         }

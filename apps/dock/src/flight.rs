@@ -16,14 +16,22 @@
 //!    asynchronously while DWM drops a thumbnail on the very next frame, and
 //!    removing it at once left a frame with neither, a visible flash.
 //!
-//! The stand-in goes up before the dock even knows where the window will land
-//! (`Flight::start`, then `Flight::aim`): the window has already vanished, and
-//! every millisecond until the stand-in shows is a flash of the desktop.
+//! When the dock only hears of a minimize, the window has already vanished,
+//! and every millisecond until the stand-in shows is a flash of what was
+//! behind it. So the dock gets ready ahead of time whenever it can (an
+//! [`Armed`] minimize): when the minimize button is pressed (the window goes
+//! when it is released, some 100 ms later; see `press_watch`), and when it
+//! minimizes a window itself. The stand-in then covers the window before it goes, looking just
+//! like it, and the copy is under way. Otherwise the stand-in goes up first
+//! thing, before the dock even knows where the window will land
+//! (`Flight::start`, then `Flight::aim`).
 //!
 //! Until the strips move, the window just sits there, and that pause reads as
 //! lag. It is the screen copy, 30-80 ms that GDI takes whatever the size, so
-//! nothing else waits on it: no frames are counted before it, and none after.
-//! Waiting two frames on each side used to add up to about 200 ms.
+//! nothing else waits on it: no frames are counted before it, and none after,
+//! and the strips leave the moment both the copy and the slot are there
+//! ([`Flight::take_off_if_ready`]), not at the next frame. Waiting two frames
+//! on each side used to add up to about 200 ms.
 //!
 //! The dock does not move the strips itself. Each strip gets two expression
 //! animations (offset and scale) that read two shared values, `bend` and
@@ -83,10 +91,9 @@ use windows::{
         System::{LibraryLoader::GetModuleHandleW, WinRT::Composition::ICompositorDesktopInterop},
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, RegisterClassW,
-            SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-            SetWindowPos, ShowWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-            WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-            WS_POPUP,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, WNDCLASSW,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
     core::{HSTRING, Interface, h, w},
@@ -111,9 +118,13 @@ const FRAMES_TO_AIM: u32 = 2;
 const HANDOVER_FRAMES: u32 = 2;
 /// The dock's own thumbnail fades in over the last part of the animation.
 const LANDING_START: f32 = 0.8;
-/// How long the last frame of a restore stays up, so the real window has
-/// certainly appeared underneath it.
+/// How long the last frame of a restore stays up at least, so the real
+/// window has certainly appeared underneath it.
 const SETTLE: Duration = Duration::from_millis(120);
+/// How long it stays up at most while the window is still coming back or
+/// painting: FL Studio takes some 125 ms to restore and 210 ms more to paint
+/// its 150 panels, and removing the frame at 120 ms showed them half drawn.
+const SETTLE_LIMIT: Duration = Duration::from_millis(800);
 /// Abandon a stalled screen copy instead of keeping its overlay and frame loop alive.
 const CAPTURE_TIMEOUT: Duration = Duration::from_millis(750);
 const FLIGHT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -162,16 +173,22 @@ impl Drop for CapturePermit {
 
 /// What a minimized window looked like, to fly it back out of the dock.
 /// Half the resolution in each direction: a quarter of the memory, and the
-/// softness does not show in a half-second animation.
+/// softness does not show in a half-second animation. Packed, too (see
+/// [`Packed`]), so that the dock can keep one for many windows.
 pub struct Snapshot {
     /// Turned for the dock's edge at the time (see [`Turn`]).
-    image: IconImage,
+    image: Packed,
     /// Where the window was, in screen coordinates.
     window: RECT,
     edge: DockEdge,
 }
 
 impl Snapshot {
+    /// The memory its picture takes.
+    pub fn bytes(&self) -> usize {
+        self.image.bytes.len()
+    }
+
     /// Width of the window divided by its height.
     pub fn aspect(&self) -> f32 {
         let window = self.window;
@@ -299,7 +316,86 @@ struct Piece {
 
 struct Captured {
     image: IconImage,
-    restore: IconImage,
+    restore: Packed,
+}
+
+/// A picture packed by runs: a stretch of up to 128 identical pixels, as a
+/// window's flat backgrounds and empty space are, takes 5 bytes, and anything
+/// else one byte more per 128 pixels than unpacked. A window's picture
+/// typically shrinks several times over, and unpacks in a few milliseconds.
+struct Packed {
+    width: u32,
+    height: u32,
+    /// Each part starts with a byte: with the top bit set, the one pixel that
+    /// follows repeats (the low bits + 1) times; without it, (the byte + 1)
+    /// different pixels follow.
+    bytes: Vec<u8>,
+}
+
+impl Packed {
+    const SPAN: usize = 128;
+
+    fn new(image: &IconImage) -> Self {
+        let (pixels, _) = image.bgra.as_chunks::<4>();
+        let mut bytes = Vec::with_capacity(image.bgra.len() / 8);
+        let different = |bytes: &mut Vec<u8>, pixels: &[[u8; 4]]| {
+            for part in pixels.chunks(Self::SPAN) {
+                bytes.push((part.len() - 1) as u8);
+                bytes.extend(part.iter().flatten());
+            }
+        };
+        let (mut at, mut pending) = (0, 0);
+        while at < pixels.len() {
+            let run = pixels[at..]
+                .iter()
+                .take(Self::SPAN)
+                .take_while(|&&pixel| pixel == pixels[at])
+                .count();
+            if run >= 2 {
+                different(&mut bytes, &pixels[pending..at]);
+                bytes.push(0x80 | (run - 1) as u8);
+                bytes.extend(pixels[at]);
+                at += run;
+                pending = at;
+            } else {
+                at += 1;
+            }
+        }
+        different(&mut bytes, &pixels[pending..]);
+        bytes.shrink_to_fit();
+        Self {
+            width: image.width,
+            height: image.height,
+            bytes,
+        }
+    }
+
+    fn unpack(&self) -> IconImage {
+        let size = self.width as usize * self.height as usize * 4;
+        let mut bgra = Vec::with_capacity(size);
+        let mut rest = self.bytes.as_slice();
+        while let Some((&control, after)) = rest.split_first() {
+            let count = usize::from(control & 0x7F) + 1;
+            let length = if control & 0x80 == 0 { count * 4 } else { 4 };
+            let Some((pixels, after)) = after.split_at_checked(length) else {
+                break;
+            };
+            if control & 0x80 == 0 {
+                bgra.extend_from_slice(pixels);
+            } else {
+                for _ in 0..count {
+                    bgra.extend_from_slice(pixels);
+                }
+            }
+            rest = after;
+        }
+        bgra.resize(size, 0);
+        IconImage {
+            width: self.width,
+            height: self.height,
+            bgra,
+        }
+    }
 }
 
 enum Phase {
@@ -319,7 +415,12 @@ enum Phase {
         stand_in: Option<(isize, u32)>,
     },
     /// A restore has reached full size and waits for the real window.
-    Settling { until: Instant },
+    Settling {
+        /// Until then, whatever the window does.
+        until: Instant,
+        /// Until then, while the window is still restoring or painting.
+        limit: Instant,
+    },
 }
 
 pub struct Flight {
@@ -349,7 +450,7 @@ pub struct Flight {
     /// The real window still has to be restored (restore flights only).
     restore_pending: bool,
     /// Reduced restore pixels prepared on the capture worker.
-    captured: Option<(IconImage, RECT)>,
+    captured: Option<(Packed, RECT)>,
 }
 
 unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -625,24 +726,58 @@ fn local(rect: RECT, screen: RECT) -> Edges {
     }
 }
 
-impl Flight {
-    /// Puts up the stand-in of a window that is being minimized, where it was
-    /// (`from`, a screen rectangle; `screen` is the monitor the overlay
-    /// covers). The flight takes off once [`Flight::aim`] gives it its slot.
-    ///
-    /// `from` is the whole window, invisible borders included, where its live
-    /// thumbnail goes; `frame` is the part that showed on screen, which the
-    /// genie copies and flies (the work area for a maximized window, so no
-    /// strip of the menu bar or desktop around it comes along).
-    pub fn start(
-        gfx: &Gfx,
-        hwnd: isize,
-        from: RECT,
-        frame: RECT,
-        screen: RECT,
-        seconds: f32,
-        edge: DockEdge,
-    ) -> Option<Self> {
+/// A window about to be minimized, and where it is.
+pub struct Minimizing {
+    pub hwnd: isize,
+    /// The part that shows on screen (`tracker::rect_on_screen`): what the
+    /// genie copies and flies, so nothing around the window comes along, and
+    /// exactly where its live thumbnail lands.
+    pub frame: RECT,
+    /// The monitor the overlay covers.
+    pub screen: RECT,
+    pub edge: DockEdge,
+    /// The stand-in goes right under this window (the dock), above every
+    /// ordinary window: the window activated when this one goes cannot
+    /// cover it.
+    pub below: HWND,
+}
+
+/// A minimize made ready: the stand-in (a live DWM thumbnail exactly where
+/// the window is, which looks just like it) is on screen and the copy of the
+/// screen is under way.
+///
+/// The dock arms one ahead of time when the minimize button is pressed (the
+/// window goes when it is released) or when it minimizes a window itself.
+/// When the window then vanishes, the stand-in is already in its place, so
+/// what was behind it never shows, and the copy is usually ready, so the
+/// strips leave at once. Dropping it takes everything down again.
+pub struct Armed {
+    pub hwnd: isize,
+    parts: Option<Parts>,
+}
+
+struct Parts {
+    overlay: HWND,
+    stand: HWND,
+    target: DesktopWindowTarget,
+    root: ContainerVisual,
+    screen: RECT,
+    turn: Turn,
+    visible: RECT,
+    thumbnail: isize,
+    shot: Receiver<Option<Captured>>,
+}
+
+impl Armed {
+    /// Puts up the stand-in of `minimizing` and starts copying the screen.
+    pub fn new(gfx: &Gfx, minimizing: Minimizing) -> Option<Self> {
+        let Minimizing {
+            hwnd,
+            frame,
+            screen,
+            edge,
+            below,
+        } = minimizing;
         let turn = Turn::new(edge, screen);
         // A timed-out GDI call cannot be cancelled safely. Keep at most one
         // outstanding copy, including a worker whose overlay was abandoned.
@@ -672,24 +807,25 @@ impl Flight {
             return None;
         }
         // SAFETY: Both are the live windows created above; they are destroyed
-        // here on failure, or by `Drop`.
+        // here on failure, or when the flight or this `Armed` goes.
         let thumbnail = unsafe {
             let Ok(thumbnail) = DwmRegisterThumbnail(stand, HWND(hwnd as *mut _)) else {
                 let _ = DestroyWindow(stand);
                 let _ = DestroyWindow(overlay);
                 return None;
             };
-            // The stand-in: the whole window, exactly where it was.
+            // The stand-in, exactly over the window: DWM's thumbnail is the
+            // window without its invisible borders, pixel for pixel.
             let properties = DWM_THUMBNAIL_PROPERTIES {
                 dwFlags: DWM_TNP_RECTDESTINATION
                     | DWM_TNP_VISIBLE
                     | DWM_TNP_OPACITY
                     | DWM_TNP_SOURCECLIENTAREAONLY,
                 rcDestination: RECT {
-                    left: from.left - screen.left,
-                    top: from.top - screen.top,
-                    right: from.right - screen.left,
-                    bottom: from.bottom - screen.top,
+                    left: frame.left - screen.left,
+                    top: frame.top - screen.top,
+                    right: frame.right - screen.left,
+                    bottom: frame.bottom - screen.top,
                 },
                 opacity: 255,
                 fVisible: true.into(),
@@ -697,10 +833,9 @@ impl Flight {
                 ..Default::default()
             };
             let _ = DwmUpdateThumbnailProperties(thumbnail, &properties);
-            let _ = ShowWindow(overlay, SW_SHOWNOACTIVATE);
             let _ = SetWindowPos(
                 stand,
-                Some(overlay),
+                Some(below),
                 0,
                 0,
                 0,
@@ -711,7 +846,7 @@ impl Flight {
         };
         // Copying the screen takes 30-80 ms however small the rectangle, so it
         // runs on a worker from the first moment instead of holding the dock.
-        // GDI reads what DWM composes next, and that includes the stand-in.
+        // GDI reads what DWM composes next: the window, or its stand-in.
         let (sender, shot) = channel();
         let capture = thread::Builder::new()
             .name("muelle-capture".into())
@@ -720,24 +855,72 @@ impl Flight {
                 let shot = screen::capture(visible).map(|image| {
                     let image = turn.image(image);
                     Captured {
-                        restore: halved(&image),
+                        restore: Packed::new(&halved(&image)),
                         image,
                     }
                 });
                 let _ = sender.send(shot);
             });
-        if capture.is_err() {
-            // SAFETY: These resources were created for this failed flight.
+        let armed = Self {
+            hwnd,
+            parts: Some(Parts {
+                overlay,
+                stand,
+                target,
+                root,
+                screen,
+                turn,
+                visible,
+                thumbnail,
+                shot,
+            }),
+        };
+        // Dropping `armed` takes the windows down again.
+        capture.is_ok().then_some(armed)
+    }
+}
+
+impl Drop for Armed {
+    fn drop(&mut self) {
+        if let Some(parts) = self.parts.take() {
+            // SAFETY: Created in `new` and not handed to a flight: released once.
             unsafe {
-                let _ = DwmUnregisterThumbnail(thumbnail);
-                let _ = DestroyWindow(stand);
-                let _ = DestroyWindow(overlay);
+                let _ = DwmUnregisterThumbnail(parts.thumbnail);
+                let _ = DestroyWindow(parts.stand);
+                let _ = DestroyWindow(parts.overlay);
             }
-            return None;
         }
+    }
+}
+
+impl Flight {
+    /// Puts up the stand-in of a window that is being minimized, where it was
+    /// (see [`Armed::new`]). The flight takes off once [`Flight::aim`] gives
+    /// it its slot and the copy of the screen is ready.
+    pub fn start(gfx: &Gfx, minimizing: Minimizing, seconds: f32) -> Option<Self> {
+        Self::launch(Armed::new(gfx, minimizing)?, seconds)
+    }
+
+    /// Turns a stand-in put up ahead of time into the flight of the window,
+    /// which has now started minimizing.
+    pub fn launch(mut armed: Armed, seconds: f32) -> Option<Self> {
+        let parts = armed.parts.take()?;
+        let Parts {
+            overlay,
+            stand,
+            target,
+            root,
+            screen,
+            turn,
+            visible,
+            thumbnail,
+            shot,
+        } = parts;
+        // The overlay is still empty: showing it changes nothing on screen.
+        let _ = show_overlay(overlay, None);
         let window = turn.edges(local(visible, screen));
         Some(Self {
-            hwnd,
+            hwnd: armed.hwnd,
             created_at: Instant::now(),
             seconds,
             foreground: tracker::foreground_window(),
@@ -795,7 +978,7 @@ impl Flight {
             slot: turn.edges(local(slot, screen)),
         };
         let height = (genie.window.bottom - genie.window.top) as u32;
-        let image = &snapshot.image;
+        let image = &snapshot.image.unpack();
         let size = (image.width as f32, image.height as f32);
         let drive = turn
             .apply(&root)
@@ -848,10 +1031,7 @@ impl Flight {
         }
         match &mut self.phase {
             Phase::Standing {
-                thumbnail,
-                frames,
-                shot,
-                started,
+                frames, started, ..
             } => {
                 if now.saturating_duration_since(*started) >= CAPTURE_TIMEOUT {
                     return false;
@@ -861,23 +1041,7 @@ impl Flight {
                 if !self.aimed {
                     return *frames <= FRAMES_TO_AIM;
                 }
-                let image = match shot.try_recv() {
-                    Ok(Some(image)) => image,
-                    Err(TryRecvError::Empty) => return true,
-                    Ok(None) | Err(TryRecvError::Disconnected) => return false,
-                };
-                let thumbnail = *thumbnail;
-                let Ok(drive) = self.take_off(gfx, image) else {
-                    return false;
-                };
-                // The clock starts now, so copying the screen does not eat
-                // the animation.
-                self.phase = Phase::Flying {
-                    start: Instant::now(),
-                    _drive: drive,
-                    stand_in: Some((thumbnail, 0)),
-                };
-                true
+                self.take_off_if_ready(gfx)
             }
             // The compositor is flying the strips; only the end is ours.
             Phase::Flying {
@@ -903,10 +1067,15 @@ impl Flight {
                 }
                 self.phase = Phase::Settling {
                     until: now + SETTLE,
+                    limit: now + SETTLE_LIMIT,
                 };
                 true
             }
-            Phase::Settling { until } => now < *until,
+            // The window is restored as this phase begins (`take_restore`),
+            // and the last frame stays over it until it has painted.
+            Phase::Settling { until, limit } => {
+                now < *until || (now < *limit && tracker::still_painting(self.hwnd))
+            }
         }
     }
 
@@ -917,6 +1086,38 @@ impl Flight {
         // Without the clip the flight still works; strips would only show a
         // little below the slot.
         let _ = clip_at_slot(gfx, &self.root, &self.genie, self.turn);
+    }
+
+    /// Starts the strips as soon as the flight has its slot and the copy of
+    /// the screen has arrived, without waiting for the next frame. `false`
+    /// if the flight cannot go on.
+    pub fn take_off_if_ready(&mut self, gfx: &Gfx) -> bool {
+        let Phase::Standing {
+            thumbnail, shot, ..
+        } = &self.phase
+        else {
+            return true;
+        };
+        if !self.aimed {
+            return true;
+        }
+        let image = match shot.try_recv() {
+            Ok(Some(image)) => image,
+            Err(TryRecvError::Empty) => return true,
+            Ok(None) | Err(TryRecvError::Disconnected) => return false,
+        };
+        let thumbnail = *thumbnail;
+        let Ok(drive) = self.take_off(gfx, image) else {
+            return false;
+        };
+        // The clock starts now, so copying the screen does not eat the
+        // animation.
+        self.phase = Phase::Flying {
+            start: Instant::now(),
+            _drive: drive,
+            stand_in: Some((thumbnail, 0)),
+        };
+        true
     }
 
     /// Puts the flight right under `dock` in the z-order, so a window flying
@@ -1034,6 +1235,46 @@ impl Drop for Flight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_packed_picture_unpacks_to_the_same_pixels() {
+        let pixel = |value: u32| value.to_le_bytes();
+        let mut seed = 7u32;
+        let mut noise = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 8
+        };
+        // Runs of every length around the 128-pixel limit, between noise.
+        let mut mixed = Vec::new();
+        for run in [1, 2, 3, 127, 128, 129, 255, 256, 300] {
+            mixed.extend((0..run).map(|_| pixel(0xFF20_2020)));
+            mixed.extend((0..run % 7 + 1).map(|_| pixel(noise())));
+        }
+        let pictures: Vec<Vec<[u8; 4]>> = vec![
+            vec![pixel(0xFF11_2233); 37 * 5],
+            (0..37 * 5).map(|_| pixel(noise())).collect(),
+            (0..400).map(|index| pixel(index / 2)).collect(),
+            mixed,
+            vec![pixel(1)],
+        ];
+        for pixels in pictures {
+            let image = IconImage {
+                width: pixels.len() as u32,
+                height: 1,
+                bgra: pixels.iter().flatten().copied().collect(),
+            };
+            let packed = Packed::new(&image);
+            assert!(packed.bytes.len() <= image.bgra.len() + image.bgra.len() / 512 + 1);
+            assert_eq!(packed.unpack().bgra, image.bgra);
+        }
+        // A flat picture packs to almost nothing.
+        let flat = IconImage {
+            width: 1280,
+            height: 700,
+            bgra: vec![40; 1280 * 700 * 4],
+        };
+        assert!(Packed::new(&flat).bytes.len() < 40_000);
+    }
 
     fn edges(left: f32, top: f32, right: f32, bottom: f32) -> Edges {
         Edges {
@@ -1264,22 +1505,21 @@ mod native_tests {
             right: 640,
             bottom: 480,
         };
-        let from = RECT {
+        let frame = RECT {
             left: 10,
             top: 10,
             right: 250,
             bottom: 170,
         };
-        let mut flight = Flight::start(
-            &gfx,
-            source.0.0 as isize,
-            from,
-            from,
+        let minimizing = Minimizing {
+            hwnd: source.0.0 as isize,
+            frame,
             screen,
-            0.5,
-            DockEdge::Bottom,
-        )
-        .ok_or_else(|| anyhow::anyhow!("could not create the native animation"))?;
+            edge: DockEdge::Bottom,
+            below: HWND_TOPMOST,
+        };
+        let mut flight = Flight::start(&gfx, minimizing, 0.5)
+            .ok_or_else(|| anyhow::anyhow!("could not create the native animation"))?;
         let overlay = flight.overlay;
         let stand = flight.stand;
         let unrelated = if flight.foreground != 123 { 123 } else { 124 };

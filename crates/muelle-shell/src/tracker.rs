@@ -29,10 +29,10 @@ use windows::{
                 EnumWindows, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetClientRect,
                 GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
                 GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
-                IsWindowVisible, IsZoomed, PostMessageW, SM_CXPADDEDBORDER, SM_CXSIZEFRAME,
-                SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-                SetWindowPos, WINDOWPLACEMENT, WM_CLOSE, WPF_RESTORETOMAXIMIZED, WS_EX_APPWINDOW,
-                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZE, WS_THICKFRAME,
+                IsWindowVisible, IsZoomed, PostMessageW, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
+                SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos, WINDOWPLACEMENT, WM_CLOSE,
+                WPF_RESTORETOMAXIMIZED, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST, WS_MAXIMIZE,
             },
         },
     },
@@ -360,22 +360,17 @@ pub fn keep_below(hwnd: isize, strip: RECT) {
 /// Where a window that has just started minimizing was on screen, which by
 /// then it no longer says itself: it is already at -32000.
 ///
-/// Returns the whole window, invisible resize borders included (where its
-/// live thumbnail goes), and the part that was visible on screen (what the
-/// genie copies and flies). `last_seen` is the [`screen_rect`] taken while
-/// it was not maximized, if any.
+/// Returns the part that showed, as [`rect_on_screen`] gives it: what the
+/// genie copies and flies, and exactly where DWM draws the window's live
+/// thumbnail. `last_seen` is the [`visible_rect`] taken while it was not
+/// maximized, if any. Without it, the "normal" rectangle stands in, which
+/// still has the invisible borders around it.
 ///
-/// A maximized window fills its monitor's work area, plus its borders: its
-/// "normal" rectangle is the smaller one it returns to when un-maximized,
-/// and flying from it made the genie jump first.
+/// A maximized window fills its monitor's work area: its "normal" rectangle
+/// is the smaller one it returns to when un-maximized, and flying from it
+/// made the genie jump first.
 #[must_use]
-pub fn rect_before_minimize(hwnd: isize, last_seen: Option<RECT>) -> Option<(RECT, RECT)> {
-    use windows::Win32::{
-        Graphics::Gdi::{
-            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-        },
-        UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
-    };
+pub fn rect_before_minimize(hwnd: isize, last_seen: Option<RECT>) -> Option<RECT> {
     let window = HWND(hwnd as *mut _);
     let mut placement = WINDOWPLACEMENT {
         length: size_of::<WINDOWPLACEMENT>() as u32,
@@ -384,37 +379,26 @@ pub fn rect_before_minimize(hwnd: isize, last_seen: Option<RECT>) -> Option<(REC
     // SAFETY: The structure has its size initialized and lives for the call.
     unsafe { GetWindowPlacement(window, &mut placement) }.ok()?;
     if placement.flags.0 & WPF_RESTORETOMAXIMIZED.0 == 0 {
-        let rect = last_seen.or_else(|| normal_rect(hwnd))?;
-        return Some((rect, rect));
+        return last_seen.or_else(|| normal_rect(hwnd));
     }
-    // SAFETY: Read-only monitor, DPI and style queries.
+    work_area(window)
+}
+
+/// The work area of the monitor `window` is on.
+fn work_area(window: HWND) -> Option<RECT> {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Read-only monitor queries; `info` has its size initialized.
     unsafe {
         let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
-            return None;
-        }
-        let work = info.rcWork;
-        // Windows maximizes a resizable window with its borders past the
-        // work area's edges, so that only the window itself shows.
-        let resizable = GetWindowLongW(window, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0;
-        let border = if resizable {
-            let dpi = GetDpiForWindow(window);
-            GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi)
-                + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
-        } else {
-            0
-        };
-        let whole = RECT {
-            left: work.left - border,
-            top: work.top - border,
-            right: work.right + border,
-            bottom: work.bottom + border,
-        };
-        Some((whole, work))
+        GetMonitorInfoW(monitor, &mut info)
+            .as_bool()
+            .then_some(info.rcWork)
     }
 }
 
@@ -585,6 +569,191 @@ fn fills_screen(hwnd: HWND, screen: RECT) -> bool {
                 },
                 screen,
             )
+    }
+}
+
+/// A press in a window's top-right corner, where every Windows app keeps
+/// its minimize button (see [`corner_press`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CornerPress {
+    /// On the window's minimize button: the window goes when it is released.
+    Minimize(isize),
+    /// Elsewhere in the corner, `left` pixels in from the right edge of the
+    /// part that shows and `down` from its top, where the window answered
+    /// `hit` to WM_NCHITTEST (`None`: it did not answer in time).
+    Other {
+        hwnd: isize,
+        left: i32,
+        down: i32,
+        hit: Option<usize>,
+    },
+}
+
+/// What a press at `point` is on, if it is in the top-right corner of
+/// another app's window: the dock asks on every press, to know when a
+/// minimize is coming.
+///
+/// Windows' own buttons are where DWM says. Apps that draw their own title
+/// bar say where theirs are when asked, as Snap layouts needs (browsers,
+/// Office), or answer "client area" over them (Discord, Firefox, Steam):
+/// then a press where such buttons sit, left of the close button, counts.
+/// A press there on something else only gets the genie ready for nothing,
+/// which the dock takes down again unseen.
+#[must_use]
+pub fn corner_press(point: POINT) -> Option<CornerPress> {
+    use windows::Win32::{
+        Foundation::WPARAM,
+        Graphics::Dwm::DWMWA_CAPTION_BUTTON_BOUNDS,
+        UI::{
+            HiDpi::GetDpiForWindow,
+            WindowsAndMessaging::{
+                GA_ROOT, GetAncestor, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_NCHITTEST,
+                WS_MINIMIZEBOX, WindowFromPoint,
+            },
+        },
+    };
+    const HTCLIENT: usize = 1;
+    const HTCAPTION: usize = 2;
+    const HTMINBUTTON: usize = 8;
+    /// The corner: room for three of Windows' 46-pixel caption buttons, in a
+    /// title bar no taller than this.
+    const CORNER_WIDTH: i32 = 160;
+    const CORNER_HEIGHT: i32 = 64;
+    /// Buttons an app draws itself are narrower or wider than Windows' own,
+    /// but its minimize button is in this band along the top edge: never in
+    /// the last 46 pixels, where the close button is.
+    const DRAWN_FROM: i32 = 150;
+    const DRAWN_TO: i32 = 46;
+    const DRAWN_HEIGHT: i32 = 44;
+    // SAFETY: Read-only queries; the message has a short timeout and is
+    // abandoned if the window does not answer.
+    unsafe {
+        let window = GetAncestor(WindowFromPoint(point), GA_ROOT);
+        let mut whole = RECT::default();
+        if window.is_invalid() || is_desktop(window) || GetWindowRect(window, &mut whole).is_err() {
+            return None;
+        }
+        let scale = |pixels: i32| pixels * GetDpiForWindow(window).max(96) as i32 / 96;
+        // Nearly every press is turned away here, before anything is asked.
+        if point.x < whole.right - scale(CORNER_WIDTH + 16)
+            || point.y > whole.top + scale(CORNER_HEIGHT + 16)
+        {
+            return None;
+        }
+        // The dock's own windows would answer on this very thread.
+        let mut process = 0;
+        GetWindowThreadProcessId(window, Some(&mut process));
+        if process == GetCurrentProcessId() {
+            return None;
+        }
+        let hwnd = window.0 as isize;
+        let visible = rect_on_screen(hwnd)?;
+        let (left, down) = (visible.right - point.x, point.y - visible.top);
+        if left <= 0 || left > scale(CORNER_WIDTH) || down < 0 || down > scale(CORNER_HEIGHT) {
+            return None;
+        }
+        let minimizable = GetWindowLongW(window, GWL_STYLE) as u32 & WS_MINIMIZEBOX.0 != 0;
+        // The buttons Windows draws: minimize, maximize and close, as wide as
+        // each other. Asking the window is no use there: while its button is
+        // held, Windows 11's Notepad answers "title bar".
+        let mut buttons = RECT::default();
+        let windows_buttons = DwmGetWindowAttribute(
+            window,
+            DWMWA_CAPTION_BUTTON_BOUNDS,
+            (&raw mut buttons).cast(),
+            size_of::<RECT>() as u32,
+        )
+        .is_ok()
+            && buttons.right > buttons.left;
+        if windows_buttons && minimizable {
+            let (x, y) = (point.x - whole.left, point.y - whole.top);
+            let third = (buttons.right - buttons.left) / 3;
+            if x >= buttons.left
+                && x < buttons.left + third
+                && y >= buttons.top
+                && y < buttons.bottom
+            {
+                return Some(CornerPress::Minimize(hwnd));
+            }
+        }
+        let position = ((point.y as u32 & 0xFFFF) << 16 | (point.x as u32 & 0xFFFF)) as isize;
+        let mut answer = 0usize;
+        let hit = (SendMessageTimeoutW(
+            window,
+            WM_NCHITTEST,
+            WPARAM(0),
+            LPARAM(position),
+            SMTO_ABORTIFHUNG,
+            30,
+            Some(&mut answer),
+        )
+        .0 != 0)
+            .then_some(answer);
+        // A title bar the app draws itself: its buttons are "client area",
+        // or "title bar" when Windows has no buttons there.
+        let drawn = minimizable
+            && left > scale(DRAWN_TO)
+            && left <= scale(DRAWN_FROM)
+            && down < scale(DRAWN_HEIGHT)
+            && (hit == Some(HTCLIENT) || hit == Some(HTCAPTION) && !windows_buttons);
+        Some(if hit == Some(HTMINBUTTON) || drawn {
+            CornerPress::Minimize(hwnd)
+        } else {
+            CornerPress::Other {
+                hwnd,
+                left,
+                down,
+                hit,
+            }
+        })
+    }
+}
+
+/// Whether `hwnd` is still on its way back from being minimized: not yet
+/// restored, or it or one of its child windows has parts it has not painted
+/// yet. Apps built of many child windows (FL Studio has some 150) take a few
+/// hundred milliseconds to paint them all after a restore.
+#[must_use]
+pub fn still_painting(hwnd: isize) -> bool {
+    use windows::Win32::{Graphics::Gdi::GetUpdateRect, UI::WindowsAndMessaging::EnumChildWindows};
+    unsafe extern "system" fn dirty(child: HWND, found: LPARAM) -> BOOL {
+        // SAFETY: `found` points to the flag below, alive during the
+        // enumeration; the queries only read.
+        unsafe {
+            if IsWindowVisible(child).as_bool() && GetUpdateRect(child, None, false).as_bool() {
+                *(found.0 as *mut bool) = true;
+                return false.into();
+            }
+        }
+        true.into()
+    }
+    let window = HWND(hwnd as *mut _);
+    // SAFETY: Read-only queries; the update region of another app's window
+    // can be read, not changed.
+    unsafe {
+        if IsIconic(window).as_bool() || GetUpdateRect(window, None, false).as_bool() {
+            return true;
+        }
+        let mut found = false;
+        let _ = EnumChildWindows(Some(window), Some(dirty), LPARAM(&raw mut found as isize));
+        found
+    }
+}
+
+/// The part of a window that shows on screen now: its frame without the
+/// invisible borders ([`visible_rect`]), or its monitor's work area while it
+/// is maximized, when those borders hang past the work area's edges. This
+/// is what the genie copies and flies, and exactly where DWM draws the
+/// window's live thumbnail: drawn over the whole window, borders included,
+/// the thumbnail came out 14 pixels wider and 7 taller than the window.
+/// `None` while it is minimized.
+#[must_use]
+pub fn rect_on_screen(hwnd: isize) -> Option<RECT> {
+    let (_, maximized) = screen_rect(hwnd)?;
+    if maximized {
+        work_area(HWND(hwnd as *mut _))
+    } else {
+        visible_rect(hwnd)
     }
 }
 
@@ -848,6 +1017,13 @@ pub fn foreground_class() -> String {
     class_name(unsafe { GetForegroundWindow() })
 }
 
+/// The window class of `hwnd`, for the log (it names the toolkit, never
+/// what the window shows).
+#[must_use]
+pub fn window_class(hwnd: isize) -> String {
+    class_name(HWND(hwnd as *mut _))
+}
+
 fn class_name(hwnd: HWND) -> String {
     let mut buffer = [0u16; 128];
     // SAFETY: The buffer remains alive during the call, which returns the number of characters written.
@@ -955,6 +1131,7 @@ mod tests {
                     CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW,
                     SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SetWindowLongW, ShowWindow,
                     UnregisterClassW, WM_NCCALCSIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW, WS_POPUP,
+                    WS_THICKFRAME,
                 },
             },
             core::w,

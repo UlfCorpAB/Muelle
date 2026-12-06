@@ -4,16 +4,16 @@
 //! it as its own dock icon would; dragging one away takes it out of the
 //! group, and the dock carries on with the drag (see `App::start_group_drag`).
 
-use std::time::Instant;
-
 use anyhow::Result;
 use muelle_core::frame::DockEdge;
 use muelle_shell::{system::animations_enabled, tracker};
 use windows::{
+    Foundation::TimeSpan,
     UI::{
         Color,
         Composition::{
-            CompositionSurfaceBrush, ContainerVisual, Desktop::DesktopWindowTarget, SpriteVisual,
+            AnimationDelayBehavior, CompositionSurfaceBrush, Compositor, ContainerVisual,
+            Desktop::DesktopWindowTarget, SpriteVisual,
         },
     },
     Win32::{
@@ -40,7 +40,7 @@ use windows::{
             },
         },
     },
-    core::{BOOL, Interface, w},
+    core::{BOOL, Interface, h, w},
 };
 use windows_numerics::{Vector2, Vector3};
 
@@ -313,6 +313,12 @@ fn contains(rect: RECT, point: POINT) -> bool {
     point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
 }
 
+fn seconds(seconds: f32) -> TimeSpan {
+    TimeSpan {
+        Duration: (seconds * 10_000_000.0).round() as i64,
+    }
+}
+
 fn v2(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
@@ -352,7 +358,6 @@ pub struct GroupView {
     edge: DockEdge,
     scale: f32,
     theme: Theme,
-    opened: Instant,
     animated: bool,
     /// The app pressed, and where the pointer was on screen.
     pressed: Option<(usize, POINT)>,
@@ -432,7 +437,6 @@ impl GroupView {
             edge: place.edge,
             scale: place.scale,
             theme: place.theme,
-            opened: Instant::now(),
             drawn: None,
             animated: animations_enabled(),
             pressed: None,
@@ -458,6 +462,7 @@ impl GroupView {
                 .CreateDesktopWindowTarget(hwnd, true)?
         });
         view.build(gfx, items, place.theme)?;
+        view.unfold(&gfx.compositor)?;
         let bounds = view.layout.bounds;
         // SAFETY: Shows our window without taking the focus from the app in front.
         unsafe {
@@ -635,50 +640,34 @@ impl GroupView {
         Ok(())
     }
 
-    /// Moves the apps along their opening animation and lights the one
-    /// under the pointer.
-    pub fn update(&mut self) -> Result<()> {
-        let elapsed = self.opened.elapsed().as_secs_f32();
-        let hovered = self.hit(self.local_cursor()?);
-        let lit = self.pressed.map(|(index, _)| index).or(hovered);
+    /// Puts the apps where they unfold to. With animations on, the compositor
+    /// carries each there at the display's own frame rate, the last one
+    /// setting off last, with nothing for the dock to do meanwhile; a timer
+    /// stepping them was held to 64 updates a second at best.
+    fn unfold(&self, c: &Compositor) -> Result<()> {
         let start = (
             ((self.anchor.left + self.anchor.right) / 2 - self.layout.bounds.left) as f32,
             (self.anchor.top - self.layout.bounds.top) as f32,
         );
-        // The last app starts unfolding last; the panel fades in with the first.
-        let last_start = self.visuals.len().saturating_sub(1) as f32 * STAGGER_SECONDS;
-        let moving = self.animated && elapsed < last_start + OPEN_SECONDS;
-        if moving || self.drawn != Some(lit) {
-            self.draw(elapsed, start, lit)?;
-        }
-        self.drawn = (!moving).then_some(lit);
-        // Quick while unfolding; then just often enough to follow the pointer.
-        // SAFETY: Our own timer; setting it again replaces it.
-        unsafe {
-            SetTimer(
-                Some(self.hwnd),
-                TIMER,
-                if moving || self.pressed.is_some() {
-                    16
-                } else {
-                    50
-                },
-                None,
-            )
+        // Ease-out cubic: quick to leave, settling softly.
+        let ease = c.CreateCubicBezierEasingFunction(v2(0.215, 0.61), v2(0.355, 1.0))?;
+        let fade_in = |delay: f32| -> Result<_> {
+            let show = c.CreateScalarKeyFrameAnimation()?;
+            show.SetDuration(seconds(OPEN_SECONDS))?;
+            show.SetDelayTime(seconds(delay))?;
+            show.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+            show.InsertKeyFrame(0.0, 0.0)?;
+            show.InsertKeyFrameWithEasingFunction(1.0, 1.0, &ease)?;
+            Ok(show)
         };
-        Ok(())
-    }
-
-    fn draw(&self, elapsed: f32, start: (f32, f32), lit: Option<usize>) -> Result<()> {
         for (index, (visual, icon)) in self.visuals.iter().zip(&self.layout.icons).enumerate() {
-            let progress = if self.animated {
-                ((elapsed - index as f32 * STAGGER_SECONDS) / OPEN_SECONDS).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-            let eased = 1.0 - (1.0 - progress).powi(3);
             let side = (icon.right - icon.left) as f32;
             let (left, top) = (icon.left as f32, icon.top as f32);
+            visual.root.SetOffset(v3(left, top))?;
+            visual.root.SetOpacity(1.0)?;
+            if !self.animated {
+                continue;
+            }
             // The fan comes out of the group's icon; the grid comes a little
             // way out of the dock.
             let rise = 24.0 * self.scale;
@@ -691,23 +680,51 @@ impl GroupView {
                     DockEdge::Right => (left + rise, top),
                 }
             };
-            visual.root.SetOffset(v3(
-                from_x + (left - from_x) * eased,
-                from_y + (top - from_y) * eased,
-            ))?;
-            visual.root.SetOpacity(eased)?;
+            let delay = index as f32 * STAGGER_SECONDS;
+            let slide = c.CreateVector3KeyFrameAnimation()?;
+            slide.SetDuration(seconds(OPEN_SECONDS))?;
+            slide.SetDelayTime(seconds(delay))?;
+            slide.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+            slide.InsertKeyFrame(0.0, v3(from_x, from_y))?;
+            slide.InsertKeyFrameWithEasingFunction(1.0, v3(left, top), &ease)?;
+            visual.root.StartAnimation(h!("Offset"), &slide)?;
             visual
-                .highlight
-                .SetOpacity(if lit == Some(index) { 1.0 } else { 0.0 })?;
+                .root
+                .StartAnimation(h!("Opacity"), &fade_in(delay)?)?;
         }
+        // The panel fades in with the first app.
         if let Some(panel) = &self.panel {
-            let progress = if self.animated {
-                (elapsed / OPEN_SECONDS).min(1.0)
-            } else {
-                1.0
-            };
-            panel.SetOpacity(1.0 - (1.0 - progress).powi(3))?;
+            panel.SetOpacity(1.0)?;
+            if self.animated {
+                panel.StartAnimation(h!("Opacity"), &fade_in(0.0)?)?;
+            }
         }
+        Ok(())
+    }
+
+    /// Lights the app under the pointer, or the one pressed.
+    pub fn update(&mut self) -> Result<()> {
+        let hovered = self.hit(self.local_cursor()?);
+        let lit = self.pressed.map(|(index, _)| index).or(hovered);
+        if self.drawn != Some(lit) {
+            for (index, visual) in self.visuals.iter().enumerate() {
+                visual
+                    .highlight
+                    .SetOpacity(if lit == Some(index) { 1.0 } else { 0.0 })?;
+            }
+            self.drawn = Some(lit);
+        }
+        // Quick while an app is held; otherwise just often enough to follow
+        // the pointer.
+        // SAFETY: Our own timer; setting it again replaces it.
+        unsafe {
+            SetTimer(
+                Some(self.hwnd),
+                TIMER,
+                if self.pressed.is_some() { 16 } else { 50 },
+                None,
+            )
+        };
         Ok(())
     }
 

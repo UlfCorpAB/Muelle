@@ -45,6 +45,7 @@ pub(super) const TEXT: Strings = Strings {
     remove_from_dock: "إزالة من Dock",
     change_icon: "تغيير الأيقونة…",
     restore_icon: "استعادة الأيقونة الأصلية",
+    move_to_this_screen: "نقل النافذة إلى هذه الشاشة",
     icon_pictures: "الصور والأيقونات",
     all_files: "كل الملفات",
     icon_unreadable: "لم يجد Muelle أيقونة في هذا الملف. اختر صورة (.png أو .jpg) أو أيقونة (.ico) أو برنامجًا (.exe أو .dll).",

@@ -61,6 +61,9 @@ pub struct Strings {
     pub remove_from_dock: &'static str,
     pub change_icon: &'static str,
     pub restore_icon: &'static str,
+    /// In a window preview's menu: moves the window to the display the
+    /// preview is on.
+    pub move_to_this_screen: &'static str,
     /// The icon dialog's file types: pictures and icon files, and every file.
     pub icon_pictures: &'static str,
     pub all_files: &'static str,

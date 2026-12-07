@@ -8,11 +8,16 @@ use windows::Win32::{
 };
 
 use crate::{
+    menu::{self, MenuItem},
     multi_window_view::{self, MultiWindowView},
     scene::Theme,
+    strings::text,
 };
 
-use super::{App, HIDE_DELAY_MS, HIDE_TIMER, PREVIEW_DWELL_MS, PREVIEW_TIMER, Role, window_of};
+use super::{
+    App, CMD_MOVE_TO_SCREEN, HIDE_DELAY_MS, HIDE_TIMER, MenuRequest, MenuTarget, Outside,
+    PREVIEW_DWELL_MS, PREVIEW_TIMER, Role, Stage, window_of,
+};
 
 impl App {
     pub(super) fn preview_target(&self) -> Option<(&str, usize)> {
@@ -138,6 +143,39 @@ impl App {
         // The view owns its animation and dismissal timer while it is open.
         self.render()?;
         Ok(())
+    }
+
+    /// Right-click on a window's preview: its menu, at the pointer, opening
+    /// away from the dock. The previews close first, as for the dock's own
+    /// menus; a right-click off the cards only closes them.
+    pub(super) fn preview_menu(&mut self) -> Result<Option<Outside>> {
+        let Some(view) = &self.preview else {
+            return Ok(None);
+        };
+        let hwnd = view.window_at_cursor()?;
+        let mut at = POINT::default();
+        // SAFETY: Valid output buffer for a read-only query.
+        unsafe { GetCursorPos(&mut at)? };
+        self.close_preview();
+        self.render()?;
+        let Some(hwnd) = hwnd else {
+            return Ok(None);
+        };
+        let placement = self
+            .stage
+            .as_ref()
+            .map_or(menu::Placement::Above, Stage::menu_placement);
+        Ok(Some(Outside::Menu(MenuRequest {
+            gfx: self.gfx.clone(),
+            target: MenuTarget::Preview { hwnd, at },
+            items: vec![MenuItem::action(
+                CMD_MOVE_TO_SCREEN,
+                text().move_to_this_screen,
+            )],
+            anchor: at,
+            placement,
+            look: crate::appearance::current(),
+        })))
     }
 }
 

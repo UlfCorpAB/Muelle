@@ -7,7 +7,7 @@ use muelle_core::{layout::Rect, magnify::magnify};
 use muelle_shell::{
     custom_icons::{self, Chosen},
     end_task::PreparedEndTask,
-    jumplist, launcher, pins, tracker,
+    jumplist, launcher, pins, tracker, window_move,
 };
 use windows::Win32::Foundation::{HWND, POINT};
 
@@ -20,11 +20,11 @@ use crate::{
 
 use super::{
     App, CMD_CHANGE_ICON, CMD_CLOSE_WINDOW, CMD_EMPTY_BIN, CMD_END_TASK, CMD_FORGET_RECENT,
-    CMD_HIDE_FIXED, CMD_JUMP, CMD_OPEN, CMD_QUIT_APP, CMD_QUIT_DOCK, CMD_REMOVE_FOLDER,
-    CMD_RESTORE_ICON, CMD_REVEAL, CMD_RUN_AS_ADMIN, CMD_SETTINGS, CMD_SHOW_DESKTOP,
-    CMD_TASK_MANAGER, CMD_TASKBAR_SETTINGS, CMD_TOGGLE_HIDING, CMD_TOGGLE_PIN, CMD_UNGROUP,
-    CMD_WINDOW, MAIN_WINDOW, MENU_TITLE_CHARS, MENU_WINDOWS, MenuRequest, MenuTarget, Outside,
-    Role, Stage,
+    CMD_HIDE_FIXED, CMD_JUMP, CMD_MOVE_TO_SCREEN, CMD_OPEN, CMD_QUIT_APP, CMD_QUIT_DOCK,
+    CMD_REMOVE_FOLDER, CMD_RESTORE_ICON, CMD_REVEAL, CMD_RUN_AS_ADMIN, CMD_SETTINGS,
+    CMD_SHOW_DESKTOP, CMD_TASK_MANAGER, CMD_TASKBAR_SETTINGS, CMD_TOGGLE_HIDING, CMD_TOGGLE_PIN,
+    CMD_UNGROUP, CMD_WINDOW, MAIN_WINDOW, MENU_TITLE_CHARS, MENU_WINDOWS, MenuRequest, MenuTarget,
+    Outside, Role, Stage,
     events::menu_bar_refresh,
     lifecycle::{main_window, request_quit},
     preferences::{
@@ -181,6 +181,19 @@ pub(super) fn run_outside(outside: Outside) {
                     app.change_icon(&id, &icon);
                     Ok(())
                 }),
+            }
+        }
+        Outside::MoveToScreen { hwnd, at } => {
+            // Moving waits for the window's app to answer: never on the UI
+            // thread, where a hung app would freeze the dock.
+            let started = thread::Builder::new()
+                .name("muelle-move-window".into())
+                .spawn(move || match window_move::to_screen_at(hwnd, at) {
+                    Ok(()) => launcher::activate(&[hwnd]),
+                    Err(error) => muelle_shell::log::line(&format!("mover ventana: {error}")),
+                });
+            if let Err(error) = started {
+                muelle_shell::log::line(&format!("mover ventana: {error}"));
             }
         }
         Outside::FolderMenu {
@@ -513,6 +526,13 @@ impl App {
     ) -> Result<Option<Outside>> {
         if matches!(&target, MenuTarget::Weather) {
             return self.weather_command(command);
+        }
+        if let MenuTarget::Preview { hwnd, at } = target {
+            // Resolve against the current tracker snapshot: the window may
+            // have closed while the menu was open.
+            let open = self.windows.iter().any(|window| window.hwnd == hwnd);
+            return Ok((command == CMD_MOVE_TO_SCREEN && open)
+                .then_some(Outside::MoveToScreen { hwnd, at }));
         }
         let MenuTarget::Entry {
             id,

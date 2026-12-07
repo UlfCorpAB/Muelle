@@ -462,11 +462,9 @@ pub fn multi_window_view_scroll(previous: bool) {
     });
 }
 
-pub fn multi_window_view_dismiss() {
-    with_app("cerrar vistas", |app| {
-        app.close_preview();
-        app.render()
-    });
+/// Right-click on a preview: its window's menu; elsewhere, close them.
+pub fn multi_window_view_menu() {
+    with_app_then("menú de una vista", App::preview_menu);
 }
 
 pub fn group_view_tick() {

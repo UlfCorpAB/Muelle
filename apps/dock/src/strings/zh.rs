@@ -45,6 +45,7 @@ pub(super) const TEXT: Strings = Strings {
     remove_from_dock: "从程序坞中移除",
     change_icon: "更改图标…",
     restore_icon: "恢复原始图标",
+    move_to_this_screen: "将窗口移到此屏幕",
     icon_pictures: "图片和图标",
     all_files: "所有文件",
     icon_unreadable: "Muelle 在该文件中找不到图标。请选择图片（.png 或 .jpg）、图标（.ico）或程序（.exe 或 .dll）。",

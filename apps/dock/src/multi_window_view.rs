@@ -709,6 +709,11 @@ impl MultiWindowView {
     }
 
     pub fn middle_click(&mut self) -> Result<Option<isize>> {
+        self.window_at_cursor()
+    }
+
+    /// The window whose card is under the pointer.
+    pub fn window_at_cursor(&self) -> Result<Option<isize>> {
         let point = self.local_cursor()?;
         let hit = self.layout.hit(point);
         Ok(hit.and_then(|index| self.windows.get(self.page + index).copied()))
@@ -794,7 +799,7 @@ unsafe extern "system" fn multi_window_view_proc(
         WM_LBUTTONDOWN => app::multi_window_view_press(),
         WM_LBUTTONUP => app::multi_window_view_release(),
         WM_MBUTTONUP => app::multi_window_view_middle_click(),
-        WM_RBUTTONUP => app::multi_window_view_dismiss(),
+        WM_RBUTTONUP => app::multi_window_view_menu(),
         WM_MOUSEWHEEL => app::multi_window_view_scroll(((w.0 >> 16) as i16) > 0),
         _ => return unsafe { DefWindowProcW(hwnd, msg, w, l) },
     }

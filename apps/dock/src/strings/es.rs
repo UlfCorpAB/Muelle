@@ -53,6 +53,7 @@ pub(super) const TEXT: Strings = Strings {
     remove_from_dock: "&Quitar del Dock",
     change_icon: "Cambiar &icono…",
     restore_icon: "Restaurar icono &original",
+    move_to_this_screen: "&Mover ventana a esta pantalla",
     icon_pictures: "Imágenes e iconos",
     all_files: "Todos los archivos",
     icon_unreadable: "Muelle no encontró un icono en ese archivo. Elige una imagen (.png o .jpg), un icono (.ico) o un programa (.exe o .dll).",

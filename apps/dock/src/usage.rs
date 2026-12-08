@@ -532,10 +532,21 @@ impl Drop for Monitor {
     }
 }
 
-fn merge(previous: &mut ProviderUsage, fetched: ProviderUsage) {
+fn merge(previous: &mut ProviderUsage, mut fetched: ProviderUsage) {
     if fetched.state == State::Unavailable && !previous.windows.is_empty() {
         previous.state = State::Unavailable;
     } else {
+        // Some sources (the desktop app's notes) give no reset time: keep a
+        // known one that is still ahead, since the window has not reset yet.
+        let now = Utc::now();
+        for window in fetched.windows.iter_mut().filter(|w| w.resets_at.is_none()) {
+            window.resets_at = previous
+                .windows
+                .iter()
+                .find(|old| old.minutes == window.minutes && old.label == window.label)
+                .and_then(|old| old.resets_at)
+                .filter(|time| *time > now);
+        }
         *previous = fetched;
     }
 }
@@ -597,10 +608,83 @@ fn home() -> Option<PathBuf> {
 fn fetch_claude(client: &Client) -> ProviderUsage {
     let config = env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
     let home = home();
-    let Some(path) = auth::claude_path(config.as_deref(), home.as_deref()) else {
-        return unavailable();
+    let api = match auth::claude_path(config.as_deref(), home.as_deref()) {
+        Some(path) => fetch_claude_at(client, &path, "https://api.anthropic.com/api/oauth/usage"),
+        None => unavailable(),
     };
-    fetch_claude_at(client, &path, "https://api.anthropic.com/api/oauth/usage")
+    if api.state == State::Ready {
+        return api;
+    }
+    // Claude Code's token only stays fresh while the CLI runs. The desktop app
+    // keeps its own sign-in and notes the plan's usage on disk as it goes.
+    desktop_claude_roots()
+        .iter()
+        .filter_map(|root| desktop_claude_sample(&root.join("plan-usage-history.json")))
+        .max_by_key(|(at, _)| *at)
+        .filter(|(at, _)| {
+            SystemTime::now()
+                .duration_since(*at)
+                .is_ok_and(|age| age <= DESKTOP_SAMPLE_MAX_AGE)
+        })
+        .map(|(at, windows)| ProviderUsage {
+            state: State::Ready,
+            windows,
+            fetched_at: Some(at),
+        })
+        .unwrap_or(api)
+}
+
+/// The desktop app writes a sample every 15 minutes while it runs.
+const DESKTOP_SAMPLE_MAX_AGE: Duration = Duration::from_secs(40 * 60);
+
+fn desktop_claude_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    // Store (MSIX) installs: %LOCALAPPDATA%\Claude-Data\<package>.
+    if let Some(local) = env::var_os("LOCALAPPDATA")
+        && let Ok(entries) = fs::read_dir(PathBuf::from(local).join("Claude-Data"))
+    {
+        roots.extend(
+            entries
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|entry| entry.path()),
+        );
+    }
+    if let Some(roaming) = env::var_os("APPDATA") {
+        roots.push(PathBuf::from(roaming).join("Claude"));
+    }
+    roots
+}
+
+fn desktop_claude_sample(path: &Path) -> Option<(SystemTime, Vec<Window>)> {
+    let file = fs::File::open(path).ok()?;
+    let value: Value = serde_json::from_reader(file.take(1024 * 1024)).ok()?;
+    parse_desktop_claude(&value)
+}
+
+/// Newest sample of the desktop app's `plan-usage-history.json`:
+/// `{"samples": [{"t": <ms>, "u": {"fh": <5 h %>, "sd": <7 d %>}}]}`.
+fn parse_desktop_claude(value: &Value) -> Option<(SystemTime, Vec<Window>)> {
+    let sample = value
+        .get("samples")?
+        .as_array()?
+        .iter()
+        .filter(|sample| sample.get("u").is_some())
+        .max_by_key(|sample| sample.get("t").and_then(Value::as_u64).unwrap_or(0))?;
+    let at = UNIX_EPOCH + Duration::from_millis(sample.get("t")?.as_u64()?);
+    let used = sample.get("u")?;
+    let windows: Vec<Window> = [("fh", 300), ("sd", 10_080)]
+        .into_iter()
+        .filter_map(|(key, minutes)| {
+            Some(Window {
+                label: None,
+                minutes,
+                used_percent: percent(used.get(key)?)?,
+                resets_at: None,
+            })
+        })
+        .collect();
+    (!windows.is_empty()).then_some((at, windows))
 }
 
 fn fetch_claude_at(client: &Client, path: &Path, endpoint: &str) -> ProviderUsage {
@@ -620,6 +704,14 @@ fn fetch_claude_at(client: &Client, path: &Path, endpoint: &str) -> ProviderUsag
     else {
         return sign_in();
     };
+    // Only the CLI refreshes its token; asking with an expired one just earns a 401.
+    let expired = credentials
+        .pointer("/claudeAiOauth/expiresAt")
+        .and_then(Value::as_u64)
+        .is_some_and(|ms| UNIX_EPOCH + Duration::from_millis(ms) <= SystemTime::now());
+    if expired {
+        return sign_in();
+    }
     let Ok(response) = client
         .get(endpoint)
         .bearer_auth(token)
@@ -1564,6 +1656,43 @@ mod tests {
         assert_eq!(previous.fetched_at, fetched_at);
         merge(&mut previous, sign_in());
         assert!(previous.windows.is_empty());
+    }
+
+    #[test]
+    fn desktop_claude_notes_give_the_newest_sample() -> anyhow::Result<()> {
+        let value = json!({"version": 2, "samples": [
+            {"t": 2_000, "org": "a", "u": {"fh": 10, "sd": 61}},
+            {"t": 1_000, "org": "a", "u": {"fh": 99, "sd": 99}},
+            {"t": 3_000, "org": "a"},
+        ]});
+        let (at, windows) =
+            parse_desktop_claude(&value).ok_or_else(|| anyhow::anyhow!("no sample"))?;
+        assert_eq!(at, UNIX_EPOCH + Duration::from_secs(2));
+        assert_eq!(windows.len(), 2);
+        assert_eq!((windows[0].minutes, windows[0].used_percent), (300, 10));
+        assert_eq!((windows[1].minutes, windows[1].used_percent), (10_080, 61));
+        assert!(parse_desktop_claude(&json!({"samples": []})).is_none());
+        assert!(parse_desktop_claude(&json!({"samples": [{"t": 1, "u": {}}]})).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_source_without_reset_times_keeps_the_known_future_one() {
+        let ahead = Utc::now() + chrono::Duration::hours(2);
+        let window = |percent, resets_at| Window {
+            label: None,
+            minutes: 300,
+            used_percent: percent,
+            resets_at,
+        };
+        let mut previous = ready(vec![window(20, Some(ahead))]);
+        merge(&mut previous, ready(vec![window(30, None)]));
+        assert_eq!(previous.windows[0].used_percent, 30);
+        assert_eq!(previous.windows[0].resets_at, Some(ahead));
+        let past = Utc::now() - chrono::Duration::hours(1);
+        let mut previous = ready(vec![window(80, Some(past))]);
+        merge(&mut previous, ready(vec![window(5, None)]));
+        assert_eq!(previous.windows[0].resets_at, None);
     }
 
     #[test]

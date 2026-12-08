@@ -188,6 +188,15 @@ cd apps\settings; pnpm test; pnpm build
     - A restore's last frame stays up until the window has restored and painted
       (`tracker::still_painting`, up to `SETTLE_LIMIT`): FL Studio needs ~340 ms.
 
+11. **Claude usage from the desktop app** (`apps/dock/src/usage.rs`, `fetch_claude`): the CLI's
+    token in `~/.claude/.credentials.json` only stays fresh while the CLI runs, so with only the
+    desktop app open the API gave 401s. Now an expired token is not even sent, and the dock
+    falls back to the desktop app's own notes: `plan-usage-history.json` in
+    `%LOCALAPPDATA%\Claude-Data\<package>\` (Store install) or `%APPDATA%\Claude\`, samples
+    `{t, u: {fh, sd}}` (5 h and 7 d %) written every 15 min while it runs; used if under 40 min
+    old. They carry no reset time, so `merge` keeps a known one still ahead. "Not updated"
+    now shows after 20 min instead of 5.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

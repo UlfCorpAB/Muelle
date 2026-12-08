@@ -134,6 +134,18 @@ fn claude_forbidden_quota_is_not_a_logged_out_session() -> anyhow::Result<()> {
 }
 
 #[test]
+fn claude_expired_token_is_not_sent() -> anyhow::Result<()> {
+    let auth = Credentials::new(&serde_json::json!({"claudeAiOauth": {
+        "accessToken": "fixture", "expiresAt": Utc::now().timestamp_millis() - 60_000
+    }}))?;
+    let server = Server::new(vec![(200, serde_json::json!({}))])?;
+    let usage = fetch_claude_at(&client()?, &auth.0, &server.endpoint);
+    assert!(usage.state == State::SignIn);
+    assert!(server.requests()?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn gemini_does_not_discard_a_token_with_thirty_seconds_remaining() -> anyhow::Result<()> {
     let auth = Credentials::new(&serde_json::json!({
         "access_token": "fixture", "expiry_date": Utc::now().timestamp_millis() + 30_000

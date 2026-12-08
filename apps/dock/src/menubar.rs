@@ -1499,7 +1499,7 @@ fn draw_usage_row(
             )?;
         }
         if usage.state == State::Unavailable
-            || usage.age_minutes().is_some_and(|minutes| minutes > 5)
+            || usage.age_minutes().is_some_and(|minutes| minutes > 20)
         {
             add_panel_text(
                 gfx,

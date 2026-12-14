@@ -197,6 +197,21 @@ cd apps\settings; pnpm test; pnpm build
     old. They carry no reset time, so `merge` keeps a known one still ahead. "Not updated"
     now shows after 20 min instead of 5.
 
+12. **Move Window to This Screen** (right-click a window preview; approved 2026-12-07):
+    `App::preview_menu` (`app/previews.rs`, `MenuTarget::Preview`, `CMD_MOVE_TO_SCREEN`)
+    → `Outside::MoveToScreen` → `crates/muelle-shell/src/window_move.rs` on its own thread
+    (it waits for the window's app; a hung one is left alone), then `launcher::activate`.
+    - The window goes to the display under the pointer, centred in its work area: the same
+      size to the eye (scaled by the DPI ratio), clamped to the work area, what shows of it
+      centred (invisible borders measured on each pass). Up to 4 passes, because an app that
+      changes DPI resizes itself after the first move; one that keeps its own size is
+      centred as it is.
+    - Maximized: `SetWindowPlacement` maximized with its restore rect on the new display;
+      if Windows leaves it where it was, it is restored onto the display and maximized there.
+      Minimized: restored straight onto the display. Failures log "mover ventana".
+    - Window placements count from each display's work-area corner (as PowerToys
+      FancyZones found), not the primary display's.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

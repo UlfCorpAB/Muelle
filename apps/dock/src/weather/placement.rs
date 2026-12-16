@@ -39,6 +39,8 @@ pub fn place(
         return None;
     }
     let padding = (layout.height - icon) / 2.0;
+    // The Show Desktop button comes after it, at the very end of the glass.
+    let right = right - layout.end_button;
     let rect = frame.rect(Rect {
         x: right - padding - length(icon, frame.edge),
         y: padding,
@@ -84,6 +86,28 @@ mod tests {
             );
             assert_eq!((state.left, state.right), (0.0, dock.width));
         }
+    }
+    #[test]
+    fn the_end_button_comes_after_the_card_and_never_under_it() -> Result<(), &'static str> {
+        let metrics = Metrics::DEFAULT;
+        for edge in [DockEdge::Bottom, DockEdge::Left, DockEdge::Right] {
+            let mut dock = layout(&[ItemKind::Icon; 5], &metrics);
+            reserve(&mut dock, &metrics, edge);
+            let frame = Frame::new(edge, (0.0, 0.0), dock.height);
+            let before =
+                place(frame, &dock, metrics.icon, dock.width, 0.0).ok_or("no card placed")?;
+            dock.add_end_button(24.0);
+            let after =
+                place(frame, &dock, metrics.icon, dock.width, 0.0).ok_or("no card placed")?;
+            assert_eq!(before, after);
+            let end = if edge.is_vertical() {
+                after.bounds.bottom
+            } else {
+                after.bounds.right
+            };
+            assert!(end as f32 + metrics.padding <= dock.width - 24.0 + 0.5);
+        }
+        Ok(())
     }
     #[test]
     fn weather_stays_inside_glass_without_overlapping_magnified_icons() -> Result<(), &'static str>

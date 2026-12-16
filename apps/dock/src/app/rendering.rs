@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use muelle_core::{
     bounce,
     frame::{DockEdge, Frame as DockFrame},
-    layout::{ItemKind, Metrics, layout},
+    layout::{ItemKind, Metrics, end_button_length, layout},
     magnify::{Magnifier, magnify},
 };
 use muelle_shell::{
@@ -16,13 +16,13 @@ use muelle_shell::{
 };
 use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::SetTimer};
 
-use crate::scene::{Drag, Frame, Scene, SceneInput, SlotContent, Theme};
+use crate::scene::{ButtonState, Drag, Frame, Scene, SceneInput, SlotContent, Theme};
 
 use super::{
     App, BADGE_CORNER, BOUNCE_HEIGHT, ENTER_HALO, Entry, FLOAT_MARGIN, LABEL_ROOM, LEAVE_HALO,
     RANGE_IN_ICONS, REORDER_DURATION, REVEAL_STRIP, ReorderMotion, Role, SHADOW_ROOM,
-    SIDE_LABEL_MAX, START_ID, Stage, StageKey, TRIM_DELAY_MS, TRIM_TIMER, place, window_id,
-    window_of,
+    SHOW_DESKTOP_ID, SIDE_LABEL_MAX, START_ID, Stage, StageKey, TRIM_DELAY_MS, TRIM_TIMER, place,
+    window_id, window_of,
 };
 
 /// One geometry source for every edge; the gap is already DPI-scaled by the caller.
@@ -247,6 +247,10 @@ impl App {
             if key.weather {
                 crate::weather::reserve(&mut dock, metrics, edge);
             }
+            // Show Desktop, in the glass's own trailing end: after everything
+            // else, as the corner of the Windows taskbar is.
+            let radius = dock.height * self.config.dock_roundness();
+            dock.add_end_button(end_button_length(dock.height, radius));
             dock
         };
         let mut dock = make_layout(&metrics);
@@ -271,8 +275,9 @@ impl App {
             dock = make_layout(&metrics);
         }
         dock.width = dock.width.round();
+        dock.end_button = dock.end_button.round();
         if !key.weather {
-            dock.elastic_width = dock.width;
+            dock.elastic_width = dock.width - dock.end_button;
         }
         dock.height = dock.height.round();
 
@@ -593,6 +598,20 @@ impl App {
         self.hovered = (self.hovering || self.pointed)
             .then(|| state.icon_at(&stage.layout, self.cursor, stage.gap))
             .flatten();
+        // Only the pointer itself: not a drag, nor the Alt+Tab selection.
+        self.on_button = self.hovering
+            && !self.pointed
+            && !self.menu_open
+            && !self.drag_over
+            && self.drag.is_none()
+            && state.on_end_button(
+                &stage.layout,
+                (self.cursor, self.across),
+                ENTER_HALO * stage.scale,
+            );
+        let held = self.press.as_ref().map(|press| press.id == SHOW_DESKTOP_ID);
+        // Something else pressed and dragged over it would not press it.
+        let button = ButtonState::new(self.on_button && held != Some(false), held == Some(true));
 
         let lift_of = |id: &str| {
             self.bounces.get(id).map_or(0.0, |bounce| {
@@ -664,6 +683,7 @@ impl App {
             lifts: &lifts,
             drag,
             target,
+            button,
             slide,
             snap: at_rest,
         })?;

@@ -155,8 +155,8 @@ impl App {
             from_group: true,
         });
         self.refresh()?;
-        if let Some(along) = self.stage.as_ref().map(|stage| stage.to_dock(point).0) {
-            self.aim(along);
+        if let Some((along, across)) = self.stage.as_ref().map(|stage| stage.to_dock(point)) {
+            self.aim(along, across);
         }
         // SAFETY: Capture keeps mouse input while dragging outside the dock.
         unsafe {

@@ -19,9 +19,23 @@ use windows::Win32::{
 };
 
 fn mount(app: &mut App, edge: DockEdge) -> Result<(POINT, POINT)> {
+    mount_with(app, edge, true, 0.0)
+}
+
+/// An offscreen dock of two apps, with the weather card or an end button:
+/// returns a point on its tail and one on its first icon.
+pub(in crate::app) fn mount_with(
+    app: &mut App,
+    edge: DockEdge,
+    weather: bool,
+    end_button: f32,
+) -> Result<(POINT, POINT)> {
     let metrics = Metrics::DEFAULT;
     let mut layout = layout(&[ItemKind::Icon; 2], &metrics);
-    crate::weather::reserve(&mut layout, &metrics, edge);
+    if weather {
+        crate::weather::reserve(&mut layout, &metrics, edge);
+    }
+    layout.add_end_button(end_button);
     let frame = Frame::new(edge, (-32000.0, -32000.0), layout.height);
     let local = Frame::new(edge, (80.0, 80.0), layout.height);
     let look = Look {
@@ -59,8 +73,12 @@ fn mount(app: &mut App, edge: DockEdge) -> Result<(POINT, POINT)> {
         max_scale: 1.6,
     };
     let state = magnify(&layout, 0.0, 0.0, &magnifier);
-    let weather = crate::weather::place(frame, &layout, metrics.icon, state.right, 0.0)
-        .ok_or_else(|| anyhow::anyhow!("missing weather placement"))?;
+    let weather_place = weather
+        .then(|| {
+            crate::weather::place(frame, &layout, metrics.icon, state.right, 0.0)
+                .ok_or_else(|| anyhow::anyhow!("missing weather placement"))
+        })
+        .transpose()?;
     let along = (layout.elastic_width + layout.width) / 2.0;
     let point = |u, v| {
         let (x, y) = frame.point(u, v);
@@ -88,13 +106,13 @@ fn mount(app: &mut App, edge: DockEdge) -> Result<(POINT, POINT)> {
             density: app.config.dock_density,
             max_scale: 1.6,
             indicators: false,
-            weather: true,
+            weather,
             entries: Vec::new(),
         },
         window_zone: zone,
         scene,
         reorder: None,
-        weather_place: Some(weather),
+        weather_place,
         magnifier,
         icon: metrics.icon,
         gap: metrics.gap,
@@ -108,7 +126,7 @@ fn mount(app: &mut App, edge: DockEdge) -> Result<(POINT, POINT)> {
         layout,
     });
     // No native network subscription or location: this replay only needs input.
-    app.weather.configured = Some((true, app.config.weather_location_mode, None, None));
+    app.weather.configured = Some((weather, app.config.weather_location_mode, None, None));
     Ok((weather_point, icon_point))
 }
 

@@ -323,3 +323,129 @@ fn liquid_glass_has_a_quieter_centre_and_readable_panels_in_both_palettes() {
         assert!(!frosted.lens);
     }
 }
+
+#[test]
+fn the_end_button_shows_on_every_glass_and_answers_the_pointer() {
+    for material in Material::ALL {
+        for light in [false, true] {
+            for glass in [false, true] {
+                for transparency in [0, 50, 100] {
+                    let look = Theme::new(Look {
+                        material,
+                        light,
+                        glass,
+                        transparency,
+                    })
+                    .button;
+                    // Parted from the glass, and faint until it is pointed at.
+                    assert!(look.seam.A >= 40 && look.lip.A > 0);
+                    assert!(look.rest.A > 0 && look.rest.A <= 48);
+                    assert!(look.hover.A >= 24);
+                    // Pale solid glass is shaded: white would not show on it.
+                    if light && (!glass || transparency < 75) {
+                        assert_eq!(look.hover.R, 0);
+                    }
+                    // Held down it is darker than when pointed at.
+                    assert_eq!(look.pressed.R, 0);
+                    assert!(look.hover.R == 255 || look.pressed.A > look.hover.A);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_button_slid_off_while_held_comes_up_and_goes_back_down() {
+    assert_eq!(ButtonState::new(false, false), ButtonState::Idle);
+    assert_eq!(ButtonState::new(true, false), ButtonState::Hovered);
+    assert_eq!(ButtonState::new(true, true), ButtonState::Pressed);
+    assert_eq!(ButtonState::new(false, true), ButtonState::Idle);
+}
+
+#[test]
+#[ignore = "Requires Windows desktop composition; creates no visible window"]
+fn native_end_button_is_the_glass_end_on_every_edge_and_at_every_scale() -> Result<()> {
+    use muelle_core::{
+        layout::{Metrics, end_button_length, layout},
+        magnify::{Magnifier, magnify},
+    };
+    use windows::Win32::System::WinRT::{
+        CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
+        DispatcherQueueOptions,
+    };
+    let _queue = unsafe {
+        CreateDispatcherQueueController(DispatcherQueueOptions {
+            dwSize: size_of::<DispatcherQueueOptions>() as u32,
+            threadType: DQTYPE_THREAD_CURRENT,
+            apartmentType: DQTAT_COM_STA,
+        })?
+    };
+    let gfx = Gfx::new()?;
+    for edge in [DockEdge::Bottom, DockEdge::Left, DockEdge::Right] {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let mut layout = layout(&[ItemKind::Icon; 3], &Metrics::DEFAULT.scaled(scale));
+            let length = end_button_length(layout.height, layout.height * 0.5).round();
+            layout.add_end_button(length);
+            let contents = [SlotContent::default(); 3];
+            let scene = Scene::build(
+                &gfx,
+                &SceneInput {
+                    layout: &layout,
+                    contents: &contents,
+                    theme: Theme::new(Look {
+                        material: Material::Frosted,
+                        light: false,
+                        glass: true,
+                        transparency: 50,
+                    }),
+                    scale,
+                    frame: DockFrame::new(edge, (40.0, 60.0), layout.height),
+                    remove_label: None,
+                },
+            )?;
+            let button = scene
+                .button
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("no button"))?;
+            for (amount, state) in [
+                (0.0, ButtonState::Idle),
+                (1.0, ButtonState::Hovered),
+                (1.0, ButtonState::Pressed),
+            ] {
+                let magnified = magnify(
+                    &layout,
+                    layout.elastic_width,
+                    amount,
+                    &Magnifier {
+                        range: 180.0 * scale,
+                        max_scale: 1.5,
+                    },
+                );
+                scene.apply(&Frame {
+                    state: &magnified,
+                    hovered: None,
+                    lifts: &[0.0; 3],
+                    drag: None,
+                    target: None,
+                    button: state,
+                    slide: 0.0,
+                    snap: amount == 0.0,
+                })?;
+                let glass = scene.outline.Size()?;
+                let (offset, size) = (button.root.Offset()?, button.root.Size()?);
+                // As deep as the glass, and ending where it ends.
+                let (along, depth, across) = if edge.is_vertical() {
+                    assert!((offset.Y + size.Y - glass.Y).abs() < 1e-2);
+                    (size.Y, size.X, offset.X)
+                } else {
+                    assert!((offset.X + size.X - glass.X).abs() < 1e-2);
+                    (size.X, size.Y, offset.Y)
+                };
+                assert!((along - length).abs() < 1e-2, "{edge:?} {scale}");
+                assert!((depth - layout.height).abs() < 1e-2 && across.abs() < 1e-2);
+                assert_eq!(button.shown.get(), Some(state));
+            }
+        }
+    }
+    Ok(())
+}

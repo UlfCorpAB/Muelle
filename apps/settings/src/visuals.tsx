@@ -35,7 +35,8 @@ export function SettingIcon({ name, size = 18 }: { name: keyof typeof PATHS; siz
   return <svg viewBox="0 0 24 24" width={size} height={size} fill={name === "star" ? "#f5c344" : "none"} stroke={name === "star" ? "#d69b16" : "currentColor"} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{PATHS[name]}</svg>;
 }
 
-const MINI_ICONS = <><i /><i /><i /><i /><i /></>;
+/** The apps, and the Show Desktop button that is the dock's own end (`EndButton` in scene.rs). */
+const MINI_ICONS = <><i /><i /><i /><i /><i /><b /></>;
 
 const DENSITY_PREVIEW_SPACING = {
   compact: { gap: 3, padding: 2.25 },
@@ -104,7 +105,8 @@ function ThemeLayer({ glass, dark, transparency, corner, wallpaper, half }: {
   // The mini dock is 15px deep: its corners as the dock's (see `Config::dock_roundness`).
   const radius = `${((Math.min(Math.max(corner, 0), 100) / 200) * 15).toFixed(2)}px`;
   return <span className="theme-layer" data-glass={glass} data-half={half ? "" : undefined}
-    style={{ ...glassStyle(glass, dark, transparency), "--radius": radius } as CSSProperties}>
+    style={{ ...glassStyle(glass, dark, transparency), "--radius": radius,
+      "--seam": `rgba(0, 0, 0, ${dark ? .4 : .18})`, "--lift": dark ? .06 : .16 } as CSSProperties}>
     {wallpaper ? <img className="preview-wallpaper" src={wallpaper} alt="" /> : null}
     <span className="theme-bar"><i /><i /><i /><b /></span>
     <span className="theme-dock">{MINI_ICONS}</span>

@@ -169,11 +169,18 @@ impl App {
         let Some(stage) = &self.stage else {
             return Ok(());
         };
-        let along = stage.to_dock(point).0;
-        self.aim(along);
-        if !self.hovering {
-            self.hovering = true;
+        let (along, across) = stage.to_dock(point);
+        // A press on the Show Desktop button can come before any move.
+        let on_button = self.past_button(along);
+        self.aim(along, across);
+        let entering = !self.hovering;
+        // A drag that came in over the button wakes the wave on leaving it.
+        if !on_button && (entering || self.drag_over) && self.amount.target != 1.0 {
             self.amount.target = 1.0;
+            self.last_frame = Instant::now();
+        }
+        if entering {
+            self.hovering = true;
             self.slide.target = 0.0;
             self.last_frame = Instant::now();
             self.place_windows()?;
@@ -508,12 +515,13 @@ impl App {
     /// Capture can be lost mid-drag (Alt+Tab, a system dialog): keep the order
     /// reached so far.
     pub(super) fn cancel_drag(&mut self) -> Result<()> {
-        self.press = None;
+        let pressed = self.press.take().is_some();
         self.group_was_open = None;
         self.ghost = None;
         self.stop_drag_input();
         let Some(drag) = self.drag.take() else {
-            return Ok(());
+            // The Show Desktop button comes back up.
+            return if pressed { self.render() } else { Ok(()) };
         };
         save_settings(&self.roster, &self.config);
         self.leave_if_outside(drag.point)?;

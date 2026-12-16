@@ -212,6 +212,23 @@ cd apps\settings; pnpm test; pnpm build
     - Window placements count from each display's work-area corner (as PowerToys
       FancyZones found), not the primary display's.
 
+13. **Show Desktop button** (the dock's own trailing end; approved 2026-12-16): a full-depth
+    segment past a straight seam, the bottom end on a side dock. Click = `Outside::ShowDesktop`
+    (Win+D, so a second click brings the windows back). No magnification, label or dragging.
+    - Layout (`crates/muelle-core`): `Layout::end_button`/`add_end_button`, length
+      `end_button_length` (36% of the depth, never less than the corner radius). It lies past
+      `elastic_width`, so the wave is the same with or without it. Hit test
+      `Magnified::end_button`/`on_end_button` (down to the screen edge, 5 px halo).
+    - Drawing (`scene.rs`): `EndButton`, a child of the glass, so the glass's outline cuts its
+      corners at any radius; the rim goes on over it. Looks per theme in `ButtonLook`
+      (`Theme::new`): seam, lip, rest relief, hover, pressed; light glass past 75%
+      transparency lights up instead of shading. Hover/press fade on the compositor
+      (`BUTTON_IN_MS`/`BUTTON_OUT_MS`).
+    - Input (`app/input.rs`): `App::on_button`, `past_button`; `aim` clamps the wave to the
+      icons' end, and the button keeps the magnification as it finds it, so it never moves
+      from under the pointer. A press holds `SHOW_DESKTOP_ID`; sliding off lets it back up.
+    - Settings previews: the `<b />` in `MINI_ICONS` (`visuals.tsx`) and its CSS.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

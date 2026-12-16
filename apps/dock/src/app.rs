@@ -296,6 +296,9 @@ const MERGE_SIDE: f32 = 0.25;
 const GROUP_LABEL_CHARS: usize = 48;
 
 const START_ID: &str = "muelle:start";
+/// What a press on the Show Desktop button holds (see `Layout::end_button`):
+/// it has no entry, since it is part of the glass and not an icon.
+const SHOW_DESKTOP_ID: &str = "muelle:show-desktop";
 const WINDOW_ID_PREFIX: &str = "muelle:window:";
 const WINDOW_TITLE_CHARS: usize = 40;
 /// Fraction of a thumbnail slot covered by the app badge (see `scene`).
@@ -855,6 +858,10 @@ pub(crate) struct App {
     /// Horizontal cursor position relative to the resting dock: where the
     /// pointer is, for hit testing.
     cursor: f32,
+    /// The same across the dock: negative away from the screen edge.
+    across: f32,
+    /// The pointer is on the Show Desktop button.
+    on_button: bool,
     /// Center of the magnification wave: eases toward `cursor` (see
     /// `FOCUS_OMEGA`). Everything drawn, and every lookup of where an icon
     /// is drawn, uses this; what the pointer is over uses `cursor`.

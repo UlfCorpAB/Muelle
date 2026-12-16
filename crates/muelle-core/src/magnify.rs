@@ -57,6 +57,28 @@ impl Magnified {
                     && x < rect.x + rect.width + gap / 2.0
             })
     }
+
+    /// Where the button at the glass's trailing end is, if it has one (see
+    /// [`Layout::end_button`]). It moves with that end and keeps its size.
+    #[must_use]
+    pub fn end_button(&self, layout: &Layout) -> Option<Rect> {
+        (layout.end_button > 0.0).then_some(Rect {
+            x: self.right - layout.end_button,
+            y: 0.0,
+            width: layout.end_button,
+            height: layout.height,
+        })
+    }
+
+    /// Whether the point `(along, across)` is on that button. `halo` is how
+    /// far past the glass it still counts; toward the screen edge it always
+    /// does, as for the icons, so the strip under the dock works too.
+    #[must_use]
+    pub fn on_end_button(&self, layout: &Layout, (along, across): (f32, f32), halo: f32) -> bool {
+        self.end_button(layout).is_some_and(|button| {
+            along >= button.x && along < button.x + button.width + halo && across >= -halo
+        })
+    }
 }
 
 /// - `cursor`: horizontal cursor position relative to the resting dock's left edge.
@@ -214,5 +236,71 @@ mod tests {
         let result = magnify(&rest, 0.0, 0.0, &MAGNIFIER);
         let on_line = center(&result.rects[1]);
         assert_eq!(result.icon_at(&rest, on_line, 0.0), None);
+    }
+
+    fn dock_with_button(icons: usize, length: f32) -> Layout {
+        let mut dock = dock(icons);
+        dock.add_end_button(length);
+        dock
+    }
+
+    #[test]
+    fn the_end_button_should_not_change_the_wave_nor_its_own_size() {
+        let (plain, button) = (dock(10), dock_with_button(10, 24.0));
+        for cursor in (0..=button.width as usize).step_by(7) {
+            for amount in [0.0, 0.4, 1.0] {
+                let with = magnify(&button, cursor as f32, amount, &MAGNIFIER);
+                let without = magnify(&plain, cursor as f32, amount, &MAGNIFIER);
+                assert_eq!(with.rects, without.rects);
+                assert_eq!(with.left, without.left);
+                let rect = with.end_button(&button).unwrap_or(Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 0.0,
+                    height: 0.0,
+                });
+                assert_eq!((rect.width, rect.height), (24.0, button.height));
+                // It is the glass's end, right after the icons' part of it.
+                assert!((rect.x - without.right).abs() < 1e-3);
+                assert!((rect.x + rect.width - with.right).abs() < 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn a_dock_without_an_end_button_should_have_none_to_hit() {
+        let rest = dock(4);
+        let result = magnify(&rest, 0.0, 0.0, &MAGNIFIER);
+        assert_eq!(result.end_button(&rest), None);
+        assert!(!result.on_end_button(&rest, (rest.width - 1.0, 10.0), 5.0));
+    }
+
+    #[test]
+    fn the_end_button_should_be_hit_on_its_glass_and_never_with_an_icon() {
+        // Compact, normal and spacious spacing.
+        for (gap, padding) in [(8.0, 6.0), (12.0, 9.0), (16.0, 12.0)] {
+            let metrics = Metrics { gap, padding, ..M };
+            let mut rest = layout(&[ItemKind::Icon; 6], &metrics);
+            rest.add_end_button(24.0);
+            let middle = rest.height / 2.0;
+            for (cursor, amount) in [(0.0, 0.0), (rest.elastic_width, 1.0), (150.0, 0.5)] {
+                let state = magnify(&rest, cursor, amount, &MAGNIFIER);
+                let start = state.right - 24.0;
+                assert!(!state.on_end_button(&rest, (start - 0.5, middle), 5.0));
+                assert!(state.on_end_button(&rest, (start + 0.5, middle), 5.0));
+                assert!(state.on_end_button(&rest, (state.right + 4.0, middle), 5.0));
+                assert!(!state.on_end_button(&rest, (state.right + 6.0, middle), 5.0));
+                // Down to the screen edge, but not up where icons grow.
+                assert!(state.on_end_button(&rest, (start + 12.0, rest.height + 20.0), 5.0));
+                assert!(!state.on_end_button(&rest, (start + 12.0, -6.0), 5.0));
+                for step in 0..60 {
+                    let along = start - 30.0 + step as f32;
+                    assert!(
+                        !(state.on_end_button(&rest, (along, middle), 5.0)
+                            && state.icon_at(&rest, along, gap).is_some())
+                    );
+                }
+            }
+        }
     }
 }

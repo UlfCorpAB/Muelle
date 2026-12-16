@@ -22,7 +22,7 @@ use windows::{
             SpriteVisual, Visual,
         },
     },
-    core::Interface,
+    core::{Interface, h},
 };
 use windows_numerics::{Vector2, Vector3};
 
@@ -65,7 +65,27 @@ pub struct Theme {
     separator: Color,
     shadow: Color,
     indicator: Color,
+    button: ButtonLook,
 }
+
+/// How the button at the dock's trailing end stands out from the glass it is
+/// part of (see `EndButton`).
+#[derive(Clone, Copy, PartialEq)]
+struct ButtonLook {
+    /// The cut that parts it from the rest of the glass, and the light that
+    /// cut catches on the button's side.
+    seam: Color,
+    lip: Color,
+    /// Laid over the glass: at rest (fading toward the screen edge), under
+    /// the pointer, and held down.
+    rest: Color,
+    hover: Color,
+    pressed: Color,
+}
+
+/// Past this transparency, light glass shows more of the desktop than of its
+/// own tint, and is lit up rather than shaded.
+const MOSTLY_CLEAR: u8 = 75;
 
 /// Highlights at opposing edges and a quiet centre approximate curved glass:
 /// light where it enters the glass and where it leaves it, nothing between.
@@ -195,6 +215,19 @@ impl Theme {
             (Material::LiquidGlass, false) => pick(rgba(26, 32, 42, 120), tint),
         };
         let glass_material = matches!(material, Material::Frosted | Material::LiquidGlass);
+        let button = ButtonLook {
+            seam: rgba(0, 0, 0, if light { 46 } else { 102 }),
+            lip: rgba(255, 255, 255, rim[1]),
+            rest: rgba(255, 255, 255, if light { 41 } else { 15 }),
+            // Pale glass has no room left to get paler.
+            hover: match (light, glass && transparency > MOSTLY_CLEAR) {
+                (true, false) => rgba(0, 0, 0, 26),
+                (true, true) => rgba(255, 255, 255, 87),
+                (false, false) => rgba(255, 255, 255, 36),
+                (false, true) => rgba(255, 255, 255, 56),
+            },
+            pressed: rgba(0, 0, 0, if light { 56 } else { 77 }),
+        };
         Self {
             light,
             glass,
@@ -225,6 +258,7 @@ impl Theme {
             } else {
                 rgba(255, 255, 255, 215)
             },
+            button,
         }
     }
 
@@ -472,6 +506,160 @@ impl GlassSurface {
     }
 }
 
+/// What the button at the dock's end is doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonState {
+    #[default]
+    Idle,
+    Hovered,
+    Pressed,
+}
+
+impl ButtonState {
+    /// `over`: the pointer is on it. `held`: it is what was pressed, and the
+    /// button is still down. Sliding off a held button lets it back up, and
+    /// coming back presses it again, as with any button.
+    pub fn new(over: bool, held: bool) -> Self {
+        match (over, held) {
+            (true, true) => Self::Pressed,
+            (true, false) => Self::Hovered,
+            (false, _) => Self::Idle,
+        }
+    }
+}
+
+/// Lighting the button up and letting it go back, in milliseconds: quick to
+/// answer, softer to leave.
+const BUTTON_IN_MS: i64 = 90;
+const BUTTON_OUT_MS: i64 = 220;
+
+/// The button that is the dock's own trailing end. It lives inside the glass,
+/// whose outline cuts it: its outer corners are the dock's, whatever their
+/// radius, on every edge.
+struct EndButton {
+    root: ContainerVisual,
+    hover: ContainerVisual,
+    pressed: SpriteVisual,
+    length: f32,
+    /// What it shows; nothing until it is first drawn, so that a dock rebuilt
+    /// under the pointer does not light it up again.
+    shown: Cell<Option<ButtonState>>,
+}
+
+impl EndButton {
+    fn build(
+        gfx: &Gfx,
+        look: ButtonLook,
+        length: f32,
+        stroke: f32,
+        edge: DockEdge,
+    ) -> Result<Self> {
+        let c = &gfx.compositor;
+        let fill = |brush: &CompositionBrush| -> Result<SpriteVisual> {
+            let fill = c.CreateSpriteVisual()?;
+            fill.SetRelativeSizeAdjustment(v2(1.0, 1.0))?;
+            fill.SetBrush(brush)?;
+            Ok(fill)
+        };
+        // A hairline across the dock's whole depth, `at` from where the
+        // button starts.
+        let across = |at: f32, color: Color| -> Result<SpriteVisual> {
+            let line = c.CreateSpriteVisual()?;
+            line.SetBrush(&c.CreateColorBrushWithColor(color)?)?;
+            if edge.is_vertical() {
+                line.SetRelativeSizeAdjustment(v2(1.0, 0.0))?;
+                line.SetSize(v2(0.0, stroke))?;
+                line.SetOffset(v3(0.0, at))?;
+            } else {
+                line.SetRelativeSizeAdjustment(v2(0.0, 1.0))?;
+                line.SetSize(v2(stroke, 0.0))?;
+                line.SetOffset(v3(at, 0.0))?;
+            }
+            Ok(line)
+        };
+
+        let relief = c.CreateLinearGradientBrush()?;
+        let (start, end) = reflection_axis(edge);
+        relief.SetStartPoint(start)?;
+        relief.SetEndPoint(end)?;
+        let stops = relief.ColorStops()?;
+        let faint = Color {
+            A: look.rest.A / 3,
+            ..look.rest
+        };
+        for (at, color) in [(0.0, look.rest), (1.0, faint)] {
+            stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, color)?)?;
+        }
+
+        // Under the pointer the cut deepens too: that shows over any desktop,
+        // even one as light or as dark as the fill.
+        let hover = c.CreateContainerVisual()?;
+        hover.SetRelativeSizeAdjustment(v2(1.0, 1.0))?;
+        hover
+            .Children()?
+            .InsertAtTop(&fill(&c.CreateColorBrushWithColor(look.hover)?.cast()?)?)?;
+        hover.Children()?.InsertAtTop(&across(0.0, look.seam)?)?;
+        let pressed = fill(&c.CreateColorBrushWithColor(look.pressed)?.cast()?)?;
+        hover.SetOpacity(0.0)?;
+        pressed.SetOpacity(0.0)?;
+
+        let root = c.CreateContainerVisual()?;
+        let layers = root.Children()?;
+        layers.InsertAtTop(&fill(&relief.cast()?)?)?;
+        layers.InsertAtTop(&hover)?;
+        layers.InsertAtTop(&pressed)?;
+        layers.InsertAtTop(&across(0.0, look.seam)?)?;
+        layers.InsertAtTop(&across(stroke, look.lip)?)?;
+        Ok(Self {
+            root,
+            hover,
+            pressed,
+            length,
+            shown: Cell::new(None),
+        })
+    }
+
+    /// Puts it at `rect`, in the glass's own pixels.
+    fn place(&self, rect: Rect) -> Result<()> {
+        self.root.SetOffset(v3(rect.x, rect.y))?;
+        self.root.SetSize(v2(rect.width, rect.height))?;
+        Ok(())
+    }
+
+    /// Fades to `state` on the compositor; nothing to do while it stays.
+    fn show(&self, state: ButtonState) -> Result<()> {
+        let before = self.shown.replace(Some(state));
+        if before == Some(state) {
+            return Ok(());
+        }
+        let opacity = |lit: bool| if lit { 1.0 } else { 0.0 };
+        let layers: [(Visual, f32); 2] = [
+            (self.hover.cast()?, opacity(state == ButtonState::Hovered)),
+            (self.pressed.cast()?, opacity(state == ButtonState::Pressed)),
+        ];
+        let fades = before.is_some() && muelle_shell::system::animations_enabled();
+        for (layer, to) in layers {
+            if fades {
+                let fade = layer.Compositor()?.CreateScalarKeyFrameAnimation()?;
+                let ms = if to > 0.0 {
+                    BUTTON_IN_MS
+                } else {
+                    BUTTON_OUT_MS
+                };
+                fade.SetDuration(windows::Foundation::TimeSpan {
+                    Duration: ms * 10_000,
+                })?;
+                fade.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+                fade.InsertKeyFrame(1.0, to)?;
+                layer.StartAnimation(h!("Opacity"), &fade)?;
+            } else {
+                layer.SetOpacity(to)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Outline of the icon a dragged app would join in a group.
 const MERGE_ACCENT: Color = rgba(80, 150, 255, 230);
 
@@ -715,6 +903,7 @@ mod attention_tests {
             lifts: &[0.0, 0.0],
             drag: None,
             target: None,
+            button: ButtonState::Idle,
             slide: 0.0,
             snap: true,
         })?;
@@ -802,6 +991,7 @@ mod attention_tests {
             lifts: &[0.0, 0.0],
             drag: None,
             target: None,
+            button: ButtonState::Idle,
             slide: 0.0,
             snap: true,
         })?;
@@ -890,6 +1080,7 @@ mod attention_tests {
                         ghost: false,
                     }),
                     target: None,
+                    button: ButtonState::Idle,
                     slide: 0.0,
                     snap: false,
                 })?;
@@ -926,6 +1117,8 @@ pub struct Frame<'a> {
     pub drag: Option<Drag>,
     /// The icon the dragged app would join in a group if released now.
     pub target: Option<usize>,
+    /// The button at the dock's end, if the layout has one.
+    pub button: ButtonState,
     /// How far the whole dock has slid toward the screen edge (auto-hide),
     /// in pixels.
     pub slide: f32,
@@ -963,6 +1156,7 @@ pub struct Scene {
     frames: [Visual; 3],
     outline: CompositionRoundedRectangleGeometry,
     edges: Edges,
+    button: Option<EndButton>,
     content: ContainerVisual,
     /// Frame drawn around the icon a dragged app would join.
     merge: ShapeVisual,
@@ -1039,6 +1233,13 @@ impl Scene {
             rim,
             edges,
         } = GlassSurface::build(gfx, theme, radius, stroke, frame.edge)?;
+        let button = (layout.end_button > 0.0)
+            .then(|| EndButton::build(gfx, theme.button, layout.end_button, stroke, frame.edge))
+            .transpose()?;
+        if let Some(button) = &button {
+            // On top of the glass but under its rim, which goes on around it.
+            glass.Children()?.InsertAtTop(&button.root)?;
+        }
         layers.InsertAtTop(&glass)?;
         layers.InsertAtTop(&rim)?;
 
@@ -1123,6 +1324,7 @@ impl Scene {
             frames: [shadow_host.cast()?, glass.cast()?, rim.cast()?],
             outline,
             edges,
+            button,
             content,
             merge,
             merge_geometry,
@@ -1225,6 +1427,7 @@ impl Scene {
             lifts,
             drag,
             target,
+            button,
             slide,
             snap,
         } = *frame;
@@ -1240,10 +1443,11 @@ impl Scene {
             ))
         }))?;
 
+        let (start, length) = (fit(state.left), fit(state.right - state.left));
         let plate = place(Rect {
-            x: fit(state.left),
+            x: start,
             y: 0.0,
-            width: fit(state.right - state.left),
+            width: length,
             height: self.height,
         });
         let size = v2(plate.width, plate.height);
@@ -1254,6 +1458,21 @@ impl Scene {
         }
         self.outline.SetSize(size)?;
         self.edges.resize(size)?;
+        if let Some(end) = &self.button {
+            let rect = place(Rect {
+                x: start + length - end.length,
+                y: 0.0,
+                width: end.length,
+                height: self.height,
+            });
+            // It sits inside the glass, so in its pixels.
+            end.place(Rect {
+                x: rect.x - plate.x,
+                y: rect.y - plate.y,
+                ..rect
+            })?;
+            end.show(button)?;
+        }
 
         for (index, rect) in state.rects.iter().enumerate() {
             let Rect {

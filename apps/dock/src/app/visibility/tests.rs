@@ -145,6 +145,8 @@ impl Fixture {
             moments: crate::moments::Moments::default(),
             welcome_tries: 0,
             cursor: 0.0,
+            across: 0.0,
+            on_button: false,
             focus: Spring::at(0.0, FOCUS_OMEGA),
             amount: Spring::at(0.0, HOVER_OMEGA),
             last_frame: Instant::now(),

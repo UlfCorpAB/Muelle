@@ -609,4 +609,4 @@ mod accessibility;
 
 #[cfg(test)]
 #[path = "weather/input_tests.rs"]
-mod input_tests;
+pub(super) mod input_tests;

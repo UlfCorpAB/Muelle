@@ -536,6 +536,14 @@ input:focus-visible {
 .preview-dock i:nth-child(3) { background: #a488d5; }
 .preview-dock i:nth-child(4) { background: #70bfa4; }
 .preview-dock i:nth-child(5) { background: #d68093; }
+/* The Show Desktop button: the dock's own end past a cut, as deep as the dock
+   and cut by its outline (see `EndButton` in scene.rs). At the bottom of a side
+   dock. The `b` makes room for it, and its `::after` is drawn over the padding. */
+.preview-dock, .theme-dock { direction: ltr; overflow: hidden; --end: 6px; }
+.preview-dock b, .theme-dock b { flex: none; width: 3px; height: 3px; }
+.preview-dock[data-density="compact"] b { width: 5px; height: 5px; }
+.preview-dock b::after, .theme-dock b::after { content: ""; position: absolute; inset: 0 0 0 auto; width: var(--end); background: color-mix(in srgb, var(--text) 6%, transparent); box-shadow: inset 1px 0 var(--line); }
+.preview-dock[data-position="left"] b::after, .preview-dock[data-position="right"] b::after { inset: auto 0 0; width: auto; height: var(--end); box-shadow: inset 0 1px var(--line); }
 .preview-screen-island { height: 104px; }
 /* The mascot on the rim of a small dock, at the same cell size for both. */
 .preview-screen-mascot { height: 96px; }
@@ -575,6 +583,10 @@ input:focus-visible {
 .theme-layer[data-theme="liquidGlass"][data-dark] { --ink: rgba(255, 255, 255, .92); --bar: rgba(22, 28, 38, .53); --dock: rgba(22, 28, 38, .27); --rim: rgba(255, 255, 255, .86); }
 .theme-layer[data-theme="liquidGlass"] .theme-bar { background: var(--coating), var(--bar); border-bottom: .5px solid var(--rim); }
 .theme-layer[data-theme="liquidGlass"] .theme-dock { background: var(--coating), var(--dock); box-shadow: inset 0 0 0 1px var(--rim), inset 0 5px 6px -5px rgba(255, 255, 255, .6), 0 2px 5px rgba(0, 0, 0, .22); }
+/* As long as the round corners at least (`end_button_length`). */
+.theme-layer .theme-dock { --end: max(5.4px, var(--radius, 4.5px)); }
+.theme-layer .theme-dock b { width: calc(var(--end) - 3px); }
+.theme-layer .theme-dock b::after { background: linear-gradient(180deg, rgba(255, 255, 255, var(--lift)), rgba(255, 255, 255, calc(var(--lift) / 3))); box-shadow: inset .5px 0 var(--seam), inset 1px 0 color-mix(in srgb, var(--rim) 45%, transparent); }
 /* The two glasses as the dock draws them (scene.rs): frosted with a dark
    hairline outside and a light one inside; liquid rounder, lit along its rim
    with a glow inside it. Tints and frost come from `glassStyle`. */
@@ -714,7 +726,8 @@ input:focus-visible {
 
 /* Spacing previews isolate the dock at a larger, consistent icon size. */
 .preview-density { display: grid; place-items: center; width: 100%; height: 72px; }
-.preview-density .preview-dock { --mini-icon: 18px; position: static; border-radius: 9px; }
+.preview-density .preview-dock { --mini-icon: 18px; --end: 9px; position: relative; border-radius: 9px; }
+.preview-density .preview-dock b { width: 5px; }
 .preview-density .preview-dock i { flex: 0 0 var(--mini-icon); border-radius: 4px; }
 
 

@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use anyhow::Result;
-use muelle_core::spring::Spring;
+use muelle_core::{magnify::magnify, spring::Spring};
 use muelle_shell::{pins::app_exists, taskbar, tracker};
 use windows::Win32::{
     Foundation::{HWND, POINT},
@@ -18,7 +18,7 @@ use windows::Win32::{
 
 use super::{
     App, DRAG_POLL_MS, DRAG_TIMER, Entry, FOCUS_OMEGA, HIDE_DELAY_MS, HIDE_TIMER, LEAVE_HALO,
-    LEAVE_RECHECK_MS, LEAVE_TIMER, Outside, Press, Role,
+    LEAVE_RECHECK_MS, LEAVE_TIMER, Outside, Press, Role, SHOW_DESKTOP_ID,
     preferences::{explorer_id, save_settings},
     window_of,
 };
@@ -79,9 +79,9 @@ impl App {
         let Some(stage) = &self.stage else {
             return Ok(());
         };
-        let (along, _) = stage.to_dock(point);
+        let (along, across) = stage.to_dock(point);
         if self.update_drag(point) {
-            self.aim(along);
+            self.aim(along, across);
             return self.drag_to(point);
         }
         let Some(stage) = &self.stage else {
@@ -112,8 +112,18 @@ impl App {
             return self.on_mouse_leave();
         }
 
-        self.aim(along);
-        let amount = if over_weather { 0.0 } else { 1.0 };
+        // The Show Desktop button leaves the wave as it finds it, at rest or
+        // not: starting it there, or letting it go, would move the button
+        // from under the pointer that is about to press it.
+        let on_button = self.past_button(along);
+        self.aim(along, across);
+        let amount = if over_weather {
+            0.0
+        } else if on_button {
+            self.amount.target
+        } else {
+            1.0
+        };
         if !self.hovering || self.amount.target != amount || self.slide.target != 0.0 {
             // Every part of the reveal strip opens the Dock. The weather tail
             // holds it open without magnifying apps; it is not a pointer exit.
@@ -136,13 +146,35 @@ impl App {
         Ok(())
     }
 
+    /// Whether `along` is at or past the Show Desktop button, where it is
+    /// drawn now.
+    pub(super) fn past_button(&self, along: f32) -> bool {
+        self.stage.as_ref().is_some_and(|stage| {
+            magnify(
+                &stage.layout,
+                self.focus.value,
+                self.amount.value,
+                &stage.magnifier,
+            )
+            .end_button(&stage.layout)
+            .is_some_and(|button| along >= button.x)
+        })
+    }
+
     /// The pointer is at `along` on the dock. The magnification eases after
     /// it through a spring, so the icons speed up and slow down with the
     /// hand instead of jumping with each mouse message; the animation loop
     /// then draws it once per display refresh. A dock at rest has nothing
     /// to glide from, so its wave starts right under the pointer.
-    pub(super) fn aim(&mut self, along: f32) {
-        self.cursor = along;
+    ///
+    /// The wave stays with the icons: it goes no further than their end, so
+    /// the Show Desktop button past it neither magnifies nor moves them.
+    pub(super) fn aim(&mut self, along: f32, across: f32) {
+        (self.cursor, self.across) = (along, across);
+        let along = match &self.stage {
+            Some(stage) if stage.layout.end_button > 0.0 => along.min(stage.layout.elastic_width),
+            _ => along,
+        };
         if self.amount.value == 0.0 {
             self.focus = Spring::at(along, FOCUS_OMEGA);
             return;
@@ -259,11 +291,20 @@ impl App {
         let Some(at) = self.pointer_at_click()? else {
             return Ok(());
         };
-        let Some(entry) = self.hovered.and_then(|index| self.entries.get(index)) else {
-            return Ok(());
-        };
-        let draggable = self.is_draggable(entry);
-        self.press = entry.id.clone().map(|id| Press { id, at, draggable });
+        if self.on_button {
+            self.press = Some(Press {
+                id: SHOW_DESKTOP_ID.to_owned(),
+                at,
+                draggable: false,
+            });
+            self.render()?;
+        } else {
+            let Some(entry) = self.hovered.and_then(|index| self.entries.get(index)) else {
+                return Ok(());
+            };
+            let draggable = self.is_draggable(entry);
+            self.press = entry.id.clone().map(|id| Press { id, at, draggable });
+        }
         if self.press.is_some() {
             // Capture is best effort: this non-activating window also polls
             // until release, including when the pointer leaves the dock.
@@ -329,6 +370,9 @@ impl App {
         let group_was_open = self.group_was_open.take();
         if self.pointer_at_click()?.is_none() {
             return Ok(None);
+        }
+        if pressed_id == SHOW_DESKTOP_ID {
+            return Ok(self.on_button.then_some(Outside::ShowDesktop));
         }
         let Some(entry) = self.hovered.and_then(|index| self.entries.get(index)) else {
             return Ok(None);
@@ -490,6 +534,111 @@ mod activation_tests {
             let _ = ShowWindow(target.0, SW_HIDE);
         }
         assert!(!group_is_foreground(&[target.raw()], target.raw()));
+        Ok(())
+    }
+}
+
+/// The Show Desktop button's pointer path, replayed on an offscreen dock.
+#[cfg(test)]
+mod button_tests {
+    use super::super::{
+        Press, SHOW_DESKTOP_ID,
+        visibility::tests::{Fixture, queue},
+        weather::input_tests::mount_with,
+    };
+    use anyhow::Result;
+    use muelle_core::{frame::DockEdge, spring::Spring};
+    use windows::Win32::Foundation::POINT;
+
+    const LENGTH: f32 = 24.0;
+
+    #[test]
+    #[ignore = "Offscreen pointer replay only; no live Dock, focus or mouse changes"]
+    fn native_button_lights_up_without_waking_or_moving_the_wave_on_every_edge() -> Result<()> {
+        let _queue = queue()?;
+        let mut fixture = Fixture::new()?;
+        let app = &mut fixture.app;
+        for edge in [DockEdge::Bottom, DockEdge::Left, DockEdge::Right] {
+            let (button, icon) = mount_with(app, edge, false, LENGTH)?;
+            app.hovering = false;
+            app.amount = Spring::at(0.0, 24.0);
+
+            // Straight onto it: lit, held open, and the icons stay at rest.
+            app.move_pointer(button)?;
+            assert!(app.hovering && app.on_button, "{edge:?}");
+            assert_eq!(app.amount.target, 0.0);
+            assert!(app.hovered.is_none());
+
+            // Onto the icons: they magnify and it goes dark.
+            app.move_pointer(icon)?;
+            assert!(!app.on_button);
+            assert_eq!(app.amount.target, 1.0);
+
+            // From magnified icons onto it: it stays put, and so do they,
+            // wherever on it the pointer goes.
+            app.amount = Spring::at(1.0, 24.0);
+            let Some(stage) = &app.stage else {
+                anyhow::bail!("no stage");
+            };
+            let (end, frame) = (stage.layout.elastic_width, stage.frame);
+            app.focus = Spring::at(end, 24.0);
+            let spread = stage.magnifier.max_growth();
+            let along = (0..(LENGTH + spread) as usize)
+                .map(|step| end + step as f32)
+                .filter(|&along| app.past_button(along))
+                .take(LENGTH as usize)
+                .collect::<Vec<_>>();
+            assert_eq!(along.len(), LENGTH as usize);
+            for along in along {
+                let (x, y) = frame.point(along, 30.0);
+                app.move_pointer(POINT {
+                    x: x.round() as i32,
+                    y: y.round() as i32,
+                })?;
+                assert!(app.on_button, "{edge:?} at {along}");
+                assert_eq!((app.amount.target, app.focus.target), (1.0, end));
+                assert!(app.hovered.is_none());
+            }
+
+            app.on_mouse_leave()?;
+            assert!(!app.on_button);
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Offscreen pointer replay only; no live Dock, focus or mouse changes"]
+    fn native_button_is_not_pressed_by_a_drag_a_menu_or_a_release_elsewhere() -> Result<()> {
+        let _queue = queue()?;
+        let mut fixture = Fixture::new()?;
+        let app = &mut fixture.app;
+        let (button, icon) = mount_with(app, DockEdge::Bottom, false, LENGTH)?;
+        // Files dragged in over it: it stays dark, and the icons still
+        // magnify once the drag gets to them.
+        app.drag_over = true;
+        app.hover_at(button)?;
+        assert!(app.hovering && !app.on_button);
+        assert_eq!(app.amount.target, 0.0);
+        app.hover_at(icon)?;
+        assert_eq!(app.amount.target, 1.0);
+        app.drag_over = false;
+        app.on_mouse_leave()?;
+        app.amount = Spring::at(0.0, 24.0);
+
+        app.move_pointer(button)?;
+        assert!(app.on_button);
+        app.menu_open = true;
+        app.render()?;
+        assert!(!app.on_button);
+        app.menu_open = false;
+        // The real pointer is nowhere near this offscreen dock.
+        app.press = Some(Press {
+            id: SHOW_DESKTOP_ID.into(),
+            at: button,
+            draggable: false,
+        });
+        assert!(app.on_release()?.is_none());
+        assert!(app.press.is_none() && app.drag.is_none());
         Ok(())
     }
 }

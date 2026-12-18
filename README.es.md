@@ -90,9 +90,9 @@ instaladas → Muelle → Desinstalar; la barra vuelve y no queda nada en marcha
 
 ### Requisitos
 
-- Windows 10 (versión 1903 o posterior) o Windows 11. En Windows 10 el dock y la
-  barra superior son sólidos en lugar de cristal: Windows 10 no ofrece desenfoque
-  de fondo a las apps de escritorio.
+- Windows 10 (versión 1903 o posterior) o Windows 11. El dock y la barra superior
+  son sólidos en lugar de cristal mientras los efectos de transparencia de Windows
+  estén desactivados o el ahorro de energía esté activo.
 - Rust con la toolchain MSVC y las Build Tools de C++ de Visual Studio
 - Node.js y pnpm
 

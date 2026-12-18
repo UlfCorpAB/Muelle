@@ -85,9 +85,9 @@ restored when Muelle exits.
 
 ### Prerequisites
 
-- Windows 10 (version 1903 or later) or Windows 11. On Windows 10 the dock and
-  menu bar are solid instead of glass: Windows 10 has no backdrop blur for
-  desktop apps.
+- Windows 10 (version 1903 or later) or Windows 11. The dock and menu bar are
+  solid instead of glass while Windows' transparency effects are off or energy
+  saver is on.
 - Rust with the MSVC toolchain and Visual Studio C++ Build Tools
 - Node.js and pnpm
 

@@ -229,6 +229,18 @@ cd apps\settings; pnpm test; pnpm build
       from under the pointer. A press holds `SHOW_DESKTOP_ID`; sliding off lets it back up.
     - Settings previews: the `<b />` in `MINI_ICONS` (`visuals.tsx`) and its CSS.
 
+14. **Glass on Windows 10** (the owner's laptop; they saw it working there 2026-12-18):
+    `system::enable_backdrop` (`crates/muelle-shell/src/system.rs`) turns the host backdrop
+    brush on for every window of ours. Windows 11 has `DWMWA_USE_HOSTBACKDROPBRUSH`;
+    Windows 10 gets the undocumented `SetWindowCompositionAttribute` with accent state 5,
+    which paints nothing itself (state 3 blurs the whole window). If Windows refuses it, the
+    dock goes solid as before (`BACKDROP_REFUSED`).
+    - At startup the log says why the dock is glass or solid: the line "cristal: sí/no" with
+      the Windows build, transparency effects, energy saver and whether the call was taken.
+    - Testing a build on another PC: opening a second `muelle.exe` only restarts the dock
+      already running, so `--quit` that one first. Settings opens only from a
+      `muelle-settings.exe` next to the dock's own file.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

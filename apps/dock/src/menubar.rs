@@ -49,7 +49,6 @@ use windows::{
     },
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SYSTEMTIME, WPARAM},
-        Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute},
         System::{
             LibraryLoader::GetModuleHandleW, SystemInformation::GetLocalTime,
             WinRT::Composition::ICompositorDesktopInterop,
@@ -69,7 +68,7 @@ use windows::{
             WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         },
     },
-    core::{BOOL, HSTRING, Interface, h, w},
+    core::{HSTRING, Interface, h, w},
 };
 use windows_numerics::{Vector2, Vector3};
 
@@ -1657,13 +1656,7 @@ impl MenuBar {
                 None,
             )?;
             // Without this, the system backdrop brush appears black.
-            let enable = BOOL::from(true);
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_USE_HOSTBACKDROPBRUSH,
-                (&raw const enable).cast(),
-                size_of::<BOOL>() as u32,
-            );
+            system::enable_backdrop(hwnd.0 as isize);
             hwnd
         };
         let target = unsafe {

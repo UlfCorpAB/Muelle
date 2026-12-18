@@ -1,4 +1,7 @@
-use std::mem::size_of;
+use std::{
+    mem::size_of,
+    sync::atomic::{AtomicBool, Ordering},
+};
 pub mod displays;
 
 use windows::{
@@ -32,18 +35,33 @@ pub fn uses_light_theme() -> bool {
 /// Returns `true` while Windows draws see-through surfaces: "Transparency
 /// effects" is on and energy saver is off (it turns them off). Otherwise the
 /// system backdrop brush stops blurring and shows up black, so glass has to
-/// be drawn solid.
-///
-/// On Windows 10 there is no backdrop brush for desktop windows at all
-/// (`DWMWA_USE_HOSTBACKDROPBRUSH` arrived with Windows 11), so it is always
-/// `false` there.
+/// be drawn solid. Also `false` on a Windows 10 that turned down
+/// `enable_backdrop`.
 #[must_use]
 pub fn transparency_enabled() -> bool {
-    if !is_windows_11() {
+    if BACKDROP_REFUSED.load(Ordering::Relaxed) {
         return false;
     }
     // Missing means never changed, and the default is on.
     !energy_saver_on() && personalize(w!("EnableTransparency")) != Some(0)
+}
+
+/// Everything `transparency_enabled` goes by, for the log: a solid dock on
+/// someone else's computer is otherwise a guess.
+#[must_use]
+pub fn glass_report() -> String {
+    format!(
+        "cristal: {} (Windows {}, efectos de transparencia {:?}, ahorro de energía {}, fondo {})",
+        if transparency_enabled() { "sí" } else { "no" },
+        windows_build().unwrap_or_default(),
+        personalize(w!("EnableTransparency")),
+        energy_saver_on(),
+        if BACKDROP_REFUSED.load(Ordering::Relaxed) {
+            "rechazado"
+        } else {
+            "admitido"
+        },
+    )
 }
 
 /// `true` while energy saver (battery saver on Windows 10) is on.
@@ -317,6 +335,90 @@ pub fn set_window_transitions(hwnd: isize, enabled: bool) {
     }
 }
 
+/// Set once Windows refuses to let the desktop show through our windows.
+static BACKDROP_REFUSED: AtomicBool = AtomicBool::new(false);
+
+/// Lets the system backdrop brush of one of our windows show the desktop
+/// blurred; without this it appears black. Call it before the first
+/// `transparency_enabled`, which reports solid glass if Windows refuses.
+///
+/// Windows 11 has an attribute for it. Windows 10 only has the undocumented
+/// call its own shell uses, which paints nothing by itself either.
+pub fn enable_backdrop(hwnd: isize) {
+    use windows::Win32::{
+        Foundation::HWND,
+        Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute},
+    };
+    let hwnd = HWND(hwnd as *mut _);
+    if is_windows_11() {
+        let enable = BOOL::from(true);
+        // SAFETY: The value outlives the call; a window that has closed makes
+        // it fail harmlessly.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_HOSTBACKDROPBRUSH,
+                (&raw const enable).cast(),
+                size_of::<BOOL>() as u32,
+            );
+        }
+    } else if !accent_backdrop(hwnd) && !BACKDROP_REFUSED.swap(true, Ordering::Relaxed) {
+        crate::log::line("cristal no disponible en este Windows 10: se dibuja sólido");
+    }
+}
+
+/// The Windows 10 way (1809 or later): the accent state that only turns the
+/// host backdrop brush on. The other states blur or tint the whole window.
+fn accent_backdrop(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    use windows::{
+        Win32::{
+            Foundation::HWND,
+            System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
+        },
+        core::s,
+    };
+    const WCA_ACCENT_POLICY: u32 = 19;
+    const ACCENT_ENABLE_HOSTBACKDROP: u32 = 5;
+    #[repr(C)]
+    struct AccentPolicy {
+        state: u32,
+        flags: u32,
+        color: u32,
+        animation: u32,
+    }
+    #[repr(C)]
+    struct CompositionAttribute {
+        attribute: u32,
+        data: *mut std::ffi::c_void,
+        size: usize,
+    }
+    type SetAttribute = unsafe extern "system" fn(HWND, *mut CompositionAttribute) -> BOOL;
+
+    let mut policy = AccentPolicy {
+        state: ACCENT_ENABLE_HOSTBACKDROP,
+        flags: 0,
+        color: 0,
+        animation: 0,
+    };
+    let mut attribute = CompositionAttribute {
+        attribute: WCA_ACCENT_POLICY,
+        data: (&raw mut policy).cast(),
+        size: size_of::<AccentPolicy>(),
+    };
+    // SAFETY: user32 stays loaded for the whole process. The export has had
+    // this signature since Windows 7, and both structures outlive the call.
+    unsafe {
+        let Some(set) = GetModuleHandleW(w!("user32.dll"))
+            .ok()
+            .and_then(|user32| GetProcAddress(user32, s!("SetWindowCompositionAttribute")))
+        else {
+            return false;
+        };
+        let set = std::mem::transmute::<unsafe extern "system" fn() -> isize, SetAttribute>(set);
+        set(hwnd, &raw mut attribute).as_bool()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Battery {
     /// 0..=100.
@@ -394,5 +496,40 @@ mod language_tests {
         ] {
             assert_eq!(ui_language_from_id(id), expected, "LANGID {id:04x}");
         }
+    }
+}
+
+#[cfg(test)]
+mod backdrop_tests {
+    use super::*;
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_POPUP},
+    };
+
+    #[test]
+    fn windows_takes_the_accent_backdrop_for_our_windows_only() -> windows::core::Result<()> {
+        // SAFETY: A hidden window of a system class, destroyed below.
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                None,
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )
+        }?;
+        assert!(accent_backdrop(window));
+        // SAFETY: The window made above, on its own thread.
+        unsafe { DestroyWindow(window) }?;
+        assert!(!accent_backdrop(HWND::default()));
+        Ok(())
     }
 }

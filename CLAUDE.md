@@ -241,6 +241,17 @@ cd apps\settings; pnpm test; pnpm build
       already running, so `--quit` that one first. Settings opens only from a
       `muelle-settings.exe` next to the dock's own file.
 
+15. **Start and Search above the dock** (`crates/muelle-shell/src/start_menu.rs`, Windows 11
+    only; seen working on build 22000 on 2026-12-19): Windows places both to clear its own
+    48 px taskbar, so they opened over the dock. Their windows (CoreWindows of
+    `StartMenuExperienceHost` and `SearchHost`, which only FindWindowEx lists) can be moved
+    from outside and stay put while hidden, so `keep_above` moves them ahead of time, at the
+    end of each dock rebuild (`rendering.rs`), and they open in place.
+    - Their lower edge goes to the resting dock's top; they keep a 12 px margin inside. Start's
+      window fills the display, so it gets shorter; Search's is the panel itself, so it moves up.
+    - Only a bottom dock, on the display it is on, and also while it is hidden. `refresh` runs
+      when either shows or hides, in case Windows placed it again. Quitting puts them back.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

@@ -11,7 +11,7 @@ use muelle_core::{
 };
 use muelle_shell::{
     appbar::Edge,
-    power, recycle_bin,
+    power, recycle_bin, start_menu,
     system::{animations_enabled, primary_monitor},
 };
 use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::SetTimer};
@@ -530,6 +530,11 @@ impl App {
             };
             appbar.reserve(side, reservation, strip);
         }
+        // Also while the dock is hidden: it comes back up under the pointer.
+        start_menu::keep_above((edge == DockEdge::Bottom).then_some(start_menu::Dock {
+            screen,
+            top: dock_y as i32,
+        }));
         Ok(())
     }
 

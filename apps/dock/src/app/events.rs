@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
-use muelle_shell::{launcher, power, taskbar, tracker};
+use muelle_shell::{launcher, power, start_menu, taskbar, tracker};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
     System::Ole::DROPEFFECT,
@@ -141,6 +141,9 @@ pub(super) unsafe extern "system" fn on_win_event(
         // SAFETY: A timer on our own window.
         unsafe { SetTimer(Some(main_window()), FULLSCREEN_TIMER, SYNC_DELAY_MS, None) };
     } else if event == EVENT_OBJECT_CLOAKED || event == EVENT_OBJECT_UNCLOAKED {
+        if start_menu::may_be(hwnd) {
+            start_menu::refresh();
+        }
         // Shows the windows of the virtual desktop in front, as the Windows
         // taskbar does. A desktop switch cloaks many windows at once; the
         // timer turns the burst into one re-read.

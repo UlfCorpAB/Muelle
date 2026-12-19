@@ -7,7 +7,7 @@ use muelle_core::{layout::Rect, magnify::magnify};
 use muelle_shell::{
     custom_icons::{self, Chosen},
     end_task::PreparedEndTask,
-    jumplist, launcher, pins, tracker, window_move,
+    jumplist, launcher, pins, start_menu, tracker, window_move,
 };
 use windows::Win32::Foundation::{HWND, POINT};
 
@@ -44,7 +44,10 @@ pub(super) fn run_outside(outside: Outside) {
     match outside {
         Outside::Open(id) => submit(ShellAction::Open { id }),
         Outside::OpenWeatherSettings => submit(ShellAction::WeatherSettings),
-        Outside::OpenStart => launcher::open_start_menu(),
+        Outside::OpenStart => {
+            start_menu::refresh();
+            launcher::open_start_menu();
+        }
         Outside::Activate(windows) => launcher::activate(&windows),
         Outside::Minimize(windows) => launcher::minimize(&windows),
         Outside::Reveal(path) => submit(ShellAction::Reveal { path }),

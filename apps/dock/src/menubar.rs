@@ -233,6 +233,10 @@ const SLIDE_DISTANCE: f32 = 28.0;
 const DOT_SLIP_MS: u32 = 260;
 /// The pointer's row in the output menu: a soft wash, as macOS menus have.
 const OUTPUT_HOVER_FADE_MS: u32 = 90;
+/// The artist's underline fading in under the pointer, and out.
+const ARTIST_HOVER_MS: u32 = 120;
+/// The artist's text, and its underline, against the title's full ink.
+const ARTIST_OPACITY: f32 = 0.55;
 /// The output menu under the player (logical pixels): its gap below the
 /// player, width, corner radius, padding, row height, the separator above
 /// Sound settings, and how long it takes to grow in.
@@ -616,8 +620,11 @@ enum IslandAction {
     Toggle(Island),
     Media(MediaControl),
     Player(u64),
-    /// The player's artwork, title and artist: the app it plays in.
+    /// The player's artwork and title (and artist, but for Spotify): the app
+    /// it plays in.
     OpenPlaying,
+    /// The artist, when Spotify plays: their page there.
+    OpenArtist,
     Volume(VolumeTrack),
     Seek(Span),
     Mute,
@@ -648,6 +655,21 @@ struct UsageViewport {
     bounds: (f32, f32, f32, f32),
     up: SpriteVisual,
     down: SpriteVisual,
+}
+
+/// The player's artist when it opens their page: its underline and where
+/// the pointer lights it.
+struct ArtistLink {
+    underline: SpriteVisual,
+    hit: IslandHit,
+}
+
+/// What a click on the player opens: the app playing, or the artist's page.
+pub struct PlayingClick {
+    pub source: MediaSource,
+    pub title: String,
+    /// The artist, when they were clicked and have a page to open.
+    pub artist: Option<String>,
 }
 
 impl IslandHit {
@@ -898,6 +920,9 @@ pub struct MenuBar {
     /// The live line set off behind the island, or back, then.
     live_tuck: Option<Instant>,
     live_hover: bool,
+    /// The player's artist, a link to their page, underlined under the pointer.
+    artist_link: Option<ArtistLink>,
+    artist_hover: bool,
     /// Where the live line is in the bar, if it shows.
     live_span: Span,
     usage_scroll: f32,
@@ -1764,6 +1789,8 @@ impl MenuBar {
             live_line: None,
             live_tuck: None,
             live_hover: false,
+            artist_link: None,
+            artist_hover: false,
             live_span: Span::default(),
             usage_scroll: 0.0,
             usage_viewport: None,
@@ -2423,6 +2450,7 @@ impl MenuBar {
         );
         self.hover_output(x, y)?;
         self.hover_live_line(x, y)?;
+        self.hover_artist(x, y)?;
         self.pointer_left_at(gfx, point)
     }
 
@@ -2496,6 +2524,31 @@ impl MenuBar {
             // SAFETY: `track` describes our live window.
             unsafe { TrackMouseEvent(&mut track)? };
         }
+        Ok(())
+    }
+
+    /// Underlines the artist under the pointer, as a link, and lets it go.
+    fn hover_artist(&mut self, x: f32, y: f32) -> Result<()> {
+        let Some(link) = &self.artist_link else {
+            self.artist_hover = false;
+            return Ok(());
+        };
+        let over = self.output_menu.is_none() && self.panel_closing.is_none() && link.hit.at(x, y);
+        if over == self.artist_hover {
+            return Ok(());
+        }
+        self.artist_hover = over;
+        let to = if over { ARTIST_OPACITY } else { 0.0 };
+        if !system::animations_enabled() {
+            link.underline.SetOpacity(to)?;
+            return Ok(());
+        }
+        let c = link.underline.Compositor()?;
+        let fade = c.CreateScalarKeyFrameAnimation()?;
+        fade.SetDuration(duration_ms(ARTIST_HOVER_MS))?;
+        fade.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+        fade.InsertKeyFrame(1.0, to)?;
+        link.underline.StartAnimation(h!("Opacity"), &fade)?;
         Ok(())
     }
 
@@ -2600,6 +2653,7 @@ impl MenuBar {
         }
         self.hover_output(x, y)?;
         self.hover_live_line(x, y)?;
+        self.hover_artist(x, y)?;
         let span = if y >= (self.bounds.bottom - self.bounds.top) as f32 {
             self.panel_span
         } else if self.panel == Some(Island::Volume) {
@@ -3032,16 +3086,23 @@ impl MenuBar {
         }
     }
 
-    /// The app playing and its song, for a click on the player's artwork,
-    /// title or artist.
-    pub fn playing_at(&self, x: f32, y: f32) -> Option<(MediaSource, String)> {
+    /// What a click on the player's artwork, title or artist opens.
+    pub fn playing_at(&self, x: f32, y: f32) -> Option<PlayingClick> {
         if self.output_menu.is_some() || self.panel_closing.is_some() {
             return None; // The click closes the menu, or came too late.
         }
         let hit = self.island_hits.iter().find(|hit| hit.at(x, y))?;
         let track = self.look.as_ref()?.track.as_ref()?;
-        matches!(hit.action, IslandAction::OpenPlaying)
-            .then(|| (track.source.clone(), track.title.clone()))
+        let artist = match hit.action {
+            IslandAction::OpenPlaying => None,
+            IslandAction::OpenArtist => Some(track.artist.trim().to_owned()),
+            _ => return None,
+        };
+        Some(PlayingClick {
+            source: track.source.clone(),
+            title: track.title.clone(),
+            artist,
+        })
     }
 
     pub fn click(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
@@ -3146,7 +3207,7 @@ impl MenuBar {
                 // Handled on press/drag.
                 IslandAction::Volume(_) | IslandAction::Seek(_) => return Ok(()),
                 // Handled by the app, which knows the windows (`playing_at`).
-                IslandAction::OpenPlaying => return Ok(()),
+                IslandAction::OpenPlaying | IslandAction::OpenArtist => return Ok(()),
                 IslandAction::Mute => {
                     if let Some(audio) = &mut self.audio {
                         audio.toggle_mute()?;
@@ -3960,6 +4021,7 @@ impl MenuBar {
         }
 
         self.island_hits.clear();
+        self.artist_link = None;
         self.volume_controls = None;
         self.progress_controls = None;
         self.lyrics_view = None;
@@ -4840,17 +4902,48 @@ impl MenuBar {
             1.0,
             geometry.scale,
         )?;
+        let artist_y = title_y + title.height + line_gap;
         if let Some(artist) = &artist {
             marquee(
                 c,
                 layers,
                 artist,
                 text_left,
-                title_y + title.height + line_gap,
+                artist_y,
                 available,
-                0.55,
+                ARTIST_OPACITY,
                 geometry.scale,
             )?;
+        }
+        if let Some(artist) = artist.as_ref().filter(|_| track.source.is_spotify()) {
+            // The visible part of the name, underlined just under its baseline.
+            let width = artist.width.min(available);
+            let thickness = px(1.0).max(1.0);
+            let baseline = gfx.text_baseline(geometry.scale, 13.0, false)?;
+            let underline = add_visual(
+                c,
+                layers,
+                &c.CreateColorBrushWithColor(player_ink(geometry, 255))?
+                    .cast()?,
+                text_left,
+                (artist_y + baseline + px(1.5)).round(),
+                width,
+                thickness,
+            )?;
+            underline.SetOpacity(if self.artist_hover {
+                ARTIST_OPACITY
+            } else {
+                0.0
+            })?;
+            let hit = geometry.hit(
+                text_left,
+                artist_y,
+                width,
+                artist.height,
+                IslandAction::OpenArtist,
+            );
+            self.island_hits.push(hit);
+            self.artist_link = Some(ArtistLink { underline, hit });
         }
         if track.source.is_known() {
             // The artwork and as much of the text as there is, in one piece.
@@ -9434,6 +9527,34 @@ mod island_tests {
         bar.output_menu = Some(Vec::new()); // A click only closes the menu.
         assert!(bar.playing_at(left + 2.0, middle).is_none());
         bar.output_menu = None;
+        assert!(
+            bar.artist_link.is_none(),
+            "only Spotify's artists are links"
+        );
+        // Spotify: the artist is a link of its own, underlined under the pointer.
+        let mut spotify = look.clone();
+        let track = spotify.track.as_mut().context("Spotify track")?;
+        track.source = MediaSource::resolve("Spotify.exe");
+        bar.apply_look(&gfx, spotify)?;
+        let (link_left, link_top, link_right, link_bottom) =
+            bar.artist_link.as_ref().context("artist link")?.hit.bounds;
+        let (x, y) = (
+            (link_left + link_right) / 2.0,
+            (link_top + link_bottom) / 2.0,
+        );
+        let click = bar.playing_at(x, y).context("artist click")?;
+        assert_eq!(click.artist.as_deref(), Some("Artist"));
+        let art = bar
+            .playing_at(left + 2.0, middle)
+            .context("artwork click")?;
+        assert!(art.artist.is_none() && art.source.is_spotify());
+        assert!(!bar.artist_hover);
+        bar.hover_artist(x, y)?;
+        assert!(bar.artist_hover);
+        bar.hover_artist(x, link_bottom + 20.0)?;
+        assert!(!bar.artist_hover);
+        bar.apply_look(&gfx, look.clone())?;
+        assert!(bar.artist_link.is_none());
         let image = Arc::new(muelle_shell::icons::IconImage {
             width: 8,
             height: 8,

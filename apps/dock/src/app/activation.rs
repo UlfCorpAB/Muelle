@@ -5,9 +5,7 @@ use std::{sync::atomic::Ordering, time::Instant};
 use anyhow::Result;
 use muelle_core::bounce;
 use muelle_shell::{
-    launcher,
-    media_source::MediaSource,
-    status,
+    launcher, log, status,
     system::{animations_enabled, set_window_transitions},
     tracker::{self, CornerPress},
 };
@@ -28,7 +26,9 @@ use windows::Win32::{
 
 use crate::{
     flight::{Armed, Flight, Minimizing, Placement as FlightPlacement},
+    menubar::PlayingClick,
     press_watch::PressWatch,
+    shell_work::{self, Action as ShellAction},
 };
 
 use super::{
@@ -55,6 +55,32 @@ pub(super) fn selection_after_closing(index: usize, alive: &[bool]) -> Option<us
         .filter(|&&on| !on)
         .count();
     Some((index - closed_before).min(left - 1))
+}
+
+/// Asks Spotify, off the dock's thread, which artist is playing `title` and
+/// opens their page there; a search for `artist` when Spotify cannot say
+/// (not connected, offline, or already playing something else). The names
+/// are never logged.
+fn open_artist_page(title: String, artist: String) {
+    let spawned = std::thread::Builder::new()
+        .name("muelle-spotify".into())
+        .spawn(move || {
+            let page = match muelle_spotify::artist_page(&title) {
+                Ok(page) => page,
+                Err(muelle_spotify::Error::NotConnected) => None,
+                Err(error) => {
+                    log::line(&format!("spotify: {error}; se busca al artista"));
+                    None
+                }
+            };
+            let link = page.unwrap_or_else(|| muelle_spotify::search_link(&artist));
+            if let Err(error) = shell_work::dispatch(ShellAction::Open { id: link }) {
+                log::line(&format!("spotify: enlace no abierto: {error:#}"));
+            }
+        });
+    if let Err(error) = spawned {
+        log::line(&format!("spotify: {error}"));
+    }
 }
 
 impl App {
@@ -343,17 +369,32 @@ impl App {
         Some(Outside::Activate(windows))
     }
 
-    /// The player's artwork or title was clicked, on the bar at `mirror` or
-    /// the primary one: shows the window the song plays in, or opens the app
-    /// if it has none (Spotify closed to the notification area).
+    /// The player's artwork, title or artist was clicked, on the bar at
+    /// `mirror` or the primary one: shows the window the song plays in, or
+    /// opens the app if it has none (Spotify closed to the notification
+    /// area). The artist, when Spotify plays, opens their page there.
     pub(super) fn open_playing(
         &mut self,
         mirror: Option<HWND>,
-        source: &MediaSource,
-        song: &str,
+        click: PlayingClick,
     ) -> Result<Option<Outside>> {
-        let windows = source.windows(&self.windows, song);
-        let outside = if !windows.is_empty() {
+        let PlayingClick {
+            source,
+            title,
+            artist,
+        } = click;
+        let windows = source.windows(&self.windows, &title);
+        let outside = if let Some(artist) = artist.filter(|artist| !artist.is_empty()) {
+            // Spotify comes forward now, and its artist page follows once
+            // Spotify has said who that is. Without a window, the page opens
+            // Spotify itself.
+            open_artist_page(title, artist);
+            if windows.is_empty() {
+                None
+            } else {
+                self.activating(windows)
+            }
+        } else if !windows.is_empty() {
             self.activating(windows)
         } else if let Some(id) = source.opens() {
             if (self.entries.iter()).any(|entry| entry.id.as_deref() == Some(id)) {

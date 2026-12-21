@@ -53,6 +53,18 @@ impl MediaSource {
         !self.app.is_empty()
     }
 
+    /// Spotify's own app, desktop or Store, whose artists have pages there.
+    #[must_use]
+    pub fn is_spotify(&self) -> bool {
+        let app = self.app.to_ascii_lowercase();
+        app == "spotify.exe"
+            || app.starts_with("spotifyab.spotifymusic_")
+            || self
+                .program
+                .as_deref()
+                .is_some_and(|program| program.ends_with("\\spotify.exe"))
+    }
+
     /// The app's identifier to open it with, if there is a way to.
     #[must_use]
     pub fn opens(&self) -> Option<&str> {
@@ -159,6 +171,15 @@ mod tests {
                 .pick(&windows, "Song", untitled)
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn spotify_is_told_apart_from_other_players() {
+        assert!(source("Spotify.exe", None).is_spotify());
+        assert!(source("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", None).is_spotify());
+        assert!(source("A1B2", Some(r"c:\users\me\spotify\spotify.exe")).is_spotify());
+        assert!(!source("6F193CCC56814779", Some(FIREFOX)).is_spotify());
+        assert!(!source("NotSpotify.exe", None).is_spotify());
     }
 
     #[test]

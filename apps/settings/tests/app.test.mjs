@@ -50,7 +50,7 @@ function fixture(section = "menubar", config = {}, save = async () => {}, galler
   const gallery = section === "gallery";
   const weather = section === "weather";
   const weatherCalls = [];
-  const wallpaperCalls = [], wallpaperPreviews = [], clockPicks = [], mascotPreviews = [];
+  const wallpaperCalls = [], wallpaperPreviews = [], clockPicks = [], mascotPreviews = [], spotifyCalls = [];
   const browser = {
     addEventListener(event, callback) { assert.ok(!listeners.has(event)); listeners.set(event, callback); },
     removeEventListener(event) { listeners.delete(event); },
@@ -96,6 +96,9 @@ function fixture(section = "menubar", config = {}, save = async () => {}, galler
         case "wallpaper_preview": return galleryNative.preview?.() ?? null;
         case "wallpaper_selection": return typeof galleryNative.selection === "function" ? galleryNative.selection() : galleryNative.selection ?? null;
         case "apply_wallpaper": wallpaperCalls.push({ ...args }); return galleryNative.apply?.(args.id);
+        case "spotify_status": return galleryNative.spotify ?? "disconnected";
+        case "spotify_connect": spotifyCalls.push("connect"); return galleryNative.connectSpotify?.() ?? "connected";
+        case "spotify_disconnect": spotifyCalls.push("disconnect"); return;
         case "pick_clock_target": clockPicks.push({ ...args }); return galleryNative.clockTarget ?? null;
         case "default_config": return { ...base, autoHide: false, smartHide: true };
         case "set_config": calls.push({ ...args.patch }); mascotPreviews.push(args.previewMascot ?? false); return save(args.patch);
@@ -129,7 +132,7 @@ function fixture(section = "menubar", config = {}, save = async () => {}, galler
   }
   function find(predicate) { const node = [...elements(render())].find(predicate); assert.ok(node); return node; }
   return {
-    calls, timers, render, themes: nativeWindow.themes, wallpaperCalls, wallpaperPreviews, clockPicks, mascotPreviews, weatherCalls,
+    calls, timers, render, themes: nativeWindow.themes, wallpaperCalls, wallpaperPreviews, clockPicks, mascotPreviews, weatherCalls, spotifyCalls,
     external(patch) { Object.assign(loaded, patch); },
     async focus() { listeners.get("focus")?.(); await settle(); },
     async weatherTarget() { settingsTarget = "weather"; nativeEvents.get("settings-navigation")?.(); await settle(); },
@@ -337,6 +340,45 @@ test("the notifications button is opt-in and the clock target can be chosen and 
     await settle();
     assert.deepEqual(view.calls.at(-1), { menuBarClockTarget: null });
     assert.match(markup(), new RegExp(texts.en.clockTargetDefault));
+  } finally { unmount(); }
+});
+
+test("Spotify connects in the browser, waits for it, shows a failure and disconnects", async () => {
+  let answer;
+  const native = { connectSpotify: () => new Promise((resolve, reject) => { answer = { resolve, reject }; }) };
+  const view = fixture("menubar", { menuBarMusic: true }, async () => {}, native);
+  const markup = () => renderToStaticMarkup(view.body());
+  const unmount = await view.mount();
+  try {
+    assert.ok(markup().includes(texts.en.spotifyHint.split("'")[0]));
+    view.button(texts.en.spotifyConnect);
+    await settle();
+    assert.ok(markup().includes(texts.en.spotifyWaitingHint));
+    // Coming back from the browser before approving there keeps waiting.
+    await view.focus();
+    assert.ok(markup().includes(texts.en.spotifyWaiting));
+    answer.reject(new Error("denied"));
+    await settle();
+    await view.focus();
+    assert.ok(markup().includes(texts.en.spotifyFailedHint));
+    view.button(texts.en.spotifyConnect);
+    answer.resolve("connected");
+    await settle();
+    assert.ok(markup().includes(texts.en.spotifyConnectedHint));
+    view.button(texts.en.spotifyDisconnect);
+    await settle();
+    assert.ok(markup().includes(texts.en.spotifyConnect));
+    assert.deepEqual(view.spotifyCalls, ["connect", "connect", "disconnect"]);
+    assert.deepEqual(view.calls, []);
+  } finally { unmount(); }
+});
+
+test("an expired Spotify sign-in offers to connect again", async () => {
+  const view = fixture("menubar", { menuBarMusic: true }, async () => {}, { spotify: "expired" });
+  const unmount = await view.mount();
+  try {
+    const markup = renderToStaticMarkup(view.body());
+    assert.ok(markup.includes(texts.en.spotifyExpiredHint) && markup.includes(texts.en.spotifyReconnect));
   } finally { unmount(); }
 });
 

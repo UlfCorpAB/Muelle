@@ -195,8 +195,8 @@ pub fn menu_bar_clicked(x: f32, y: f32) {
                     look: crate::appearance::menu_bar(),
                 }));
             }
-            if let Some((source, song)) = bar.playing_at(x, y) {
-                return app.open_playing(None, &source, &song);
+            if let Some(click) = bar.playing_at(x, y) {
+                return app.open_playing(None, click);
             }
             bar.click(&app.gfx, x, y)?;
         }
@@ -282,8 +282,8 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
             }
             Ok(None)
         })?;
-        if let Some((source, song)) = playing {
-            return app.open_playing(Some(hwnd), &source, &song);
+        if let Some(click) = playing {
+            return app.open_playing(Some(hwnd), click);
         }
         Ok(outside.flatten())
     });

@@ -63,11 +63,12 @@ use windows::{
             DirectWrite::{
                 DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                DWRITE_READING_DIRECTION_RIGHT_TO_LEFT, DWRITE_TEXT_ALIGNMENT_CENTER,
-                DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TRIMMING,
-                DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
-                DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
+                DWRITE_LINE_METRICS, DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_READING_DIRECTION_RIGHT_TO_LEFT,
+                DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
+                DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory,
+                IDWriteTextFormat, IDWriteTextLayout,
             },
             Dxgi::{Common::DXGI_FORMAT_B8G8R8A8_UNORM, IDXGIDevice},
         },
@@ -1307,6 +1308,36 @@ impl Gfx {
         max_width: f32,
     ) -> Result<LabelBrush> {
         self.draw_text_brush(text, scale, font_size, bold, ink, Some(max_width), false)
+    }
+
+    /// How far below the top of a line of `text_brush_fitted` text its
+    /// baseline lies, in physical pixels: where an underline goes.
+    pub fn text_baseline(&self, scale: f32, font_size: f32, bold: bool) -> Result<f32> {
+        let weight = if bold {
+            DWRITE_FONT_WEIGHT_SEMI_BOLD
+        } else {
+            DWRITE_FONT_WEIGHT_NORMAL
+        };
+        // SAFETY: The strings and buffers passed live for each call.
+        unsafe {
+            let format = self.dwrite.CreateTextFormat(
+                text_font(),
+                None,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                font_size * scale,
+                w!(""),
+            )?;
+            let text: Vec<u16> = "Ag".encode_utf16().collect();
+            let layout = self
+                .dwrite
+                .CreateTextLayout(&text, &format, 4096.0, 256.0)?;
+            let mut lines = [DWRITE_LINE_METRICS::default()];
+            let mut count = 0;
+            layout.GetLineMetrics(Some(&mut lines), &mut count)?;
+            Ok(lines[0].baseline)
+        }
     }
 
     /// As many lines as it takes within the available physical width.

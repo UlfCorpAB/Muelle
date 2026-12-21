@@ -2260,6 +2260,7 @@ dependencies = [
  "muelle-config",
  "muelle-core",
  "muelle-shell",
+ "muelle-spotify",
  "muelle-weather",
  "png",
  "reqwest",
@@ -2293,6 +2294,7 @@ dependencies = [
  "base64 0.23.1",
  "muelle-config",
  "muelle-shell",
+ "muelle-spotify",
  "png",
  "reqwest",
  "serde",
@@ -2316,6 +2318,19 @@ dependencies = [
  "thiserror 2.0.21",
  "windows",
  "windows-core",
+]
+
+[[package]]
+name = "muelle-spotify"
+version = "0.1.28"
+dependencies = [
+ "base64 0.23.1",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "windows",
 ]
 
 [[package]]

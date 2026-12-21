@@ -16,6 +16,7 @@ import {
   type IslandMaterial,
   type IslandStyle,
   type Language,
+  type SpotifyStatus,
   type UpdateInfo,
   type WindowsPreferences,
   ICON_SIZE,
@@ -25,12 +26,15 @@ import {
   glassOf,
   MAX_MAGNIFIED_SIZE,
   checkUpdate,
+  connectSpotify,
+  disconnectSpotify,
   defaultConfig,
   getAutostart,
   openAnimationSettings,
   loadWindowsPreferences,
   installUpdate,
   loadAudioOutputs,
+  loadSpotifyStatus,
   loadConfig,
   loadWallpaperPreview,
   takeSettingsTarget,
@@ -87,6 +91,8 @@ export function App() {
   const [windowsPreferences, setWindowsPreferences] = useState<WindowsPreferences | null>(null);
   /** Speakers and headphones for the player's output menu; null while read. */
   const [audioOutputs, setAudioOutputs] = useState<AudioOutput[] | null>(null);
+  /** The Spotify connection for the player's artist link; null while read. */
+  const [spotify, setSpotify] = useState<SpotifyStatus | "waiting" | "failed" | null>(null);
   // Keep the animation notice from flashing while the initial system read is pending.
   const animations = windowsPreferences?.animations ?? true;
   const [section, setSection] = useState<SectionId>("dock");
@@ -144,6 +150,13 @@ export function App() {
       loadAudioOutputs()
         .then((values) => { if (alive) setAudioOutputs(values); })
         .catch(() => { if (alive) setAudioOutputs([]); });
+      // Back from the browser while Spotify's approval page is open: keep
+      // waiting for it, and keep a failure shown until it is tried again.
+      loadSpotifyStatus()
+        .then((status) => {
+          if (alive) setSpotify((shown) => shown === "waiting" || shown === "failed" && status !== "connected" ? shown : status);
+        })
+        .catch(() => { if (alive) setSpotify((shown) => shown ?? "disconnected"); });
     };
     const refreshOnFocus = async () => {
       const read = ++focusRead;
@@ -319,6 +332,13 @@ export function App() {
     pickFolder(config.shortcutsFolder)
       .then((folder) => folder && update({ shortcutsFolder: folder }))
       .catch(() => setFailed(true));
+  };
+  const connectSpotifyAccount = () => {
+    setSpotify("waiting");
+    connectSpotify().then(setSpotify).catch(() => setSpotify("failed"));
+  };
+  const disconnectSpotifyAccount = () => {
+    disconnectSpotify().then(() => setSpotify("disconnected")).catch(() => setFailed(true));
   };
   const chooseClockTarget = () => {
     pickClockTarget(config.menuBarClockTarget ?? null, t.clockTargetApps, t.clockTargetAllFiles)
@@ -806,6 +826,32 @@ export function App() {
                 </SubRow>
                 <SubRow label={t.menuBarLyrics} hint={t.menuBarLyricsHint} open={config.menuBar && config.menuBarMusic}>
                   <Toggle label={t.menuBarLyrics} checked={config.menuBarLyrics ?? true} onChange={(menuBarLyrics) => update({ menuBarLyrics })} />
+                </SubRow>
+                <SubRow
+                  label={t.spotify}
+                  hint={spotify === "connected" ? t.spotifyConnectedHint
+                    : spotify === "expired" ? t.spotifyExpiredHint
+                    : spotify === "waiting" ? t.spotifyWaitingHint
+                    : spotify === "failed" ? t.spotifyFailedHint
+                    : t.spotifyHint}
+                  open={config.menuBar && config.menuBarMusic}
+                >
+                  <div className="push-group">
+                    {spotify === "connected" ? (
+                      <button type="button" className="push" onClick={disconnectSpotifyAccount}>
+                        {t.spotifyDisconnect}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="push"
+                        disabled={spotify === null || spotify === "waiting"}
+                        onClick={connectSpotifyAccount}
+                      >
+                        {spotify === "waiting" ? t.spotifyWaiting : spotify === "expired" ? t.spotifyReconnect : t.spotifyConnect}
+                      </button>
+                    )}
+                  </div>
                 </SubRow>
                 <SubRow
                   label={t.audioOutputs}

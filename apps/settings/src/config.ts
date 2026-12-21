@@ -132,6 +132,12 @@ export interface AudioOutput {
   default: boolean;
 }
 export const loadAudioOutputs = () => invoke<AudioOutput[]>("audio_outputs");
+/** Whether clicking the artist in the player can open their Spotify page. */
+export type SpotifyStatus = "connected" | "disconnected" | "expired";
+export const loadSpotifyStatus = () => invoke<SpotifyStatus>("spotify_status");
+/** Opens Spotify's approval page; settles once the user has answered there. */
+export const connectSpotify = () => invoke<SpotifyStatus>("spotify_connect");
+export const disconnectSpotify = () => invoke<void>("spotify_disconnect");
 export const setAutostart = (enabled: boolean) => invoke<void>("set_autostart", { enabled });
 /** The folder the user picks, or null if they cancel. */
 export const pickFolder = (current: string | null) =>

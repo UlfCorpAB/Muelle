@@ -278,6 +278,23 @@ cd apps\settings; pnpm test; pnpm build
     - `MUELLE_MEDIA_SOURCES="Spotify.exe|MSEdge" cargo test -p muelle-shell -- --ignored
       --nocapture native_media_sources` shows what a name resolves to.
 
+19. **The artist opens their Spotify page** (2026-12-21): with Spotify playing, the artist in the
+    Music panel is a link of its own (`IslandAction::OpenArtist`, `ArtistLink`), underlined
+    under the pointer (`hover_artist`). A click brings Spotify forward and, off the dock's
+    thread (`open_artist_page` in `app/activation.rs`), asks Spotify's Web API what is playing
+    and opens `spotify:artist:<id>`, or a `spotify:search:` for the name when it cannot (not
+    connected, offline, a skip the API has not caught up with). Album art and title still only
+    open the app.
+    - `crates/muelle-spotify`: the owner's Personal app in Spotify's developer dashboard
+      (`CLIENT_ID`; redirect URI `http://127.0.0.1:8000/callback`, the sign-in listens on any
+      free port, which PKCE allows). Authorization Code with PKCE, no client secret; scope
+      `user-read-currently-playing` only. Personal apps need the owner to have Premium.
+    - Settings → Notch → Spotify connects (`spotify_connect`: the browser approves, a one-time
+      listener on 127.0.0.1 takes the code) and disconnects. The sign-in lives in
+      `%LOCALAPPDATA%\Muelle\spotify.bin`, encrypted for the Windows user (DPAPI), never in
+      `config.json`. A refused renewal marks it expired, and Settings offers Reconnect.
+    - Song and artist names are never logged.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

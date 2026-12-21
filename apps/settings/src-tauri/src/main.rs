@@ -269,6 +269,30 @@ async fn open_repository() -> Result<(), String> {
     .map_err(|error| error.to_string())?
 }
 
+/// Whether clicking the artist in the player can open their Spotify page.
+#[tauri::command]
+fn spotify_status() -> &'static str {
+    muelle_spotify::status().as_str()
+}
+
+/// Opens Spotify's approval page in the browser and waits for the answer
+/// there (at most five minutes).
+#[tauri::command]
+async fn spotify_connect() -> Result<&'static str, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        muelle_spotify::sign_in(|page| launcher::open(page).map_err(|error| error.to_string()))
+            .map_err(|error| error.to_string())?;
+        Ok(muelle_spotify::status().as_str())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn spotify_disconnect() -> Result<(), String> {
+    muelle_spotify::disconnect().map_err(|error| error.to_string())
+}
+
 /// A small data URI, never a path or screenshot of the user's desktop.
 #[tauri::command]
 async fn wallpaper_preview(window: tauri::WebviewWindow) -> Option<String> {
@@ -439,6 +463,9 @@ fn main() {
             install_update,
             open_release_notes,
             open_repository,
+            spotify_status,
+            spotify_connect,
+            spotify_disconnect,
             weather::locate_weather,
             weather_cities::search_weather_cities,
             weather::cancel_weather_location,

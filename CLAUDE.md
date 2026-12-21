@@ -117,7 +117,7 @@ cd apps\settings; pnpm test; pnpm build
    - Output button → a frosted menu drawn inside the bar window (`draw_output_menu`,
      row highlight in `hover_output`). Switching uses the undocumented `IPolicyConfig`
      (`crates/muelle-shell/src/audio_outputs.rs`); on failure it opens Sound settings.
-     Hidden outputs: `Config::menu_bar_hidden_outputs`, chosen in Settings → Menu bar →
+     Hidden outputs: `Config::menu_bar_hidden_outputs`, chosen in Settings → Notch →
      Sound outputs (`audio_outputs` Tauri command).
 
 5. **Pets: the crab, the capybara and Olga** (`apps/dock/src/mascot.rs`): the cat, fox,
@@ -251,6 +251,12 @@ cd apps\settings; pnpm test; pnpm build
       window fills the display, so it gets shorter; Search's is the panel itself, so it moves up.
     - Only a bottom dock, on the display it is on, and also while it is hidden. `refresh` runs
       when either shows or hides, in case Windows placed it again. Quitting puts them back.
+
+16. **The menu bar is called "Notch" in Settings** (2026-12-21), in all eight languages: only
+    the texts in `apps/settings/src/i18n` changed; the code and `config.json` still say
+    `menuBar`. The dark notch is pure black (0, 0, 0) and solid, for OLED displays, closed and
+    grown into its Black panel (`notch_fill`); the bubble style (`bubble_fill`) and Light mode
+    kept their colours.
 
 ## Open items
 

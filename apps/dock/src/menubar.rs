@@ -4254,7 +4254,7 @@ impl MenuBar {
             // the bubble style keep their glass panel.
             let morph = style == IslandStyle::Notch && kind != Island::Volume;
             let frosted = look.widgets.island_material == IslandMaterial::Frosted;
-            let fill = notch_fill(look);
+            let fill = notch_fill(look.light);
             // One group for the panel and its volume capsule, so they grow
             // together out of the part of the notch that was clicked.
             let group = c.CreateContainerVisual()?;
@@ -5534,7 +5534,7 @@ impl MenuBar {
         match look.widgets.island_style {
             IslandStyle::Notch => {
                 let brush = c.CreateMaskBrush()?;
-                brush.SetSource(&c.CreateColorBrushWithColor(notch_fill(look))?)?;
+                brush.SetSource(&c.CreateColorBrushWithColor(notch_fill(look.light))?)?;
                 brush.SetMask(&gfx.island_mask(tab_width, tab_height, look.scale)?)?;
                 add_visual(
                     c,
@@ -5554,7 +5554,7 @@ impl MenuBar {
                 tab_width,
                 tab_height,
                 tab_height / 2.0,
-                notch_fill(look),
+                bubble_fill(look),
                 None,
             )?,
         }
@@ -7091,7 +7091,17 @@ fn still_height(rest: f32) -> f32 {
 }
 
 /// The notch's colour, solid: the panel it grows into is the same shape.
-fn notch_fill(look: &Look) -> Color {
+/// Dark is pure black, so an OLED display turns those pixels off.
+fn notch_fill(light: bool) -> Color {
+    if light {
+        rgba(247, 249, 252, 255)
+    } else {
+        rgba(0, 0, 0, 255)
+    }
+}
+
+/// The bubble's colour, solid, for the microphone tab beside it.
+fn bubble_fill(look: &Look) -> Color {
     match (look.light, look.glass) {
         (true, _) => rgba(247, 249, 252, 255),
         (false, true) => rgba(7, 9, 13, 255),
@@ -7561,13 +7571,14 @@ fn island_surface(
     let silhouette = gfx.island_mask(island_width, island_height, scale)?;
     content.InsertAtTop(&island_shadow(c, &silhouette.cast()?, size, geometry)?)?;
 
-    let tint = match (look.light, look.glass) {
-        (true, true) => rgba(247, 249, 252, 243),
-        (false, true) => rgba(7, 9, 13, 242),
-        (true, false) => rgba(247, 249, 252, 255),
-        (false, false) => rgba(10, 12, 17, 255),
+    // Only light glass lets the desktop through; the dark notch is solid.
+    let glassy = look.light && look.glass;
+    let tint = if glassy {
+        rgba(247, 249, 252, 243)
+    } else {
+        notch_fill(look.light)
     };
-    if look.glass {
+    if glassy {
         // The backdrop cannot be used as a mask-brush source. Inset its
         // rounded clip so it stays entirely inside the curved silhouette.
         let inset = (12.0 * scale)
@@ -8969,6 +8980,12 @@ mod island_tests {
         bar.apply_look(&gfx, wide)?;
         assert!(bar.panel_span.width() <= 0.0 && bar.usage_viewport.is_none());
         Ok(())
+    }
+
+    #[test]
+    fn the_dark_notch_is_pure_opaque_black() {
+        assert_eq!(notch_fill(false), rgba(0, 0, 0, 255));
+        assert_eq!(notch_fill(true).A, 255);
     }
 
     #[test]

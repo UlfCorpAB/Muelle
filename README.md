@@ -48,7 +48,7 @@
   the recycle bin and a daily hello. Pick Claude's crab, a cat, a fox, a
   capybara, a mochi or a girl; an optional break reminder is off by default.
 - Optional battery levels for compatible connected mice and headsets. Enable
-  Settings → Menu bar → *Show accessory battery*; it is off by default.
+  Settings → Notch → *Show accessory battery*; it is off by default.
 - A top menu bar with the app in front, clock, network, volume and battery, the
   input language, microphone/camera in use, the hidden tray icons, plus
   the Search and Task View buttons if enabled on the Windows taskbar. The
@@ -167,7 +167,7 @@ project. Its network features are optional:
   in memory and are never stored by Muelle. For Z.ai Coding Plan, Muelle reads
   the key from OpenCode's local `auth.json` or `ZAI_API_KEY` /
   `ZHIPU_API_KEY`, then sends it to Z.ai's quota service. Turn usage queries
-  off in Settings → Menu bar → *Show AI provider usage*.
+  off in Settings → Notch → *Show AI provider usage*.
 
 - **Weather:** when enabled, approximate Windows coordinates are sent to
   Open-Meteo for a cached forecast (every 30 minutes while visible, or 60 in

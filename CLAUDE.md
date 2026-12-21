@@ -259,6 +259,13 @@ cd apps\settings; pnpm test; pnpm build
     (`Config::menu_bar_oled_notch`, on by default): then it is dark glass as before. The
     bubble style (`bubble_fill`) and Light mode kept their colours.
 
+17. **Scrolling the volume slider** (2026-12-21, `scroll_volume` in `menubar.rs`): the wheel
+    anywhere on the slider's pill (`volume_area`), beside the player or under the speaker,
+    changes the volume by 5% a notch, 1% with Shift (`VOLUME_STEP`, `VOLUME_FINE_STEP`).
+    `wheel_percent` adds up a touchpad's small steps. It writes through the drag's 33 ms
+    timer, starting from the endpoint's own volume, because the bars on other displays do not
+    hear every change.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

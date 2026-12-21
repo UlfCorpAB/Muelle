@@ -263,7 +263,9 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                 MirrorEvent::CheckPointer if !menu_open => bar.check_pointer(&gfx)?,
                 MirrorEvent::CheckPointer => {}
                 MirrorEvent::FinishHide(epoch) => bar.finish_hide(&gfx, epoch)?,
-                MirrorEvent::Scroll(point, delta) => used = bar.scroll_island_at(point, delta)?,
+                MirrorEvent::Scroll(point, delta, fine) => {
+                    used = bar.scroll_island_at(&gfx, point, delta, fine)?;
+                }
                 MirrorEvent::VolumeFlush => bar.flush_volume()?,
                 MirrorEvent::ProgressTick => bar.progress_tick(&gfx)?,
                 MirrorEvent::LyricsTick => bar.lyrics_tick(&gfx)?,
@@ -289,9 +291,9 @@ pub fn menu_bar_slider_press(x: f32, y: f32) {
     });
 }
 
-pub fn menu_bar_scrolled(point: POINT, delta: i16) -> bool {
-    with_app_value("desplazar uso de IA", |app| match &mut app.menubar {
-        Some(bar) => bar.scroll_island_at(point, delta),
+pub fn menu_bar_scrolled(point: POINT, delta: i16, fine: bool) -> bool {
+    with_app_value("rueda en la isla", |app| match &mut app.menubar {
+        Some(bar) => bar.scroll_island_at(&app.gfx, point, delta, fine),
         None => Ok(false),
     })
 }

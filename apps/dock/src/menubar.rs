@@ -51,7 +51,7 @@ use windows::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SYSTEMTIME, WPARAM},
         System::{
             LibraryLoader::GetModuleHandleW, SystemInformation::GetLocalTime,
-            WinRT::Composition::ICompositorDesktopInterop,
+            SystemServices::MK_SHIFT, WinRT::Composition::ICompositorDesktopInterop,
         },
         UI::Input::KeyboardAndMouse::{
             GetCapture, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
@@ -102,6 +102,9 @@ const AUDIO_TICK: u32 = WM_APP + 33;
 const BLUETOOTH_CHANGED: u32 = WM_APP + 34;
 const MUSIC_FOCUS_LOST: u32 = WM_APP + 35;
 const VOLUME_TIMER: usize = 4;
+/// Percent of volume for each notch of the wheel over the slider, and with Shift.
+const VOLUME_STEP: i32 = 5;
+const VOLUME_FINE_STEP: i32 = 1;
 const PROGRESS_TIMER: usize = 5;
 /// The next line of the lyrics.
 const LYRICS_TIMER: usize = 10;
@@ -839,6 +842,11 @@ pub struct MenuBar {
     /// Over the open player's artwork and title, where the wheel switches
     /// between apps playing (left, top, right, bottom in window pixels).
     player_switch_area: Option<(f32, f32, f32, f32)>,
+    /// The volume slider's whole pill while open, where the wheel changes
+    /// the volume, as above.
+    volume_area: Option<(f32, f32, f32, f32)>,
+    /// What the wheel has turned short of a whole percent (`wheel_percent`).
+    volume_wheel: i32,
     player_motion: PlayerMotion,
     /// The player's output menu while open (the outputs it offers), and
     /// when it opened, to carry its entrance across a rebuild.
@@ -946,7 +954,8 @@ pub enum MirrorEvent {
     FinishHide(Option<usize>),
     FinishPanelClose,
     LeaveGraceOver,
-    Scroll(POINT, i16),
+    /// The wheel: where on screen, how far, and whether Shift was held.
+    Scroll(POINT, i16, bool),
     VolumeFlush,
     ProgressTick,
     LyricsTick,
@@ -985,7 +994,7 @@ unsafe extern "system" fn mirror_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             };
             if app::menu_bar_mirror_event(
                 hwnd,
-                MirrorEvent::Scroll(point, (w.0 >> 16) as u16 as i16),
+                MirrorEvent::Scroll(point, (w.0 >> 16) as u16 as i16, wheel_with_shift(w)),
             ) {
                 return LRESULT(0);
             }
@@ -1023,6 +1032,11 @@ unsafe extern "system" fn mirror_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     };
     app::menu_bar_mirror_event(hwnd, event);
     LRESULT(0)
+}
+
+/// Whether Shift was held as the wheel turned (`MK_SHIFT` in its message).
+fn wheel_with_shift(w: WPARAM) -> bool {
+    w.0 & MK_SHIFT.0 as usize != 0
 }
 
 unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -1073,7 +1087,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 x: (l.0 & 0xFFFF) as i16 as i32,
                 y: (l.0 >> 16) as i16 as i32,
             };
-            if app::menu_bar_scrolled(point, delta) {
+            if app::menu_bar_scrolled(point, delta, wheel_with_shift(w)) {
                 return LRESULT(0);
             }
             return unsafe { DefWindowProcW(hwnd, msg, w, l) };
@@ -1702,6 +1716,8 @@ impl MenuBar {
             leave_grace: false,
             morph: None,
             player_switch_area: None,
+            volume_area: None,
+            volume_wheel: 0,
             player_motion: PlayerMotion::default(),
             output_menu: None,
             output_menu_opened: None,
@@ -3664,6 +3680,7 @@ impl MenuBar {
         // Set again if this build draws a notch panel, or the player.
         self.morph = None;
         self.player_switch_area = None;
+        self.volume_area = None;
         self.output_hover = None;
         if look.panel != Some(Island::Music) {
             // Opened again later, the player starts afresh.
@@ -3980,7 +3997,7 @@ impl MenuBar {
                 px(look.panel_height()),
                 span.width() / 2.0,
             )?;
-            self.draw_volume_capsule(gfx, &content, geometry)?;
+            self.draw_volume_capsule(gfx, &content, geometry, px(look.panel_height()))?;
             self.panel_span = span;
             self.volume_row_span = Span {
                 left: span.left.min(left),
@@ -4347,7 +4364,7 @@ impl MenuBar {
                                 span.width() / 2.0,
                             )?
                         };
-                        self.draw_volume_capsule(gfx, &volume_content, volume_geometry)?;
+                        self.draw_volume_capsule(gfx, &volume_content, volume_geometry, height)?;
                         // Keep the small bridge between surfaces interactive,
                         // so moving towards the volume does not dismiss it.
                         self.panel_span.left = self.panel_span.left.min(span.left);
@@ -5040,11 +5057,18 @@ impl MenuBar {
         gfx: &Gfx,
         layers: &VisualCollection,
         geometry: IslandGeometry,
+        pill_height: f32,
     ) -> Result<()> {
         let px = |v| geometry.px(v);
         let c = &gfx.compositor;
         let ink = geometry.ink();
         if let Some(volume) = self.status.volume {
+            self.volume_area = Some((
+                geometry.left,
+                geometry.top,
+                geometry.left + geometry.width,
+                geometry.top + pill_height,
+            ));
             let symbol = if volume.muted {
                 glyph::MUTE
             } else {
@@ -5880,10 +5904,30 @@ impl MenuBar {
         self.paint_volume_preview(gfx)
     }
 
-    /// The wheel over the island: over the player's artwork and title it
-    /// switches to the next or previous app playing; elsewhere it scrolls
-    /// the AI usage list.
-    pub fn scroll_island_at(&mut self, point: POINT, delta: i16) -> Result<bool> {
+    /// The wheel over the island: over the volume slider it changes the
+    /// volume (in `fine` steps with Shift); over the player's artwork and
+    /// title it switches to the next or previous app playing; elsewhere it
+    /// scrolls the AI usage list.
+    pub fn scroll_island_at(
+        &mut self,
+        gfx: &Gfx,
+        point: POINT,
+        delta: i16,
+        fine: bool,
+    ) -> Result<bool> {
+        if delta != 0
+            && let Some((left, top, right, bottom)) = self.volume_area
+            && matches!(self.panel, Some(Island::Music | Island::Volume))
+        {
+            let (x, y) = (
+                (point.x - self.bounds.left) as f32,
+                (point.y - self.bounds.top) as f32,
+            );
+            if x >= left && x < right && y >= top && y < bottom {
+                self.scroll_volume(gfx, delta, fine)?;
+                return Ok(true);
+            }
+        }
         if delta != 0
             && self.music_popup_shown()
             && let Some((left, top, right, bottom)) = self.player_switch_area
@@ -5918,6 +5962,35 @@ impl MenuBar {
             }
         }
         self.scroll_usage_at(point, delta)
+    }
+
+    /// Turns the volume up or down by the wheel, through the same few
+    /// writes a second as dragging the slider.
+    fn scroll_volume(&mut self, gfx: &Gfx, delta: i16, fine: bool) -> Result<()> {
+        if self.volume_drag.is_some() {
+            return Ok(()); // The button held decides.
+        }
+        let step = if fine { VOLUME_FINE_STEP } else { VOLUME_STEP };
+        let change = wheel_percent(&mut self.volume_wheel, delta, step);
+        if change == 0 {
+            return Ok(());
+        }
+        if self.pending_volume.is_none()
+            && let Some(now) = self.audio.as_mut().and_then(AudioWatch::volume)
+        {
+            // From where it is: a copy of the bar does not hear every change.
+            self.status.volume = Some(now);
+        }
+        let Some(volume) = self.status.volume else {
+            return Ok(());
+        };
+        let from = self.pending_volume.unwrap_or(volume.percent);
+        let percent = (i32::from(from) + change).clamp(0, 100) as u8;
+        if percent == from && !volume.muted {
+            return Ok(()); // Already at the end.
+        }
+        self.queue_percent(percent);
+        self.paint_volume_preview(gfx)
     }
 
     pub fn scroll_usage_at(&mut self, point: POINT, delta: i16) -> Result<bool> {
@@ -5981,7 +6054,10 @@ impl MenuBar {
     }
 
     fn queue_volume(&mut self, span: VolumeTrack, y: f32) {
-        let percent = volume_percent(span, y);
+        self.queue_percent(volume_percent(span, y));
+    }
+
+    fn queue_percent(&mut self, percent: u8) {
         self.volume_target = Some(percent);
         if let Some(controls) = &mut self.volume_controls {
             // Optimistic GPU-only feedback is independent of endpoint latency.
@@ -6012,6 +6088,10 @@ impl MenuBar {
         // SAFETY: Our own short-lived drag timer.
         unsafe {
             let _ = KillTimer(Some(self.hwnd), VOLUME_TIMER);
+        }
+        if self.volume_drag.is_none() {
+            // The wheel's: written now, the endpoint has it from here on.
+            self.volume_target = None;
         }
         if let Some(percent) = self.pending_volume.take()
             && let Some(audio) = &mut self.audio
@@ -6053,6 +6133,19 @@ fn primary_button_pressed() -> bool {
         };
         windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(primary) < 0
     }
+}
+
+/// Whole percent to change the volume by for a turn of the wheel, `step` for
+/// each notch (120). Touchpads and fine wheels turn in fractions of one:
+/// `rest` keeps what does not make a percent yet, until the wheel turns back.
+fn wheel_percent(rest: &mut i32, delta: i16, step: i32) -> i32 {
+    let turned = i32::from(delta) * step;
+    if rest.signum() == -turned.signum() {
+        *rest = 0;
+    }
+    let total = *rest + turned;
+    *rest = total % 120;
+    total / 120
 }
 
 fn volume_percent(span: VolumeTrack, y: f32) -> u8 {
@@ -8708,6 +8801,37 @@ mod island_tests {
                 .any(|hit| matches!(hit.action, IslandAction::Mute))
         );
         assert!(bar.volume_controls.is_some());
+        // The wheel anywhere on the pill: 5 % a notch, 1 % with Shift.
+        let (left, top, right, bottom) = bar.volume_area.context("the pill")?;
+        let at = |x: f32, y: f32| POINT {
+            x: bar.bounds.left + x as i32,
+            y: bar.bounds.top + y as i32,
+        };
+        let middle = (left + right) / 2.0;
+        let (upper, lower) = (at(middle, top + 3.0), at(middle, bottom - 3.0));
+        let (beside, below) = (at(left - 3.0, top + 3.0), at(middle, bottom + 3.0));
+        for (point, delta, fine, expected) in [
+            (upper, 120, false, 45),
+            (lower, 120, true, 46),
+            (lower, -120, false, 41),
+            (upper, -120, true, 40),
+            (upper, 2400, false, 100),
+            (upper, 120, false, 100),
+            (upper, -120, true, 99),
+            (upper, -12000, false, 0),
+        ] {
+            assert!(bar.scroll_island_at(&gfx, point, delta, fine)?);
+            assert_eq!(bar.pending_volume, Some(expected));
+            let controls = bar.volume_controls.as_ref().context("slider")?;
+            assert_eq!(controls.label_percent, expected);
+            assert_eq!(controls.position_percent, Some(expected));
+        }
+        bar.flush_volume()?;
+        assert!(bar.pending_volume.is_none() && bar.volume_target.is_none());
+        for point in [beside, below] {
+            assert!(!bar.scroll_island_at(&gfx, point, 120, false)?);
+        }
+        assert!(bar.pending_volume.is_none());
         // Without an output there is nothing to slide: the panel closes.
         look.status.volume = None;
         bar.apply_look(&gfx, look.clone())?;
@@ -8994,6 +9118,23 @@ mod island_tests {
                 island_fill(true, glass, false)
             );
         }
+    }
+
+    #[test]
+    fn the_wheel_changes_the_volume_by_whole_percents_and_keeps_the_rest() {
+        let mut rest = 0;
+        assert_eq!(wheel_percent(&mut rest, 120, VOLUME_STEP), 5);
+        assert_eq!(wheel_percent(&mut rest, -240, VOLUME_STEP), -10);
+        assert_eq!(wheel_percent(&mut rest, 120, VOLUME_FINE_STEP), 1);
+        assert_eq!(rest, 0);
+        // A touchpad's small steps add up to the same.
+        let turned: i32 = (0..12)
+            .map(|_| wheel_percent(&mut rest, 10, VOLUME_STEP))
+            .sum();
+        assert_eq!((turned, rest), (5, 0));
+        // Turning back answers at once, without undoing the rest first.
+        assert_eq!(wheel_percent(&mut rest, 100, VOLUME_FINE_STEP), 0);
+        assert_eq!(wheel_percent(&mut rest, -120, VOLUME_FINE_STEP), -1);
     }
 
     #[test]

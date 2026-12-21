@@ -294,6 +294,8 @@ cd apps\settings; pnpm test; pnpm build
       `%LOCALAPPDATA%\Muelle\spotify.bin`, encrypted for the Windows user (DPAPI), never in
       `config.json`. A refused renewal marks it expired, and Settings offers Reconnect.
     - Song and artist names are never logged.
+    - Seen working on the owner's PC 2026-12-21. The search fallback shows spaces as `+` in
+      Spotify's search box (the dock sends `%20`); not looked into.
 
 ## Open items
 

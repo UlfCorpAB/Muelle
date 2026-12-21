@@ -21,7 +21,7 @@ pub use sign_in::sign_in;
 /// The owner's app in Spotify's developer dashboard. Not a secret: with PKCE
 /// it only names the app, and Spotify lets no one but the app's owner and the
 /// people they add use a Personal app.
-pub const CLIENT_ID: &str = "";
+pub const CLIENT_ID: &str = "d255c10627044a42b64631e1d2264ddd";
 /// Only what is playing: no library, playlists or playback control.
 const SCOPE: &str = "user-read-currently-playing";
 const AUTHORIZE: &str = "https://accounts.spotify.com/authorize";
@@ -286,6 +286,12 @@ fn form(fields: &[(&str, &str)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_client_id_is_the_dashboards() {
+        assert_eq!(CLIENT_ID.len(), 32);
+        assert!(CLIENT_ID.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
 
     #[test]
     fn forms_and_links_encode_everything_but_plain_characters() {

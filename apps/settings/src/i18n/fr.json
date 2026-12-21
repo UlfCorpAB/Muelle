@@ -78,6 +78,8 @@
   "islandStyleHint": "Encoche centrale ou bulle près des icônes d’état.",
   "islandStyleNotch": "Encoche",
   "islandStyleBubble": "Bulle",
+  "oledNotch": "Encoche entièrement noire",
+  "oledNotchHint": "Noir pur en mode sombre, idéal pour les écrans OLED. Désactivé : verre sombre.",
   "islandMaterial": "Panneau de l’encoche",
   "islandMaterialHint": "Ce que devient l’encoche quand elle s’ouvre.",
   "islandMaterialBlack": "Noir",

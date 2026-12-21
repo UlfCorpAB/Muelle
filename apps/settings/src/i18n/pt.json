@@ -78,6 +78,8 @@
   "islandStyleHint": "Recorte central ou bolha junto aos ícones de status.",
   "islandStyleNotch": "Recorte",
   "islandStyleBubble": "Bolha",
+  "oledNotch": "Entalhe totalmente preto",
+  "oledNotchHint": "Preto puro no modo escuro, ideal para telas OLED. Desativado: vidro escuro.",
   "islandMaterial": "Painel do entalhe",
   "islandMaterialHint": "No que o entalhe se transforma ao abrir.",
   "islandMaterialBlack": "Preto",

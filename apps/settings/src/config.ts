@@ -54,6 +54,8 @@ export interface Config {
   menuBarIslandStyle: IslandStyle;
   /** The notch's panels: black (default) or frosted glass. */
   menuBarIslandMaterial?: IslandMaterial;
+  /** The dark notch in pure black, for OLED displays (default); off, dark glass. */
+  menuBarOledNotch?: boolean;
   /** Audio outputs (Windows endpoint ids) left out of the player's output menu. */
   menuBarHiddenOutputs?: string[];
   /** Synced lyrics in the player, from LRCLIB. */

@@ -78,6 +78,8 @@
   "islandStyleHint": "شق في الوسط أو فقاعة بجوار رموز الحالة.",
   "islandStyleNotch": "شق",
   "islandStyleBubble": "فقاعة",
+  "oledNotch": "شق أسود بالكامل",
+  "oledNotchHint": "أسود خالص في الوضع الداكن، مناسب لشاشات OLED. عند الإيقاف: زجاج داكن.",
   "islandMaterial": "لوحة الشق",
   "islandMaterialHint": "ما يتحول إليه الشق عند فتحه.",
   "islandMaterialBlack": "أسود",

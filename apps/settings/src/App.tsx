@@ -773,11 +773,18 @@ export function App() {
                     hideLabel
                     value={config.menuBarIslandStyle}
                     options={[
-                      { value: "notch", label: t.islandStyleNotch, preview: <IslandPreview style="notch" wallpaper={wallpaper} /> },
+                      { value: "notch", label: t.islandStyleNotch, preview: <IslandPreview style="notch" oled={config.menuBarOledNotch ?? true} wallpaper={wallpaper} /> },
                       { value: "bubble", label: t.islandStyleBubble, preview: <IslandPreview style="bubble" wallpaper={wallpaper} /> },
                     ]}
                     onChange={(menuBarIslandStyle) => update({ menuBarIslandStyle })}
                   />
+                </SubRow>
+                <SubRow
+                  label={t.oledNotch}
+                  hint={t.oledNotchHint}
+                  open={config.menuBar && (config.menuBarMusic || config.aiUsage) && config.menuBarIslandStyle === "notch"}
+                >
+                  <Toggle label={t.oledNotch} checked={config.menuBarOledNotch ?? true} onChange={(menuBarOledNotch) => update({ menuBarOledNotch })} />
                 </SubRow>
                 <SubRow
                   label={t.islandMaterial}

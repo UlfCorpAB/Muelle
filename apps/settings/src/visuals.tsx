@@ -170,12 +170,12 @@ function NowPlaying() {
 
 /** The notch hangs from the bar's top edge, curving into it; the bubbles
  * sit inside the bar, one for the music and one for the AI limits. */
-export function IslandPreview({ style, wallpaper }: { style: IslandStyle; wallpaper: string | null }) {
+export function IslandPreview({ style, oled = false, wallpaper }: { style: IslandStyle; oled?: boolean; wallpaper: string | null }) {
   return <span className="preview-screen preview-screen-island" data-style={style}>
     {wallpaper ? <img className="preview-wallpaper" src={wallpaper} alt="" /> : null}
     <MiniBar />
     {style === "notch"
-      ? <span className="island-notch">
+      ? <span className="island-notch" data-oled={oled}>
         <svg viewBox="0 0 140 26" preserveAspectRatio="none"><path d="M0 0h140c-7 0-9 3-9 8v8c0 6-4 10-10 10H19C13 26 9 22 9 16V8C9 3 7 0 0 0z" /></svg>
         <span className="island-content"><NowPlaying /></span>
       </span>

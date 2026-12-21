@@ -78,6 +78,8 @@
   "islandStyleHint": "बीच में नॉच या स्थिति आइकन के पास बबल।",
   "islandStyleNotch": "नॉच",
   "islandStyleBubble": "बबल",
+  "oledNotch": "पूरी तरह काला नॉच",
+  "oledNotchHint": "डार्क मोड में शुद्ध काला, OLED स्क्रीन के लिए। बंद होने पर गहरा काँच।",
   "islandMaterial": "नॉच पैनल",
   "islandMaterialHint": "खुलने पर नॉच किसमें बदलता है।",
   "islandMaterialBlack": "काला",

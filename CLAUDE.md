@@ -255,8 +255,9 @@ cd apps\settings; pnpm test; pnpm build
 16. **The menu bar is called "Notch" in Settings** (2026-12-21), in all eight languages: only
     the texts in `apps/settings/src/i18n` changed; the code and `config.json` still say
     `menuBar`. The dark notch is pure black (0, 0, 0) and solid, for OLED displays, closed and
-    grown into its Black panel (`notch_fill`); the bubble style (`bubble_fill`) and Light mode
-    kept their colours.
+    grown into its Black panel (`notch_fill`), unless "Full black notch" is off
+    (`Config::menu_bar_oled_notch`, on by default): then it is dark glass as before. The
+    bubble style (`bubble_fill`) and Light mode kept their colours.
 
 ## Open items
 

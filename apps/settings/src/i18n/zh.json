@@ -78,6 +78,8 @@
   "islandStyleHint": "居中刘海，或状态图标旁的气泡。",
   "islandStyleNotch": "刘海",
   "islandStyleBubble": "气泡",
+  "oledNotch": "纯黑刘海",
+  "oledNotchHint": "深色模式下为纯黑，适合 OLED 屏幕。关闭后为深色玻璃。",
   "islandMaterial": "刘海面板",
   "islandMaterialHint": "刘海展开后的样子。",
   "islandMaterialBlack": "黑色",

@@ -111,6 +111,9 @@ pub struct Config {
     pub menu_bar_island_style: IslandStyle,
     /// The notch's panels: black (the default) or frosted glass.
     pub menu_bar_island_material: IslandMaterial,
+    /// The notch in pure, solid black in the dark look, for OLED displays;
+    /// off, it is dark glass.
+    pub menu_bar_oled_notch: bool,
     /// Audio outputs (Windows endpoint ids) left out of the player's output
     /// menu. A list of hidden ones, so a newly plugged device shows at once.
     pub menu_bar_hidden_outputs: Vec<String>,
@@ -639,6 +642,7 @@ impl Default for Config {
             menu_bar_music: true,
             menu_bar_island_style: IslandStyle::Notch,
             menu_bar_island_material: IslandMaterial::Black,
+            menu_bar_oled_notch: true,
             menu_bar_hidden_outputs: Vec::new(),
             player_lyrics: true,
             menu_bar_lyrics: true,
@@ -1382,6 +1386,15 @@ mod tests {
         assert!(older.menu_bar_all_displays);
         let chosen: Config = serde_json::from_str(r#"{"menuBarAllDisplays":false}"#)?;
         assert!(!chosen.menu_bar_all_displays);
+        Ok(())
+    }
+
+    #[test]
+    fn the_notch_is_full_black_unless_turned_off() -> Result<(), serde_json::Error> {
+        let older: Config = serde_json::from_str("{}")?;
+        assert!(older.menu_bar_oled_notch);
+        let chosen: Config = serde_json::from_str(r#"{"menuBarOledNotch":false}"#)?;
+        assert!(!chosen.menu_bar_oled_notch);
         Ok(())
     }
 

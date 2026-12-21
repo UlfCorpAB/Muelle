@@ -78,6 +78,8 @@
   "islandStyleHint": "Centered notch or bubble beside the status icons.",
   "islandStyleNotch": "Notch",
   "islandStyleBubble": "Bubble",
+  "oledNotch": "Full black notch",
+  "oledNotchHint": "Pure black in dark mode, made for OLED screens. Off is dark glass.",
   "islandMaterial": "Notch panel",
   "islandMaterialHint": "What the notch grows into when it opens.",
   "islandMaterialBlack": "Black",

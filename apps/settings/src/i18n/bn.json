@@ -78,6 +78,8 @@
   "islandStyleHint": "মাঝখানে নচ বা স্ট্যাটাস আইকনের পাশে বাবল।",
   "islandStyleNotch": "নচ",
   "islandStyleBubble": "বাবল",
+  "oledNotch": "সম্পূর্ণ কালো নচ",
+  "oledNotchHint": "ডার্ক মোডে খাঁটি কালো, OLED স্ক্রিনের জন্য। বন্ধ থাকলে গাঢ় কাচ।",
   "islandMaterial": "নচ প্যানেল",
   "islandMaterialHint": "খুললে নচ যা হয়ে ওঠে।",
   "islandMaterialBlack": "কালো",

@@ -288,7 +288,7 @@ test("retired Windows status-item overrides expose no controls and create no sav
         texts[language].menuBarMusic, texts[language].aiUsage,
         texts[language].accessoryBattery, texts[language].menuBarSystemMonitor,
         texts[language].menuBarNotifications, texts[language].menuBarAllDisplays,
-        texts[language].playerLyrics, texts[language].menuBarLyrics]);
+        texts[language].oledNotch, texts[language].playerLyrics, texts[language].menuBarLyrics]);
       view.fire(60);
       await settle();
       assert.deepEqual(view.calls, []);

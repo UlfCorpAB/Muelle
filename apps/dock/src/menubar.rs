@@ -393,6 +393,8 @@ pub struct MenuBarWidgets {
     pub island_style: IslandStyle,
     /// What the notch grows into: black or frosted glass.
     pub island_material: IslandMaterial,
+    /// The dark notch in pure black (`Config::menu_bar_oled_notch`).
+    pub oled_notch: bool,
     /// Synced lyrics in the player (`Config::player_lyrics`).
     pub player_lyrics: bool,
     /// The line being sung, in the bar (`Config::menu_bar_lyrics`).
@@ -414,6 +416,7 @@ impl Default for MenuBarWidgets {
         Self {
             island_style: IslandStyle::Notch,
             island_material: IslandMaterial::Black,
+            oled_notch: true,
             player_lyrics: false,
             live_lyrics: false,
             notifications: false,
@@ -4254,7 +4257,7 @@ impl MenuBar {
             // the bubble style keep their glass panel.
             let morph = style == IslandStyle::Notch && kind != Island::Volume;
             let frosted = look.widgets.island_material == IslandMaterial::Frosted;
-            let fill = notch_fill(look.light);
+            let fill = notch_fill(look);
             // One group for the panel and its volume capsule, so they grow
             // together out of the part of the notch that was clicked.
             let group = c.CreateContainerVisual()?;
@@ -5534,7 +5537,7 @@ impl MenuBar {
         match look.widgets.island_style {
             IslandStyle::Notch => {
                 let brush = c.CreateMaskBrush()?;
-                brush.SetSource(&c.CreateColorBrushWithColor(notch_fill(look.light))?)?;
+                brush.SetSource(&c.CreateColorBrushWithColor(notch_fill(look))?)?;
                 brush.SetMask(&gfx.island_mask(tab_width, tab_height, look.scale)?)?;
                 add_visual(
                     c,
@@ -7091,21 +7094,23 @@ fn still_height(rest: f32) -> f32 {
 }
 
 /// The notch's colour, solid: the panel it grows into is the same shape.
-/// Dark is pure black, so an OLED display turns those pixels off.
-fn notch_fill(light: bool) -> Color {
-    if light {
-        rgba(247, 249, 252, 255)
-    } else {
-        rgba(0, 0, 0, 255)
-    }
+fn notch_fill(look: &Look) -> Color {
+    island_fill(look.light, look.glass, look.widgets.oled_notch)
 }
 
 /// The bubble's colour, solid, for the microphone tab beside it.
 fn bubble_fill(look: &Look) -> Color {
-    match (look.light, look.glass) {
-        (true, _) => rgba(247, 249, 252, 255),
-        (false, true) => rgba(7, 9, 13, 255),
-        (false, false) => rgba(10, 12, 17, 255),
+    island_fill(look.light, look.glass, false)
+}
+
+/// `oled` is pure black, so an OLED display turns those pixels off; it says
+/// nothing about the light look.
+fn island_fill(light: bool, glass: bool, oled: bool) -> Color {
+    match (light, glass, oled) {
+        (true, _, _) => rgba(247, 249, 252, 255),
+        (false, _, true) => rgba(0, 0, 0, 255),
+        (false, true, false) => rgba(7, 9, 13, 255),
+        (false, false, false) => rgba(10, 12, 17, 255),
     }
 }
 
@@ -7571,14 +7576,11 @@ fn island_surface(
     let silhouette = gfx.island_mask(island_width, island_height, scale)?;
     content.InsertAtTop(&island_shadow(c, &silhouette.cast()?, size, geometry)?)?;
 
-    // Only light glass lets the desktop through; the dark notch is solid.
-    let glassy = look.light && look.glass;
-    let tint = if glassy {
-        rgba(247, 249, 252, 243)
-    } else {
-        notch_fill(look.light)
-    };
+    let mut tint = notch_fill(look);
+    // Full black lets nothing through.
+    let glassy = look.glass && (look.light || !look.widgets.oled_notch);
     if glassy {
+        tint.A = if look.light { 243 } else { 242 };
         // The backdrop cannot be used as a mask-brush source. Inset its
         // rounded clip so it stays entirely inside the curved silhouette.
         let inset = (12.0 * scale)
@@ -8983,9 +8985,15 @@ mod island_tests {
     }
 
     #[test]
-    fn the_dark_notch_is_pure_opaque_black() {
-        assert_eq!(notch_fill(false), rgba(0, 0, 0, 255));
-        assert_eq!(notch_fill(true).A, 255);
+    fn full_black_is_pure_black_and_only_for_the_dark_notch() {
+        for glass in [false, true] {
+            assert_eq!(island_fill(false, glass, true), rgba(0, 0, 0, 255));
+            assert_ne!(island_fill(false, glass, false), rgba(0, 0, 0, 255));
+            assert_eq!(
+                island_fill(true, glass, true),
+                island_fill(true, glass, false)
+            );
+        }
     }
 
     #[test]

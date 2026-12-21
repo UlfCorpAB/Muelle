@@ -327,6 +327,7 @@ impl App {
         let widgets = MenuBarWidgets {
             island_style: self.config.menu_bar_island_style,
             island_material: self.config.menu_bar_island_material,
+            oled_notch: self.config.menu_bar_oled_notch,
             player_lyrics: self.config.player_lyrics,
             live_lyrics: self.config.menu_bar_lyrics,
             notifications: self.config.menu_bar_notifications,

@@ -16,6 +16,7 @@ pub mod jumplist;
 pub mod keyboard;
 pub mod launcher;
 pub mod log;
+pub mod media_source;
 pub mod monitor;
 pub mod names;
 pub mod pins;

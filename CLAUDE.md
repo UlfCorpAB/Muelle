@@ -266,6 +266,18 @@ cd apps\settings; pnpm test; pnpm build
     timer, starting from the endpoint's own volume, because the bars on other displays do not
     hear every change.
 
+18. **Clicking the player opens its app** (2026-12-21): the artwork, title and artist in the
+    Music panel (`IslandAction::OpenPlaying`, `playing_at`) bring the app playing to the front
+    (`App::open_playing`, `app/activation.rs`) and close the panel.
+    - `crates/muelle-shell/src/media_source.rs` tells which app: Windows' name for a session is
+      a file name for Spotify (`Spotify.exe`), a hash for Firefox, `MSEdge`... It is resolved
+      to the program once per session, on the media thread.
+    - Of a browser's windows, the one with the song in its title (its tab is in view), or else
+      all of them. A tab that is not in view cannot be switched to from outside.
+    - With no window (Spotify closed to the notification area) the app is opened.
+    - `MUELLE_MEDIA_SOURCES="Spotify.exe|MSEdge" cargo test -p muelle-shell -- --ignored
+      --nocapture native_media_sources` shows what a name resolves to.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

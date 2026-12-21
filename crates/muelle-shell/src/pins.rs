@@ -402,13 +402,30 @@ pub fn is_separate_app(app_id: &str, program: &str) -> bool {
     item.is_ok_and(|item| separate_item(&item, program))
 }
 
-fn separate_item(item: &IShellItem2, program: &str) -> bool {
+/// The program that the app Windows lists as `app_id` opens, normalized.
+///
+/// Requires COM to be initialized on the calling thread.
+pub(crate) fn registered_program(app_id: &str) -> Option<String> {
+    // SAFETY: Resolves only the registered app's existing shell item.
+    let item: IShellItem2 = unsafe {
+        SHCreateItemFromParsingName(&HSTRING::from(format!("{APPS_FOLDER}{app_id}")), None).ok()?
+    };
+    item_target(&item)
+        .filter(|target| is_program(target))
+        .map(|target| normalize_id(&target))
+}
+
+fn item_target(item: &IShellItem2) -> Option<String> {
     // SAFETY: Reads an existing shell item without resolving or launching it.
-    let target = unsafe {
+    unsafe {
         item.GetString(&PKEY_Link_TargetParsingPath)
             .ok()
             .and_then(|target| take_string(target))
-    };
+    }
+}
+
+fn separate_item(item: &IShellItem2, program: &str) -> bool {
+    let target = item_target(item);
     if target.is_none_or(|target| normalize_id(&target) != normalize_id(program)) {
         return true;
     }

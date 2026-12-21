@@ -1,7 +1,7 @@
 //! Windows media sessions are read on a dedicated MTA worker. Event callbacks
 //! only mark the state dirty and wake the worker, even during bursts.
 
-use muelle_shell::{icons::IconImage, imagery};
+use muelle_shell::{icons::IconImage, imagery, media_source::MediaSource};
 use std::{
     sync::{
         Arc, Mutex, OnceLock,
@@ -150,6 +150,8 @@ pub struct Track {
     generation: u64,
     pub player: u64,
     pub players: Vec<Player>,
+    /// The app it plays in.
+    pub source: MediaSource,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -482,6 +484,7 @@ struct Current {
     session: Session,
     choice: Candidate,
     name: String,
+    source: MediaSource,
     dirty: Arc<AtomicU8>,
     playback_order: Arc<AtomicU64>,
     track_event: Option<i64>,
@@ -498,19 +501,18 @@ impl Current {
     fn new(session: Session, id: u64, events: &Events) -> Self {
         let dirty = Arc::new(AtomicU8::new(TRACK | PLAYBACK));
         let playback_order = Arc::new(AtomicU64::new(0));
-        let name = session
+        let app = session
             .SourceAppUserModelId()
-            .ok()
-            .map(|id| {
-                let id = id.to_string_lossy();
-                let parsing_name = if id.contains('!') {
-                    format!("shell:AppsFolder\\{id}")
-                } else {
-                    id
-                };
-                muelle_shell::names::display_name(&parsing_name)
-            })
+            .map(|id| id.to_string_lossy())
             .unwrap_or_default();
+        let source = MediaSource::resolve(&app);
+        let name = if app.contains('!') {
+            muelle_shell::names::display_name(&format!("shell:AppsFolder\\{app}"))
+        } else if app.is_empty() {
+            app
+        } else {
+            muelle_shell::names::display_name(&app)
+        };
         let track = events.clone();
         let playback = events.clone();
         let track_dirty = dirty.clone();
@@ -541,6 +543,7 @@ impl Current {
                 ..Default::default()
             },
             name,
+            source,
             dirty,
             playback_order,
             track_event,
@@ -644,6 +647,7 @@ impl Current {
             generation,
             player: self.choice.id,
             players: Vec::new(),
+            source: self.source.clone(),
             title: self.title.clone(),
             artist: self.artist.clone(),
             album: self.album.clone(),

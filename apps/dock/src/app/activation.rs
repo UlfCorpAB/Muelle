@@ -5,7 +5,9 @@ use std::{sync::atomic::Ordering, time::Instant};
 use anyhow::Result;
 use muelle_core::bounce;
 use muelle_shell::{
-    launcher, status,
+    launcher,
+    media_source::MediaSource,
+    status,
     system::{animations_enabled, set_window_transitions},
     tracker::{self, CornerPress},
 };
@@ -339,6 +341,40 @@ impl App {
             }
         }
         Some(Outside::Activate(windows))
+    }
+
+    /// The player's artwork or title was clicked, on the bar at `mirror` or
+    /// the primary one: shows the window the song plays in, or opens the app
+    /// if it has none (Spotify closed to the notification area).
+    pub(super) fn open_playing(
+        &mut self,
+        mirror: Option<HWND>,
+        source: &MediaSource,
+        song: &str,
+    ) -> Result<Option<Outside>> {
+        let windows = source.windows(&self.windows, song);
+        let outside = if !windows.is_empty() {
+            self.activating(windows)
+        } else if let Some(id) = source.opens() {
+            if (self.entries.iter()).any(|entry| entry.id.as_deref() == Some(id)) {
+                self.start_bounce(id.to_owned(), None);
+            }
+            Some(Outside::Open(id.to_owned()))
+        } else {
+            muelle_shell::log::line(&format!("app del reproductor no encontrada: {source:?}"));
+            return Ok(None);
+        };
+        if let Some(bar) = &mut self.menubar {
+            match mirror {
+                Some(hwnd) => {
+                    bar.with_bar(&self.gfx, hwnd.0 as isize, |bar| {
+                        bar.dismiss_island(&self.gfx)
+                    })?;
+                }
+                None => bar.dismiss_island(&self.gfx)?,
+            }
+        }
+        Ok(outside)
     }
 
     /// Flies out of the dock the window that activating `windows` would

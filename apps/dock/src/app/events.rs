@@ -195,6 +195,9 @@ pub fn menu_bar_clicked(x: f32, y: f32) {
                     look: crate::appearance::menu_bar(),
                 }));
             }
+            if let Some((source, song)) = bar.playing_at(x, y) {
+                return app.open_playing(None, &source, &song);
+            }
             bar.click(&app.gfx, x, y)?;
         }
         Ok(None)
@@ -229,6 +232,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
         let Some(primary) = app.menubar.as_mut() else {
             return Ok(None);
         };
+        let mut playing = None;
         let outside = primary.with_bar(&gfx, hwnd.0 as isize, |bar| {
             match event {
                 MirrorEvent::Context(x, y) => bar.tray_context(x, y),
@@ -252,7 +256,10 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                                 look: crate::appearance::menu_bar(),
                             }));
                         }
-                        bar.click(&gfx, x, y)?;
+                        playing = bar.playing_at(x, y);
+                        if playing.is_none() {
+                            bar.click(&gfx, x, y)?;
+                        }
                     }
                 }
                 MirrorEvent::CaptureLost => {
@@ -275,6 +282,9 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
             }
             Ok(None)
         })?;
+        if let Some((source, song)) = playing {
+            return app.open_playing(Some(hwnd), &source, &song);
+        }
         Ok(outside.flatten())
     });
     used

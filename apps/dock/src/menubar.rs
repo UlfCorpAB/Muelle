@@ -24,6 +24,7 @@ use muelle_shell::{
     accessories::{Kind as AccessoryKind, Snapshot as AccessorySnapshot},
     appbar::{AppBar, Edge},
     launcher,
+    media_source::MediaSource,
     status::{self, AudioWatch, Network, NetworkWatch, Privacy, TaskbarButtons, Volume},
     system::{self, Battery},
     watch::RegistryWatch,
@@ -615,6 +616,8 @@ enum IslandAction {
     Toggle(Island),
     Media(MediaControl),
     Player(u64),
+    /// The player's artwork, title and artist: the app it plays in.
+    OpenPlaying,
     Volume(VolumeTrack),
     Seek(Span),
     Mute,
@@ -3029,6 +3032,18 @@ impl MenuBar {
         }
     }
 
+    /// The app playing and its song, for a click on the player's artwork,
+    /// title or artist.
+    pub fn playing_at(&self, x: f32, y: f32) -> Option<(MediaSource, String)> {
+        if self.output_menu.is_some() || self.panel_closing.is_some() {
+            return None; // The click closes the menu, or came too late.
+        }
+        let hit = self.island_hits.iter().find(|hit| hit.at(x, y))?;
+        let track = self.look.as_ref()?.track.as_ref()?;
+        matches!(hit.action, IslandAction::OpenPlaying)
+            .then(|| (track.source.clone(), track.title.clone()))
+    }
+
     pub fn click(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
         let action = self
             .island_hits
@@ -3130,6 +3145,8 @@ impl MenuBar {
                 IslandAction::ChooseOutput(index) => return self.choose_output(gfx, index),
                 // Handled on press/drag.
                 IslandAction::Volume(_) | IslandAction::Seek(_) => return Ok(()),
+                // Handled by the app, which knows the windows (`playing_at`).
+                IslandAction::OpenPlaying => return Ok(()),
                 IslandAction::Mute => {
                     if let Some(audio) = &mut self.audio {
                         audio.toggle_mute()?;
@@ -4834,6 +4851,19 @@ impl MenuBar {
                 0.55,
                 geometry.scale,
             )?;
+        }
+        if track.source.is_known() {
+            // The artwork and as much of the text as there is, in one piece.
+            let text = artist
+                .as_ref()
+                .map_or(title.width, |artist| artist.width.max(title.width));
+            self.island_hits.push(geometry.hit(
+                margin,
+                top,
+                text_left + text.min(available) - margin,
+                art,
+                IslandAction::OpenPlaying,
+            ));
         }
         // The same bars from draw to draw, so they ease between playing
         // and paused rather than jump.
@@ -9264,6 +9294,7 @@ mod island_tests {
         look.panel = Some(Island::Music);
         look.track = Some(Track::test_fixture());
         let track = look.track.as_mut().context("player selector fixture")?;
+        track.source = MediaSource::resolve("no-such-player.exe");
         track.player = 1;
         track.players = vec![
             media::Player {
@@ -9388,6 +9419,21 @@ mod island_tests {
         // Commit the synthetic player to input/cache state after the layout
         // matrix. build() alone does not update the open panel or cached Look.
         bar.apply_look(&gfx, look.clone())?;
+        // The artwork and the text beside it open the app; nothing else does.
+        let (left, top, right, bottom) = bar.player_switch_area.context("artwork and title")?;
+        let (art, middle) = (bottom - top, (top + bottom) / 2.0);
+        for (x, y, opens) in [
+            (left + 2.0, middle, true),
+            (left + art * 1.5, middle, true),
+            (right - 2.0, middle, false),
+            (left + 2.0, bottom + 4.0, false),
+            (left + 2.0, top - 4.0, false),
+        ] {
+            assert_eq!(bar.playing_at(x, y).is_some(), opens, "{x}, {y}");
+        }
+        bar.output_menu = Some(Vec::new()); // A click only closes the menu.
+        assert!(bar.playing_at(left + 2.0, middle).is_none());
+        bar.output_menu = None;
         let image = Arc::new(muelle_shell::icons::IconImage {
             width: 8,
             height: 8,

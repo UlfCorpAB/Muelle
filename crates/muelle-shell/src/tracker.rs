@@ -224,33 +224,36 @@ pub fn visible_rect(hwnd: isize) -> Option<RECT> {
 /// One process snapshot; only processes with the same file name are opened.
 #[must_use]
 pub fn is_running(app_id: &str) -> bool {
+    !app_id.starts_with(APPS_FOLDER) && running(app_id, |image| image == app_id).is_some()
+}
+
+/// The program (its normalized path) of a running process whose file is
+/// called `name`.
+pub(crate) fn running_program(name: &str) -> Option<String> {
+    running(name, |_| true)
+}
+
+/// The first running program with the file name of `path` that `accept` takes.
+fn running(path: &str, accept: impl Fn(&str) -> bool) -> Option<String> {
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
-    if app_id.starts_with(APPS_FOLDER) {
-        return false;
-    }
-    let Some(name) = std::path::Path::new(app_id)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map(str::to_lowercase)
-    else {
-        return false;
-    };
+    let name = std::path::Path::new(path)
+        .file_name()?
+        .to_str()?
+        .to_lowercase();
     // SAFETY: The snapshot is closed below; `entry` has its size set and
     // belongs to it.
     unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return false;
-        };
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
         let mut entry = PROCESSENTRY32W {
             dwSize: size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
-        let mut found = false;
+        let mut found = None;
         let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
-        while more && !found {
+        while more && found.is_none() {
             let len = entry
                 .szExeFile
                 .iter()
@@ -258,7 +261,8 @@ pub fn is_running(app_id: &str) -> bool {
                 .unwrap_or(entry.szExeFile.len());
             if String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase() == name {
                 found = process_image(entry.th32ProcessID)
-                    .is_some_and(|image| normalize_id(&image) == app_id);
+                    .map(|image| normalize_id(&image))
+                    .filter(|image| accept(image));
             }
             more = Process32NextW(snapshot, &mut entry).is_ok();
         }

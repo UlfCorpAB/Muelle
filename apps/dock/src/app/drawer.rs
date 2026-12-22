@@ -16,7 +16,7 @@ use windows::Win32::{
 
 use crate::peek::Peek;
 
-use super::{App, Outside, away_app};
+use super::{App, Entry, Outside, Role, away_app};
 
 /// Runs while the drawer is out, to tell when the pointer has left it.
 pub(super) const FOLD_TIMER: usize = 23;
@@ -98,7 +98,34 @@ impl Drawer {
     }
 }
 
+/// Whether the drawer's icons are all that came or went from `before` to
+/// `after`: the dock's own are the same, in the same places.
+pub(super) fn toggles_drawer(before: &[Entry], after: &[Entry]) -> bool {
+    let split = |entries: &[Entry]| {
+        entries
+            .iter()
+            .position(|entry| entry.role == Role::Away)
+            .unwrap_or(entries.len())
+    };
+    let (own, drawer) = before.split_at(split(before));
+    let (own_after, drawer_after) = after.split_at(split(after));
+    drawer.is_empty() != drawer_after.is_empty()
+        && own
+            .iter()
+            .map(|entry| &entry.id)
+            .eq(own_after.iter().map(|entry| &entry.id))
+}
+
 impl App {
+    /// Whether the previews open, or about to, are of an app in the drawer.
+    pub(super) fn previews_drawer(&self) -> bool {
+        self.preview
+            .as_ref()
+            .map(|view| view.app_id.as_str())
+            .or(self.preview_candidate.as_deref())
+            .is_some_and(|id| away_app(id).is_some())
+    }
+
     /// Right-click on the button or its drawer: slides it out, or back in.
     /// `false` if no app is open on another display.
     pub(super) fn toggle_drawer(&mut self) -> Result<bool> {
@@ -323,7 +350,6 @@ mod tests {
     use muelle_shell::tracker::TrackedWindow;
 
     use super::super::{
-        Entry, Role,
         displays::tests::placed,
         visibility::tests::{Fixture, queue},
         weather::input_tests::mount_with,
@@ -345,6 +371,31 @@ mod tests {
         assert!(!drawer.is_open() && !drawer.is_shut());
         (0..60).for_each(|_| drawer.motion.step(1.0 / 60.0));
         assert!(drawer.is_shut());
+    }
+
+    #[test]
+    fn only_the_drawer_coming_or_going_should_leave_the_docks_icons_alone() {
+        let dock = |own: &[&str], away: &[&str]| -> Vec<Entry> {
+            let icon = |id: &&str, role| Entry {
+                kind: ItemKind::Icon,
+                id: Some((*id).to_owned()),
+                role,
+                running: true,
+                away: role == Role::Away,
+                members: Vec::new(),
+            };
+            let own = own.iter().map(|id| icon(id, Role::App));
+            own.chain(away.iter().map(|id| icon(id, Role::Away)))
+                .collect()
+        };
+        let shut = dock(&["a", "b"], &[]);
+        let open = dock(&["a", "b"], &["x", "y"]);
+        assert!(toggles_drawer(&shut, &open) && toggles_drawer(&open, &shut));
+        // Another app in the dock, or in the open drawer, moves the others.
+        assert!(!toggles_drawer(&open, &dock(&["a", "b", "c"], &[])));
+        assert!(!toggles_drawer(&open, &dock(&["b", "a"], &[])));
+        assert!(!toggles_drawer(&open, &dock(&["a", "b"], &["y"])));
+        assert!(!toggles_drawer(&shut, &shut));
     }
 
     #[test]

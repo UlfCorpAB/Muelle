@@ -1169,8 +1169,58 @@ pub(crate) fn indicator_box(side: f32) -> f32 {
     side + 2.0 * (side / 4.0).round()
 }
 
-/// An icon still coming out of the drawer starts this small.
-const EMERGING_SCALE: f32 = 0.7;
+/// Where the icons go: the dock's own and, behind them, those of the drawer
+/// that the end button slides out.
+struct Layers {
+    dock: ContainerVisual,
+    drawer: Option<DrawerLayer>,
+}
+
+impl Layers {
+    /// The layer of the slot at `index`.
+    fn of(&self, index: usize) -> &ContainerVisual {
+        match &self.drawer {
+            Some(drawer) if index >= drawer.first => &drawer.tray,
+            _ => &self.dock,
+        }
+    }
+}
+
+/// The drawer's icons come from under the dock's own part: they show only
+/// past the seam between the two.
+struct DrawerLayer {
+    /// Its first slot.
+    first: usize,
+    /// Cuts off what is outside it.
+    opening: ContainerVisual,
+    /// Holds the icons, in the dock window's coordinates.
+    tray: ContainerVisual,
+}
+
+/// How far inward the drawer's icons may reach, in depths of the dock.
+const DRAWER_REACH: f32 = 3.0;
+
+impl DrawerLayer {
+    fn build(c: &windows::UI::Composition::Compositor, first: usize) -> Result<Self> {
+        let opening = c.CreateContainerVisual()?;
+        opening.SetClip(&c.CreateInsetClip()?)?;
+        let tray = c.CreateContainerVisual()?;
+        opening.Children()?.InsertAtTop(&tray)?;
+        Ok(Self {
+            first,
+            opening,
+            tray,
+        })
+    }
+
+    /// Shows only what is inside `rect`, in the window.
+    fn open(&self, rect: Rect) -> Result<()> {
+        self.opening.SetOffset(v3(rect.x, rect.y))?;
+        self.opening.SetSize(v2(rect.width.max(0.0), rect.height))?;
+        self.tray.SetOffset(v3(-rect.x, -rect.y))?;
+        Ok(())
+    }
+}
 
 struct Label {
     visual: SpriteVisual,
@@ -1199,11 +1249,13 @@ pub struct Scene {
     label_gap: f32,
     indicator_size: f32,
     indicator_y: f32,
-    frames: [Visual; 3],
+    /// Casts the shadow of the dock's own part.
+    shadow: Visual,
+    frames: [Visual; 2],
     outline: CompositionRoundedRectangleGeometry,
     edges: Edges,
     button: Option<EndButton>,
-    content: ContainerVisual,
+    layers: Layers,
     /// Frame drawn around the icon a dragged app would join.
     merge: ShapeVisual,
     merge_geometry: CompositionRoundedRectangleGeometry,
@@ -1308,11 +1360,24 @@ impl Scene {
         merge.SetIsVisible(false)?;
         children.InsertAtTop(&merge)?;
 
+        let drawer = layout
+            .drawer
+            .map(|drawer| DrawerLayer::build(c, drawer.first))
+            .transpose()?;
+        if let Some(drawer) = &drawer {
+            children.InsertAtTop(&drawer.opening)?;
+        }
+        let slot_layers = Layers {
+            dock: content.clone(),
+            drawer,
+        };
+
         let mut slots = Vec::with_capacity(layout.slots.len());
         let mut badges = Vec::with_capacity(layout.slots.len());
         let mut indicators = Vec::with_capacity(layout.slots.len());
         let mut labels = Vec::with_capacity(layout.slots.len());
-        for (slot, item) in layout.slots.iter().zip(input.contents) {
+        for (index, (slot, item)) in layout.slots.iter().zip(input.contents).enumerate() {
+            let children = slot_layers.of(index).Children()?;
             let visual = c.CreateSpriteVisual()?;
             match (slot.kind, item.icon) {
                 (ItemKind::Separator, _) => {
@@ -1360,11 +1425,12 @@ impl Scene {
             label_gap: 8.0 * scale,
             indicator_size,
             indicator_y: layout.height - (dot + indicator_size) / 2.0 - (2.0 * scale).round(),
-            frames: [shadow_host.cast()?, glass.cast()?, rim.cast()?],
+            shadow: shadow_host.cast()?,
+            frames: [glass.cast()?, rim.cast()?],
             outline,
             edges,
             button,
-            content,
+            layers: slot_layers,
             merge,
             merge_geometry,
             merge_stroke,
@@ -1391,7 +1457,8 @@ impl Scene {
         gfx: &Gfx,
         images: impl Iterator<Item = Option<Rc<IconImage>>>,
     ) -> Result<()> {
-        for (slot, image) in self.overlays.iter_mut().zip(images) {
+        for (index, (slot, image)) in self.overlays.iter_mut().zip(images).enumerate() {
+            let layer = self.layers.of(index);
             let same = match (slot.as_ref(), image.as_ref()) {
                 (Some((old, _)), Some(new)) => Rc::ptr_eq(old, new),
                 (None, None) => true,
@@ -1401,7 +1468,7 @@ impl Scene {
                 continue;
             }
             if let Some((_, visual)) = slot.take() {
-                self.content.Children()?.Remove(&visual)?;
+                layer.Children()?.Remove(&visual)?;
             }
             if let Some(image) = image {
                 let c = &gfx.compositor;
@@ -1409,7 +1476,7 @@ impl Scene {
                 brush.SetStretch(CompositionStretch::Uniform)?;
                 let visual = c.CreateSpriteVisual()?;
                 visual.SetBrush(&brush)?;
-                self.content.Children()?.InsertAtTop(&visual)?;
+                layer.Children()?.InsertAtTop(&visual)?;
                 *slot = Some((image, visual));
             }
         }
@@ -1423,19 +1490,20 @@ impl Scene {
         gfx: &Gfx,
         badges: impl Iterator<Item = Option<Badge>>,
     ) -> Result<()> {
-        for (slot, badge) in self.counts.iter_mut().zip(badges) {
+        for (index, (slot, badge)) in self.counts.iter_mut().zip(badges).enumerate() {
+            let layer = self.layers.of(index);
             if slot.as_ref().map(|(shown, _, _)| *shown) == badge {
                 continue;
             }
             if let Some((_, visual, _)) = slot.take() {
-                self.content.Children()?.Remove(&visual)?;
+                layer.Children()?.Remove(&visual)?;
             }
             if let Some(badge) = badge {
                 let drawn = gfx.badge_brush(&badge.text(), self.attention_theme.light)?;
                 drawn.brush.SetStretch(CompositionStretch::Fill)?;
                 let visual = gfx.compositor.CreateSpriteVisual()?;
                 visual.SetBrush(&drawn.brush)?;
-                self.content.Children()?.InsertAtTop(&visual)?;
+                layer.Children()?.InsertAtTop(&visual)?;
                 *slot = Some((badge, visual, drawn.width / drawn.height));
             }
         }
@@ -1443,10 +1511,11 @@ impl Scene {
     }
 
     pub fn set_attention(&mut self, gfx: &Gfx, pending: impl Iterator<Item = bool>) -> Result<()> {
-        for (notice, on) in self.attention.iter_mut().zip(pending) {
+        for (index, (notice, on)) in self.attention.iter_mut().zip(pending).enumerate() {
             if on && notice.is_none() {
                 let badge = AttentionBadge::new(gfx, self.attention_theme)?;
-                self.content.Children()?.InsertAtTop(&badge.visual)?;
+                let layer = self.layers.of(index);
+                layer.Children()?.InsertAtTop(&badge.visual)?;
                 *notice = Some(badge);
             }
             if let Some(badge) = notice {
@@ -1495,6 +1564,19 @@ impl Scene {
             frame.SetSize(size)?;
             frame.SetOffset(offset)?;
         }
+        // The drawer slides out without moving the shadow: it keeps to the
+        // dock as it is with the drawer in, up to the button by the seam.
+        let shaded = match (state.drawer, &self.button) {
+            (Some((_, seam)), Some(end)) => place(Rect {
+                x: start,
+                y: 0.0,
+                width: (fit(seam) + end.length - start).min(length),
+                height: self.height,
+            }),
+            _ => plate,
+        };
+        self.shadow.SetSize(v2(shaded.width, shaded.height))?;
+        self.shadow.SetOffset(v3(shaded.x, shaded.y))?;
         self.outline.SetSize(size)?;
         self.edges.resize(size)?;
         if let Some(end) = &self.button {
@@ -1516,29 +1598,32 @@ impl Scene {
             })?;
             end.show(button)?;
         }
+        if let (Some(layer), Some((_, seam))) = (&self.layers.drawer, state.drawer) {
+            // From past the seam's two hairlines, which are the edge of the
+            // dock's own part; inward there is room for icons that grow or
+            // bounce.
+            let seam = fit(seam) + 2.0 * self.scale.max(1.0);
+            layer.open(place(Rect {
+                x: seam,
+                y: -DRAWER_REACH * self.height,
+                width: start + length - seam,
+                height: (DRAWER_REACH + 1.0) * self.height,
+            }))?;
+        }
 
         for (index, rect) in state.rects.iter().enumerate() {
-            // Coming out of the drawer, an icon grows and clears as it goes.
-            let emerged = state.emerged(index);
-            let shrunk = (1.0 - emerged) * (1.0 - EMERGING_SCALE);
             let Rect {
                 x,
                 y,
                 width,
                 height,
-            } = Rect {
-                x: rect.x + rect.width * shrunk / 2.0,
-                y: rect.y + rect.height * shrunk / 2.0,
-                width: rect.width * (1.0 - shrunk),
-                height: rect.height * (1.0 - shrunk),
-            };
+            } = *rect;
             let dragged = drag.filter(|drag| drag.index == index);
-            let opacity = emerged
-                * match dragged {
-                    Some(drag) if drag.ghost => 0.35,
-                    Some(drag) if drag.removing => 0.55,
-                    _ => 1.0,
-                };
+            let opacity = match dragged {
+                Some(drag) if drag.ghost => 0.35,
+                Some(drag) if drag.removing => 0.55,
+                _ => 1.0,
+            };
             let (x, y) = match dragged.filter(|drag| !drag.ghost) {
                 Some(drag) => (drag.center.0 - width / 2.0, drag.center.1 - height / 2.0),
                 None => (x, y - lifts.get(index).copied().unwrap_or(0.0)),
@@ -1615,7 +1700,6 @@ impl Scene {
             }
             if let Some(Some(indicator)) = self.indicators.get(index) {
                 indicator.SetIsVisible(dragged.is_none())?;
-                indicator.SetOpacity(emerged)?;
                 indicator.SetOffset(v3(fit(dot.x), fit(dot.y)))?;
             }
             if let Some(Some(label)) = self.labels.get(index) {
@@ -1663,7 +1747,7 @@ impl Scene {
             return Ok(());
         }
         if let Some(visual) = index.and_then(|index| self.slots.get(index)) {
-            let children = self.content.Children()?;
+            let children = self.layers.dock.Children()?;
             children.Remove(visual)?;
             children.InsertAtTop(visual)?;
             if let Some(Some(badge)) = index.and_then(|index| self.badges.get(index)) {

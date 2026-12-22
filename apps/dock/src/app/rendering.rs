@@ -22,8 +22,31 @@ use super::{
     App, BADGE_CORNER, BOUNCE_HEIGHT, ENTER_HALO, Entry, FLOAT_MARGIN, LABEL_ROOM, LEAVE_HALO,
     RANGE_IN_ICONS, REORDER_DURATION, REVEAL_STRIP, ReorderMotion, Role, SHADOW_ROOM,
     SHOW_DESKTOP_ID, SIDE_LABEL_MAX, START_ID, Stage, StageKey, TRIM_DELAY_MS, TRIM_TIMER, away_id,
-    drawer::Drawer, place, window_id, window_of,
+    drawer::{Drawer, toggles_drawer},
+    place, window_id, window_of,
 };
+
+/// The dock's own window: click-through, along the whole screen edge and
+/// `depth` pixels deep, whatever the dock's length. Windows moves a window at
+/// once but shows what changed inside it a frame later: one that followed the
+/// dock's ends showed the dock out of place for that frame.
+fn canvas(edge: DockEdge, screen: RECT, depth: f32) -> RECT {
+    let depth = depth.ceil() as i32;
+    match edge {
+        DockEdge::Bottom => RECT {
+            top: screen.bottom - depth,
+            ..screen
+        },
+        DockEdge::Left => RECT {
+            right: screen.left + depth,
+            ..screen
+        },
+        DockEdge::Right => RECT {
+            left: screen.right - depth,
+            ..screen
+        },
+    }
+}
 
 /// One geometry source for every edge; the gap is already DPI-scaled by the caller.
 fn dock_origin(
@@ -221,7 +244,19 @@ impl App {
         if self.stage.as_ref().is_some_and(|stage| stage.key == key) {
             return Ok(());
         }
-        self.close_preview();
+        // Only the drawer coming or going leaves the dock's own icons where
+        // they are, and the previews of one of them with it.
+        let only_drawer = self.stage.as_ref().is_some_and(|stage| {
+            stage.key.screen == key.screen
+                && stage.key.edge == key.edge
+                && stage.key.scale == key.scale
+                && stage.key.look == key.look
+                && stage.key.weather == key.weather
+                && toggles_drawer(&stage.key.entries, &key.entries)
+        });
+        if !only_drawer || self.previews_drawer() {
+            self.close_preview();
+        }
         // Retained popups belong to the material/DPI/display they opened with.
         // Close a stale group on these events, as we already do for previews;
         // ordinary roster/attention changes still keep its current visual tree.
@@ -294,6 +329,9 @@ impl App {
             dock
         };
         let mut dock = make_layout(&metrics);
+        // How far in the magnified dock reaches at full size: one made
+        // smaller to fit reaches less.
+        let full_depth = dock.height.round() + (metrics.icon * (max_scale - 1.0)).ceil();
         let available = (length_room - 2.0 * px(FLOAT_MARGIN)).max(1.0);
         // A side dock often fills the height. Magnified, it spreads by up to
         // half its growth past each end, which would put the first icon
@@ -402,19 +440,11 @@ impl App {
         // Labels show inward of the icon: above it on the bottom, beside it
         // on a side, where they need their full width.
         let label_room = if edge.is_vertical() {
-            let widest = self
-                .assets
-                .values()
-                .filter_map(|asset| asset.label.as_ref())
-                .chain(&self.remove_label)
-                .map(|label| label.width)
-                .fold(0.0_f32, f32::max);
-            px(12.0) + widest.min(px(SIDE_LABEL_MAX))
+            px(12.0) + px(SIDE_LABEL_MAX)
         } else {
             px(LABEL_ROOM)
         };
-        let (room_x, room_top) = (room + side_growth, rise + label_room);
-        let window_zone = zone(room_x, room_top, room_x, room.max(margin));
+        let window_zone = canvas(edge, screen, margin + full_depth + label_room);
         let window_frame = DockFrame::new(
             edge,
             (
@@ -461,6 +491,7 @@ impl App {
                 || previous.key.screen != key.screen
                 || previous.key.edge != key.edge
                 || previous.scale != scale
+                || (only_drawer && previous.icon == metrics.icon)
                 || previous
                     .key
                     .entries
@@ -778,6 +809,24 @@ impl App {
 #[cfg(test)]
 mod placement_tests {
     use super::*;
+
+    #[test]
+    fn the_docks_window_should_lie_along_the_whole_edge_of_its_screen() {
+        let screen = RECT {
+            left: 2560,
+            top: -200,
+            right: 4480,
+            bottom: 880,
+        };
+        let [bottom, left, right] = [DockEdge::Bottom, DockEdge::Left, DockEdge::Right]
+            .map(|edge| canvas(edge, screen, 158.2));
+        assert_eq!((bottom.left, bottom.right), (2560, 4480));
+        assert_eq!((bottom.top, bottom.bottom), (880 - 159, 880));
+        assert_eq!((left.top, left.bottom), (-200, 880));
+        assert_eq!((left.left, left.right), (2560, 2560 + 159));
+        assert_eq!((right.top, right.bottom), (-200, 880));
+        assert_eq!((right.left, right.right), (4480 - 159, 4480));
+    }
 
     #[test]
     fn edge_distance_is_scaled_on_every_edge_and_negative_monitor_coordinates() {

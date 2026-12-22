@@ -449,3 +449,80 @@ fn native_end_button_is_the_glass_end_on_every_edge_and_at_every_scale() -> Resu
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "Requires Windows desktop composition; creates no visible window"]
+fn native_shadow_stays_under_the_docks_own_part_while_the_drawer_slides() -> Result<()> {
+    use muelle_core::{
+        layout::{Metrics, end_button_length, layout},
+        magnify::{Magnifier, magnify},
+    };
+    use windows::Win32::System::WinRT::{
+        CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
+        DispatcherQueueOptions,
+    };
+    let _queue = unsafe {
+        CreateDispatcherQueueController(DispatcherQueueOptions {
+            dwSize: size_of::<DispatcherQueueOptions>() as u32,
+            threadType: DQTYPE_THREAD_CURRENT,
+            apartmentType: DQTAT_COM_STA,
+        })?
+    };
+    let gfx = Gfx::new()?;
+    let magnifier = Magnifier {
+        range: 180.0,
+        max_scale: 1.5,
+    };
+    for edge in [DockEdge::Bottom, DockEdge::Left, DockEdge::Right] {
+        // Where the shadow and the glass are with the drawer this far out;
+        // none at all for a dock without one.
+        let placed = |open: Option<f32>| -> Result<_> {
+            let mut dock = layout(&[ItemKind::Icon; 3], &Metrics::DEFAULT);
+            if open.is_some() {
+                dock.add_drawer(2, &Metrics::DEFAULT);
+            }
+            dock.add_end_button(end_button_length(dock.height, dock.height * 0.5).round());
+            if let (Some(drawer), Some(open)) = (&mut dock.drawer, open) {
+                drawer.open = open;
+            }
+            let contents = vec![SlotContent::default(); dock.slots.len()];
+            let scene = Scene::build(
+                &gfx,
+                &SceneInput {
+                    layout: &dock,
+                    contents: &contents,
+                    theme: Theme::new(Look {
+                        material: Material::Frosted,
+                        light: false,
+                        glass: true,
+                        transparency: 50,
+                    }),
+                    scale: 1.0,
+                    frame: DockFrame::new(edge, (40.0, 60.0), dock.height),
+                    remove_label: None,
+                },
+            )?;
+            scene.apply(&Frame {
+                state: &magnify(&dock, 0.0, 0.0, &magnifier),
+                hovered: None,
+                lifts: &vec![0.0; dock.slots.len()],
+                drag: None,
+                target: None,
+                button: ButtonState::Idle,
+                slide: 0.0,
+                snap: false,
+            })?;
+            let (offset, size) = (scene.shadow.Offset()?, scene.shadow.Size()?);
+            let glass = scene.outline.Size()?;
+            Ok(([offset.X, offset.Y, size.X, size.Y], [glass.X, glass.Y]))
+        };
+        let (shadow, glass) = placed(None)?;
+        assert_eq!(shadow[2..], glass, "{edge:?}");
+        for open in [0.0, 0.4, 1.0] {
+            let (now, _) = placed(Some(open))?;
+            let moved = shadow.iter().zip(now).any(|(a, b)| (a - b).abs() > 1e-2);
+            assert!(!moved, "{edge:?}, {open} out: {now:?} was {shadow:?}");
+        }
+    }
+    Ok(())
+}

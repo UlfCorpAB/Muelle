@@ -333,6 +333,11 @@ cd apps\settings; pnpm test; pnpm build
       window of ours with a live DWM picture over that display, dimmed by `DIM`. The window
       itself is never touched. A click brings it here (`Outside::MoveToScreen`, item 12).
     - The weather card steps aside while the drawer is out.
+    - The drawer's icons come from behind the dock's own part: `scene::DrawerLayer` cuts them
+      off at the seam. The shadow keeps to the dock's own part (`Scene::shadow`).
+    - The dock's window lies along the whole screen edge (`canvas`, `app/rendering.rs`). Keep it
+      from following the dock's ends: Windows moves a window a frame before it shows what
+      changed inside, so the dock jumped sideways for a frame when the drawer had shut.
 
 ## Open items
 
@@ -346,5 +351,8 @@ cd apps\settings; pnpm test; pnpm build
   frosted panel and switching outputs on real devices were not yet seen working.
 - Lyrics (item 7) pushed 2026-12-04; the snug pill shape beside the notch was the last
   visual change and the owner had not yet sent a screenshot of it.
+- The dock's shadow shows only as a small patch under the middle, though it is sized to the
+  whole dock (`Scene::build`; its nine-grid mask seems not to stretch). Told the owner on
+  2026-12-23; spreading it out would change the dock's look at rest.
 - Magnification feel: `FOCUS_OMEGA` (higher = snappier, lower = floatier) and
   `HOVER_OMEGA` (entry/exit), both in `apps/dock/src/app.rs`.

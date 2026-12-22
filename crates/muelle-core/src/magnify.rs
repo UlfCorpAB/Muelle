@@ -79,19 +79,6 @@ impl Magnified {
         self.drawer.is_some_and(|(_, start)| along >= start)
     }
 
-    /// How much of the slot at `index` has come out of the drawer: 1 once
-    /// all of it has, and for every slot that is not in it.
-    #[must_use]
-    pub fn emerged(&self, index: usize) -> f32 {
-        match (self.drawer, self.rects.get(index)) {
-            (Some((first, start)), Some(rect)) if index >= first && rect.width > 0.0 => {
-                let half = rect.width / 2.0;
-                ((rect.x + half - start) / half).clamp(0.0, 1.0)
-            }
-            _ => 1.0,
-        }
-    }
-
     /// Whether the point `(along, across)` is on that button. `halo` is how
     /// far past the glass it still counts; toward the screen edge it always
     /// does, as for the icons, so the strip under the dock works too.
@@ -341,7 +328,13 @@ mod tests {
                 assert!((result.left - expected.left).abs() < 1e-3);
                 assert!((result.right - expected.right).abs() < 1e-3);
                 assert_eq!(result.rects[..8], expected.rects[..]);
-                assert!((8..12).all(|index| result.emerged(index) == 0.0));
+                // All of them lie under the dock's own part, up to the seam.
+                let seam = result.drawer.map_or(f32::NAN, |(_, start)| start);
+                assert!(
+                    result.rects[8..]
+                        .iter()
+                        .all(|rect| rect.x + rect.width <= seam)
+                );
                 assert_eq!(result.icon_at(&shut, cursor, M.gap), {
                     expected.icon_at(&plain, cursor, M.gap)
                 });
@@ -356,11 +349,12 @@ mod tests {
         let slots: Vec<Rect> = open.slots.iter().map(|slot| slot.rect).collect();
         assert_eq!(rest.rects, slots);
         assert_eq!((rest.left, rest.right), (0.0, open.width));
-        assert!((0..12).all(|index| rest.emerged(index) == 1.0));
         let cursor = center(&open.slots[9].rect);
         let result = magnify(&open, cursor, 1.0, &MAGNIFIER);
         assert!((result.rects[9].width - M.icon * 1.6).abs() < 1e-3);
-        assert!((0..12).all(|index| result.emerged(index) == 1.0));
+        // Out, none of them is left under it, however large.
+        let seam = result.drawer.map_or(f32::NAN, |(_, start)| start);
+        assert!(result.rects[8..].iter().all(|rect| rect.x >= seam));
         assert!((-result.left - (result.right - open.width)).abs() < 1e-3);
     }
 
@@ -379,8 +373,6 @@ mod tests {
                 // The last icon leads and none passes the button.
                 let last = state.rects[11];
                 assert!(last.x + last.width <= button + 1e-3);
-                let out: Vec<f32> = (8..12).map(|index| state.emerged(index)).collect();
-                assert!(out.windows(2).all(|pair| pair[0] <= pair[1]), "{out:?}");
             }
         }
     }

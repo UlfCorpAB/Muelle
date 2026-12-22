@@ -21,8 +21,8 @@ use crate::scene::{ButtonState, Drag, Frame, Scene, SceneInput, SlotContent, The
 use super::{
     App, BADGE_CORNER, BOUNCE_HEIGHT, ENTER_HALO, Entry, FLOAT_MARGIN, LABEL_ROOM, LEAVE_HALO,
     RANGE_IN_ICONS, REORDER_DURATION, REVEAL_STRIP, ReorderMotion, Role, SHADOW_ROOM,
-    SHOW_DESKTOP_ID, SIDE_LABEL_MAX, START_ID, Stage, StageKey, TRIM_DELAY_MS, TRIM_TIMER, place,
-    window_id, window_of,
+    SHOW_DESKTOP_ID, SIDE_LABEL_MAX, START_ID, Stage, StageKey, TRIM_DELAY_MS, TRIM_TIMER, away_id,
+    drawer::Drawer, place, window_id, window_of,
 };
 
 /// One geometry source for every edge; the gap is already DPI-scaled by the caller.
@@ -47,14 +47,18 @@ fn dock_origin(
 }
 
 impl App {
-    /// List of items: apps, recents, Downloads, and recycle bin, separated into
-    /// sections as in macOS.
-    pub(super) fn current_entries(&self) -> Vec<Entry> {
+    /// The items of a dock on the display `screen`: apps, recents, Downloads,
+    /// and recycle bin, separated into sections as in macOS. On another
+    /// display than the main one, only Start and the apps open there. Last,
+    /// what the Show Desktop button slid out.
+    pub(super) fn current_entries(&self, screen: RECT) -> Vec<Entry> {
+        let main = self.is_main_dock(screen);
         let separator = || Entry {
             kind: ItemKind::Separator,
             id: None,
             role: Role::Folder,
             running: false,
+            away: false,
             members: Vec::new(),
         };
         let icon = |id: &str, role: Role, running: bool| Entry {
@@ -62,25 +66,29 @@ impl App {
             id: Some(id.to_owned()),
             role,
             running,
+            away: false,
             members: Vec::new(),
         };
 
         let mut entries: Vec<Entry> = self
             .roster
-            .apps()
+            .apps_on(main, |id| self.app_is_on(id, screen))
             .iter()
-            .map(|app| match self.roster.group(&app.id) {
-                Some(group) => Entry {
-                    members: group.apps.clone(),
-                    ..icon(&app.id, Role::Group, app.running)
-                },
-                None => icon(&app.id, Role::App, app.running),
+            .map(|app| Entry {
+                away: app.away,
+                ..match self.roster.group(&app.id) {
+                    Some(group) => Entry {
+                        members: group.apps.clone(),
+                        ..icon(&app.id, Role::Group, app.running)
+                    },
+                    None => icon(&app.id, Role::App, app.running),
+                }
             })
             .collect();
         if self.config.show_start {
             entries.insert(0, icon(START_ID, Role::Start, false));
         }
-        if self.config.show_recents && !self.roster.recent().is_empty() {
+        if main && self.config.show_recents && !self.roster.recent().is_empty() {
             entries.push(separator());
             entries.extend(
                 self.roster
@@ -96,18 +104,20 @@ impl App {
             entries.extend(
                 self.minimized
                     .iter()
+                    .filter(|&&hwnd| self.displays.has(hwnd, screen))
                     .map(|&hwnd| icon(&window_id(hwnd), Role::Window, false)),
             );
         }
-        if let Some(folder) = &self.config.shortcuts_folder {
+        if main && let Some(folder) = &self.config.shortcuts_folder {
             entries.push(icon(folder, Role::Shortcuts, false));
         }
-        if self.config.show_downloads
+        if main
+            && self.config.show_downloads
             && let Some(downloads) = &self.downloads
         {
             entries.push(icon(downloads, Role::Folder, false));
         }
-        if self.config.show_trash {
+        if main && self.config.show_trash {
             entries.push(icon(recycle_bin::PARSING_NAME, Role::Trash, false));
         }
         // Hiding fixed items can leave a section empty. Never leave loose dividers.
@@ -123,6 +133,12 @@ impl App {
             .is_some_and(|entry| entry.kind == ItemKind::Separator)
         {
             entries.pop();
+        }
+        if let Some(drawer) = &self.drawer {
+            entries.extend(drawer.apps().iter().map(|app| Entry {
+                away: true,
+                ..icon(&away_id(app), Role::Away, true)
+            }));
         }
         entries
     }
@@ -179,6 +195,8 @@ impl App {
         let monitor = self
             .dock_monitor()
             .context("no se pudo consultar el monitor del dock")?;
+        self.read_displays();
+        self.update_drawer(monitor.screen);
         let edge = self.position();
         let key = StageKey {
             edge_gap: self.config.dock_edge_gap,
@@ -195,8 +213,10 @@ impl App {
             density: self.config.dock_density,
             max_scale: self.config.max_scale(),
             indicators: self.config.show_indicators,
-            weather: self.config.weather,
-            entries: self.current_entries(),
+            // The drawer takes the card's place while it is out: the icons
+            // must stay together for the magnification to run along them.
+            weather: self.config.weather && self.drawer.is_none(),
+            entries: self.current_entries(monitor.screen),
         };
         if self.stage.as_ref().is_some_and(|stage| stage.key == key) {
             return Ok(());
@@ -241,7 +261,15 @@ impl App {
         } else {
             screen_width
         };
-        let kinds: Vec<ItemKind> = key.entries.iter().map(|entry| entry.kind).collect();
+        let in_drawer = key
+            .entries
+            .iter()
+            .filter(|entry| entry.role == Role::Away)
+            .count();
+        let kinds: Vec<ItemKind> = key.entries[..key.entries.len() - in_drawer]
+            .iter()
+            .map(|entry| entry.kind)
+            .collect();
         let make_layout = |metrics: &Metrics| {
             let mut dock = layout(&kinds, metrics);
             if key.weather {
@@ -250,7 +278,19 @@ impl App {
             // Show Desktop, in the glass's own trailing end: after everything
             // else, as the corner of the Windows taskbar is.
             let radius = dock.height * self.config.dock_roundness();
-            dock.add_end_button(end_button_length(dock.height, radius));
+            let button = end_button_length(dock.height, radius);
+            // Whole pixels, the same with and without the drawer.
+            dock.width = (dock.width + button).round() - button.round();
+            if !key.weather {
+                dock.elastic_width = dock.width;
+            }
+            // What the button slides out goes before its free end.
+            dock.add_drawer(in_drawer, metrics);
+            if dock.drawer.is_some() {
+                dock.width = dock.width.round();
+                dock.elastic_width = dock.width;
+            }
+            dock.add_end_button(button.round());
             dock
         };
         let mut dock = make_layout(&metrics);
@@ -274,11 +314,6 @@ impl App {
             metrics = metrics.scaled(available / (dock.width + spread));
             dock = make_layout(&metrics);
         }
-        dock.width = dock.width.round();
-        dock.end_button = dock.end_button.round();
-        if !key.weather {
-            dock.elastic_width = dock.width - dock.end_button;
-        }
         dock.height = dock.height.round();
 
         self.entries = key.entries.clone();
@@ -300,13 +335,29 @@ impl App {
         // Position relative to the screen, not the work area; the work area
         // already excludes the strip reserved by the dock.
         let margin = px(key.edge_gap as f32);
+        // The drawer comes out past the dock's end, which stays where it is.
         let (dock_x, dock_y) = dock_origin(
             screen,
             edge,
             key.top_inset,
-            (dock.width, dock.height),
+            (dock.shut_width(), dock.height),
             margin,
         );
+        if let Some(drawer) = &mut dock.drawer {
+            let (start, near, far) = if edge.is_vertical() {
+                (dock_y, span_start, screen.bottom as f32)
+            } else {
+                (dock_x, screen.left as f32, screen.right as f32)
+            };
+            // Without room for all of it, the dock makes some.
+            let room = px(FLOAT_MARGIN) + side_growth;
+            drawer.lean = (start + dock.width - (far - room))
+                .min(start - (near + room))
+                .max(0.0)
+                .round();
+            drawer.open = self.drawer.as_ref().map_or(1.0, Drawer::out);
+        }
+        let lean = dock.drawer.map_or(0.0, |drawer| drawer.lean);
         let frame = DockFrame::new(edge, (dock_x, dock_y), dock.height);
         // A hidden dock leaves the whole screen to maximized windows.
         let strip = if self.config.hides_automatically() {
@@ -328,20 +379,20 @@ impl App {
         // receive the sliding dock or its mouse input while it slides.
         let zone = move |before: f32, inward: f32, after: f32, outward: f32| match edge {
             DockEdge::Bottom => RECT {
-                left: (dock_x - before) as i32,
+                left: (dock_x - lean - before) as i32,
                 top: (dock_y - inward) as i32,
                 right: (dock_right + after) as i32,
                 bottom: ((dock_bottom + outward) as i32).min(screen.bottom),
             },
             DockEdge::Left => RECT {
                 left: ((dock_x - outward) as i32).max(screen.left),
-                top: (dock_y - before) as i32,
+                top: (dock_y - lean - before) as i32,
                 right: (dock_right + inward) as i32,
                 bottom: (dock_bottom + after) as i32,
             },
             DockEdge::Right => RECT {
                 left: (dock_x - inward) as i32,
-                top: (dock_y - before) as i32,
+                top: (dock_y - lean - before) as i32,
                 right: ((dock_right + outward) as i32).min(screen.right),
                 bottom: (dock_bottom + after) as i32,
             },
@@ -388,6 +439,7 @@ impl App {
                     icon: asset.and_then(|asset| asset.icon.as_ref()),
                     label: asset.and_then(|asset| asset.label.as_ref()),
                     running: entry.running && self.config.show_indicators,
+                    away: entry.away,
                     badge,
                 }
             })
@@ -581,6 +633,10 @@ impl App {
             self.sync_weather();
             return Ok(());
         };
+        if let Some(drawer) = &mut stage.layout.drawer {
+            // Without its state, the drawer has just been let go of shut.
+            drawer.open = self.drawer.as_ref().map_or(0.0, Drawer::out);
+        }
         let mut state = magnify(
             &stage.layout,
             self.focus.value,

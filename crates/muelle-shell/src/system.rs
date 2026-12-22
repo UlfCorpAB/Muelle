@@ -6,10 +6,11 @@ pub mod displays;
 
 use windows::{
     Win32::{
-        Foundation::{LPARAM, POINT, RECT},
+        Foundation::{HWND, LPARAM, POINT, RECT},
         Graphics::Gdi::{
-            EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONULL,
-            MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+            EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
+            MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+            MonitorFromWindow,
         },
         System::Com::CoTaskMemFree,
         System::Registry::{
@@ -204,6 +205,15 @@ pub fn primary_monitor() -> Option<Monitor> {
 pub fn monitor_at(point: POINT) -> Option<Monitor> {
     // SAFETY: Read-only monitor lookup.
     monitor_info(unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONULL) })
+}
+
+/// Bounds of the display `hwnd` is on, by most of its area. A minimized
+/// window counts as where it was before.
+#[must_use]
+pub fn window_screen(hwnd: isize) -> Option<RECT> {
+    // SAFETY: Read-only lookup; a window that is gone gets a display anyway.
+    let monitor = unsafe { MonitorFromWindow(HWND(hwnd as *mut _), MONITOR_DEFAULTTONEAREST) };
+    monitor_info(monitor).map(|monitor| monitor.screen)
 }
 
 /// Physical bounds of the connected displays, including negative coordinates.

@@ -46,7 +46,9 @@ use windows::{
     core::{BOOL, Interface, w},
 };
 
-use crate::{assets::Visuals, drop::DropTarget, gfx::Gfx, strings, thumbnails::Thumbnails};
+use crate::{
+    assets::Visuals, drop::DropTarget, gfx::Gfx, peek::Peek, strings, thumbnails::Thumbnails,
+};
 
 use super::{
     APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
@@ -316,6 +318,9 @@ pub fn run() -> Result<()> {
             cursor: 0.0,
             across: 0.0,
             on_button: false,
+            displays: super::displays::Displays::default(),
+            drawer: None,
+            peek: None,
             focus: Spring::at(0.0, FOCUS_OMEGA),
             amount: Spring::at(0.0, HOVER_OMEGA),
             last_frame: Instant::now(),
@@ -571,6 +576,7 @@ impl App {
         self.amount.step(dt);
         self.slide.step(dt);
         self.last_frame = now;
+        self.step_drawer(dt)?;
         if self
             .moving_since
             .is_some_and(|since| since.elapsed() >= super::DOCK_MOVED_LIMIT)
@@ -657,6 +663,11 @@ impl App {
         !self.focus.is_settled()
             || !self.amount.is_settled()
             || !self.slide.is_settled()
+            || self
+                .drawer
+                .as_ref()
+                .is_some_and(super::drawer::Drawer::is_moving)
+            || self.peek.as_ref().is_some_and(Peek::is_moving)
             || self
                 .stage
                 .as_ref()

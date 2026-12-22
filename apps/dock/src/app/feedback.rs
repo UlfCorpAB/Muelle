@@ -21,7 +21,7 @@ use super::{
     APP_BADGES_CHANGED, ATTENTION_HOPS, App, BIN_QUERY, BIN_STATE, BREAK_CHECK_MS, BREAK_TIMER,
     Bounce, CHARGING_AGAIN, Entry, HIDE_DELAY_MS, HIDE_TIMER, MAIN_WINDOW, MASCOT_POLL_MS,
     MASCOT_TIMER, RUNNING_LAUNCH_HOPS, Role, WELCOME_DELAY_MS, WELCOME_RETRY_MS, WELCOME_TIMER,
-    WELCOME_TRIES, window_of,
+    WELCOME_TRIES, away_app, window_of,
 };
 
 pub(super) fn app_has_attention(
@@ -36,6 +36,11 @@ pub(super) fn app_has_attention(
 
 /// The overlay icon an entry's app put on its taskbar button, if any (see
 /// `overlays`): for a group, its first app that has one.
+/// The app an icon stands for, in the dock or in the drawer.
+fn entry_app(entry: &Entry) -> Option<&str> {
+    entry.id.as_deref().map(|id| away_app(id).unwrap_or(id))
+}
+
 pub(super) fn entry_overlay(
     windows: &[TrackedWindow],
     entry: &Entry,
@@ -50,7 +55,7 @@ pub(super) fn entry_overlay(
             .collect::<Vec<_>>()
     };
     match entry.role {
-        Role::App => crate::overlays::image_for(of_app(entry.id.as_deref()?).into_iter()),
+        Role::App | Role::Away => crate::overlays::image_for(of_app(entry_app(entry)?).into_iter()),
         Role::Group => entry
             .members
             .iter()
@@ -80,7 +85,7 @@ fn entry_badge(
             .and_then(|app| badges.get(app).copied())
     };
     match entry.role {
-        Role::App => of_app(entry.id.as_deref()?),
+        Role::App | Role::Away => of_app(entry_app(entry)?),
         Role::Group => entry.members.iter().find_map(|id| of_app(id)),
         _ => None,
     }
@@ -92,10 +97,9 @@ pub(super) fn entry_has_attention(
     entry: &Entry,
 ) -> bool {
     match entry.role {
-        Role::App => entry
-            .id
-            .as_deref()
-            .is_some_and(|id| app_has_attention(attention, windows, id)),
+        Role::App | Role::Away => {
+            entry_app(entry).is_some_and(|id| app_has_attention(attention, windows, id))
+        }
         Role::Group => entry
             .members
             .iter()
@@ -252,7 +256,7 @@ impl App {
     pub(super) fn dock_edge(&self) -> Option<mascot::Place> {
         let stage = self.stage.as_ref()?;
         let margin = stage.icon / 2.0;
-        self.rim(-margin, stage.layout.width + margin)
+        self.rim(-margin, stage.layout.shut_width() + margin)
     }
 
     /// The rim over the icon `id`, for an act on it (the recycle bin).
@@ -623,8 +627,8 @@ impl App {
             .zip(&native_overlays)
             .map(|(entry, native)| {
                 native.clone().or_else(|| {
-                    (entry.role == Role::App)
-                        .then(|| entry.id.as_deref().and_then(|id| self.icons.avatar(id)))
+                    matches!(entry.role, Role::App | Role::Away)
+                        .then(|| entry_app(entry).and_then(|id| self.icons.avatar(id)))
                         .flatten()
                 })
             })
@@ -725,6 +729,7 @@ mod attention_tests {
             id: Some("chat".into()),
             role: Role::App,
             running: true,
+            away: false,
             members: Vec::new(),
         };
         let group = Entry {

@@ -16,8 +16,8 @@ use muelle_shell::{custom_icons, icons::IconImage, recycle_bin, tracker};
 use crate::{assets::fallback_name, shell_work, strings::text};
 
 use super::{
-    App, Asset, GROUP_LABEL_CHARS, Role, START_ID, WINDOW_TITLE_CHARS, preferences::explorer_id,
-    shorten, window_of,
+    App, Asset, GROUP_LABEL_CHARS, Role, START_ID, WINDOW_TITLE_CHARS, away_app, away_id,
+    preferences::explorer_id, shorten, window_of,
 };
 
 impl App {
@@ -114,10 +114,11 @@ impl App {
             } else {
                 ""
             };
+            let app = away_app(id).unwrap_or(id);
             let visual = if id == START_ID || window_of(id).is_some() {
                 None
             } else {
-                self.icons.get(id, variant)
+                self.icons.get(app, variant)
             };
             if self.assets.contains_key(id) {
                 continue;
@@ -159,7 +160,7 @@ impl App {
                         .ok()
                 })
                 .or_else(|| self.placeholder.clone());
-            let name = visual.map_or_else(|| fallback_name(id), |visual| visual.name.clone());
+            let name = visual.map_or_else(|| fallback_name(app), |visual| visual.name.clone());
             let label = self
                 .gfx
                 .label_brush(&name, scale, light, edge)
@@ -243,6 +244,7 @@ impl App {
         }
         for id in &loaded {
             self.assets.remove(id);
+            self.assets.remove(&away_id(id));
             self.names.remove(id);
         }
         // A group's tile and label show its apps' icons and names.

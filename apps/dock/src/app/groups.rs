@@ -74,6 +74,7 @@ impl App {
             .group(id)
             .map(|group| group.apps.clone())
             .unwrap_or_default();
+        let screen = self.stage.as_ref().map(|stage| stage.key.screen);
         let mut items = Vec::with_capacity(apps.len());
         for app in apps {
             let visual = self.icons.get(&app, "");
@@ -88,6 +89,8 @@ impl App {
             let name = visual.map_or_else(|| fallback_name(&app), |visual| visual.name.clone());
             items.push(GroupItem {
                 running: self.roster.is_running(&app),
+                away: self.roster.is_running(&app)
+                    && screen.is_some_and(|screen| !self.app_is_on(&app, screen)),
                 id: app,
                 name,
                 icon,

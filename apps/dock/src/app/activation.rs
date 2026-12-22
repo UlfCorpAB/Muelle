@@ -742,7 +742,12 @@ impl App {
                             .position(|entry| entry.members.contains(&app))
                     })
             });
-        let (Some(index), Some(stage)) = (index, &self.stage) else {
+        let Some(index) = index else {
+            // Open on another display only: it is not in this dock, but the
+            // next one may be.
+            return self.stop_pointing();
+        };
+        let Some(stage) = &self.stage else {
             return self.stop_following();
         };
         let Some(slot) = stage.layout.slots.get(index) else {
@@ -761,6 +766,11 @@ impl App {
 
     pub(super) fn stop_following(&mut self) -> Result<()> {
         self.follow = None;
+        self.stop_pointing()
+    }
+
+    /// The magnifier lets go of the icon it rested on in Alt+Tab.
+    fn stop_pointing(&mut self) -> Result<()> {
         if !self.pointed {
             return Ok(());
         }
@@ -786,7 +796,7 @@ impl App {
         if self
             .preview
             .as_ref()
-            .is_some_and(|view| !view.matches(&self.windows_of(&view.app_id)))
+            .is_some_and(|view| !view.matches(&self.shown_windows(&view.app_id)))
         {
             self.close_preview();
         }
@@ -858,6 +868,9 @@ impl App {
 
         if changed || self.minimized != minimized_before {
             self.refresh()?;
+        } else if self.stage.is_some() && self.displays.several() {
+            // Another window of an open app, or one now on another display.
+            self.refresh_dock()?;
         }
         let newly_minimized: Vec<isize> = self
             .minimized
@@ -894,6 +907,8 @@ impl App {
         #[cfg(feature = "recover-browser-z-order")]
         tracker::recover_browser_z_order(&self.windows, foreground);
         self.update_fullscreen()?;
+        // One brought from another display comes to the front there.
+        self.follow_moved_windows()?;
         if attention_changed {
             self.sync_badge_visuals()?;
             self.render()?;

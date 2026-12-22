@@ -61,8 +61,26 @@ pub struct Layout {
     /// Length of the button that is the glass's own trailing end, the last
     /// part of `width`; 0 for none. Like a trailing widget, it never stretches.
     pub end_button: f32,
+    /// The drawer the end button slides out of the glass, if it is out.
+    pub drawer: Option<Drawer>,
     pub height: f32,
     pub slots: Vec<Slot>,
+}
+
+/// The last slots of the dock, between the end button's inner side and its
+/// free end: the button stretches out of the glass and they come with it.
+/// Shut, the dock is exactly as it is without the drawer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drawer {
+    /// Index of its first slot.
+    pub first: usize,
+    /// Where it starts: the dock's end without it, not counting the button.
+    pub start: f32,
+    /// How far out it is: 0 shut, 1 all the way.
+    pub open: f32,
+    /// How far the whole dock has moved back toward its start once the
+    /// drawer is all the way out, where the display had no room for it.
+    pub lean: f32,
 }
 
 /// The end button's length as a share of the dock's depth, unless rounder
@@ -85,6 +103,52 @@ impl Layout {
     pub fn add_end_button(&mut self, length: f32) {
         self.width += length;
         self.end_button += length;
+    }
+
+    /// Adds a drawer with `icons` after everything laid out so far, all the
+    /// way out. The end button goes after it (see [`Self::add_end_button`]).
+    pub fn add_drawer(&mut self, icons: usize, metrics: &Metrics) {
+        if icons == 0 {
+            return;
+        }
+        let (first, start) = (self.slots.len(), self.width);
+        let step = metrics.icon + metrics.gap;
+        self.slots.extend((0..icons).map(|index| Slot {
+            kind: ItemKind::Icon,
+            rect: Rect {
+                x: start + metrics.padding + index as f32 * step,
+                y: metrics.padding,
+                width: metrics.icon,
+                height: metrics.icon,
+            },
+        }));
+        // Up to where the last icon stops answering the pointer: from there
+        // on it is the button.
+        self.width = start + metrics.padding + icons as f32 * step - metrics.gap / 2.0;
+        self.elastic_width = self.width;
+        self.drawer = Some(Drawer {
+            first,
+            start,
+            open: 1.0,
+            lean: 0.0,
+        });
+    }
+
+    /// How long the dock is without its drawer.
+    #[must_use]
+    pub fn shut_width(&self) -> f32 {
+        self.drawer
+            .map_or(self.width, |drawer| drawer.start + self.end_button)
+    }
+
+    /// Where the icons end along the dock as it is drawn now, before
+    /// magnification: past it there is only the end button.
+    #[must_use]
+    pub fn icons_end(&self) -> f32 {
+        self.drawer.map_or(self.elastic_width, |drawer| {
+            drawer.start + (self.elastic_width - drawer.start) * drawer.open
+                - drawer.lean * drawer.open
+        })
     }
 }
 
@@ -127,6 +191,7 @@ pub fn layout(items: &[ItemKind], metrics: &Metrics) -> Layout {
         width: content_end + m.padding,
         elastic_width: content_end + m.padding,
         end_button: 0.0,
+        drawer: None,
         height: m.icon + 2.0 * m.padding,
         slots,
     }
@@ -208,6 +273,55 @@ mod tests {
             }
             assert_eq!(end_button_length(depth, depth * 0.5), depth * 0.5);
         }
+    }
+
+    #[test]
+    fn a_drawer_should_leave_the_rest_of_the_dock_where_it_was() {
+        let plain = layout(&[ItemKind::Icon, ItemKind::Separator, ItemKind::Icon], &M);
+        let mut result = plain.clone();
+        result.add_drawer(2, &M);
+        result.add_end_button(24.0);
+        assert_eq!(result.slots[..3], plain.slots[..]);
+        assert_eq!(
+            result.drawer.map(|drawer| (drawer.first, drawer.start)),
+            Some((3, plain.width))
+        );
+        // Its icons are spaced as the others, as far from the seam as the
+        // dock's own icons are from its edge.
+        assert_eq!(result.slots[3].rect.x, plain.width + M.padding);
+        assert_eq!(
+            result.slots[4].rect.x - result.slots[3].rect.x,
+            M.icon + M.gap
+        );
+        // The button's free end follows, past the last icon's half gap.
+        let last = result.slots[4].rect;
+        assert_eq!(result.elastic_width, last.x + last.width + M.gap / 2.0);
+        assert_eq!(result.width, result.elastic_width + 24.0);
+    }
+
+    #[test]
+    fn a_drawer_without_icons_should_not_be_there() {
+        let mut result = layout(&[ItemKind::Icon; 2], &M);
+        let plain = result.clone();
+        result.add_drawer(0, &M);
+        assert_eq!(result, plain);
+    }
+
+    #[test]
+    fn the_icons_end_should_follow_the_drawer() {
+        let mut result = layout(&[ItemKind::Icon; 2], &M);
+        let shut = result.icons_end();
+        assert_eq!(shut, result.width);
+        result.add_drawer(3, &M);
+        assert_eq!(result.icons_end(), result.elastic_width);
+        if let Some(drawer) = &mut result.drawer {
+            (drawer.open, drawer.lean) = (0.0, 40.0);
+        }
+        assert_eq!(result.icons_end(), shut);
+        if let Some(drawer) = &mut result.drawer {
+            drawer.open = 1.0;
+        }
+        assert_eq!(result.icons_end(), result.elastic_width - 40.0);
     }
 
     #[test]

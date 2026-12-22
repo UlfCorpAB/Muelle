@@ -703,6 +703,12 @@ impl MultiWindowView {
     }
 
     /// The window whose card is under the pointer.
+    /// Whether the pointer was on the previews, or on its way to them from
+    /// their icon, at the last tick.
+    pub fn holds_pointer(&self) -> bool {
+        self.left_at.is_none()
+    }
+
     pub fn window_at_cursor(&self) -> Result<Option<isize>> {
         let point = self.local_cursor()?;
         let hit = self.layout.hit(point);

@@ -533,7 +533,8 @@ impl ButtonState {
 const BUTTON_IN_MS: i64 = 90;
 const BUTTON_OUT_MS: i64 = 220;
 
-/// The button that is the dock's own trailing end. It lives inside the glass,
+/// The button that is the dock's own trailing end, with the drawer it slides
+/// out: one piece of glass, however long. It lives inside the dock's glass,
 /// whose outline cuts it: its outer corners are the dock's, whatever their
 /// radius, on every edge.
 struct EndButton {
@@ -694,6 +695,8 @@ pub struct SlotContent<'a> {
     pub icon: Option<&'a CompositionSurfaceBrush>,
     pub label: Option<&'a LabelBrush>,
     pub running: bool,
+    /// Running, but on another display: its dot is hollow.
+    pub away: bool,
     /// App icon shown in the corner of a minimized-window thumbnail.
     pub badge: Option<&'a CompositionSurfaceBrush>,
 }
@@ -1126,6 +1129,49 @@ pub struct Frame<'a> {
     pub snap: bool,
 }
 
+/// The dot under an open app, `side` pixels wide and drawn in the middle of a
+/// square of [`indicator_box`] pixels: solid, or hollow for an app that is
+/// open only on another display.
+pub(crate) fn indicator(
+    c: &windows::UI::Composition::Compositor,
+    side: f32,
+    color: Color,
+    hollow: bool,
+) -> Result<ShapeVisual> {
+    let full = indicator_box(side);
+    let dot = c.CreateEllipseGeometry()?;
+    dot.SetCenter(v2(full / 2.0, full / 2.0))?;
+    let shape = c.CreateSpriteShapeWithGeometry(&dot)?;
+    let brush = c.CreateColorBrushWithColor(color)?;
+    if hollow {
+        // As wide as the square: a ring the size of the dot had no room for
+        // a hole at 100 %.
+        let line = side * RING_LINE;
+        let radius = (full - line) / 2.0;
+        dot.SetRadius(v2(radius, radius))?;
+        shape.SetStrokeBrush(&brush)?;
+        shape.SetStrokeThickness(line)?;
+    } else {
+        dot.SetRadius(v2(side / 2.0, side / 2.0))?;
+        shape.SetFillBrush(&brush)?;
+    }
+    let visual = c.CreateShapeVisual()?;
+    visual.SetSize(v2(full, full))?;
+    visual.Shapes()?.Append(&shape)?;
+    Ok(visual)
+}
+
+/// A hollow dot's line, as a share of the solid dot's width.
+const RING_LINE: f32 = 0.3;
+
+/// The square an open app's dot of `side` pixels is drawn in.
+pub(crate) fn indicator_box(side: f32) -> f32 {
+    side + 2.0 * (side / 4.0).round()
+}
+
+/// An icon still coming out of the drawer starts this small.
+const EMERGING_SCALE: f32 = 0.7;
+
 struct Label {
     visual: SpriteVisual,
     width: f32,
@@ -1246,11 +1292,8 @@ impl Scene {
         // Children are placed in window coordinates through `frame`.
         let content = c.CreateContainerVisual()?;
         let children = content.Children()?;
-        let indicator_size = (4.0 * scale).round();
-        let dot = c.CreateEllipseGeometry()?;
-        dot.SetCenter(v2(indicator_size / 2.0, indicator_size / 2.0))?;
-        dot.SetRadius(v2(indicator_size / 2.0, indicator_size / 2.0))?;
-        let dot_brush = c.CreateColorBrushWithColor(theme.indicator)?;
+        let dot = (4.0 * scale).round();
+        let indicator_size = indicator_box(dot);
 
         // Below the icons: it frames the one under the dragged app.
         let merge_stroke = (2.0 * scale).max(1.0);
@@ -1291,11 +1334,7 @@ impl Scene {
             });
 
             indicators.push(if item.running {
-                let shape = c.CreateSpriteShapeWithGeometry(&dot)?;
-                shape.SetFillBrush(&dot_brush)?;
-                let visual = c.CreateShapeVisual()?;
-                visual.SetSize(v2(indicator_size, indicator_size))?;
-                visual.Shapes()?.Append(&shape)?;
+                let visual = indicator(c, dot, theme.indicator, item.away)?;
                 children.InsertAtTop(&visual)?;
                 Some(visual)
             } else {
@@ -1320,7 +1359,7 @@ impl Scene {
             height: layout.height,
             label_gap: 8.0 * scale,
             indicator_size,
-            indicator_y: layout.height - indicator_size - (2.0 * scale).round(),
+            indicator_y: layout.height - (dot + indicator_size) / 2.0 - (2.0 * scale).round(),
             frames: [shadow_host.cast()?, glass.cast()?, rim.cast()?],
             outline,
             edges,
@@ -1459,10 +1498,14 @@ impl Scene {
         self.outline.SetSize(size)?;
         self.edges.resize(size)?;
         if let Some(end) = &self.button {
+            // Its inner side is the drawer's, if it slid one out.
+            let inner = state
+                .drawer
+                .map_or(start + length - end.length, |(_, drawer)| fit(drawer));
             let rect = place(Rect {
-                x: start + length - end.length,
+                x: inner,
                 y: 0.0,
-                width: end.length,
+                width: start + length - inner,
                 height: self.height,
             });
             // It sits inside the glass, so in its pixels.
@@ -1475,13 +1518,27 @@ impl Scene {
         }
 
         for (index, rect) in state.rects.iter().enumerate() {
+            // Coming out of the drawer, an icon grows and clears as it goes.
+            let emerged = state.emerged(index);
+            let shrunk = (1.0 - emerged) * (1.0 - EMERGING_SCALE);
             let Rect {
                 x,
                 y,
                 width,
                 height,
-            } = *rect;
+            } = Rect {
+                x: rect.x + rect.width * shrunk / 2.0,
+                y: rect.y + rect.height * shrunk / 2.0,
+                width: rect.width * (1.0 - shrunk),
+                height: rect.height * (1.0 - shrunk),
+            };
             let dragged = drag.filter(|drag| drag.index == index);
+            let opacity = emerged
+                * match dragged {
+                    Some(drag) if drag.ghost => 0.35,
+                    Some(drag) if drag.removing => 0.55,
+                    _ => 1.0,
+                };
             let (x, y) = match dragged.filter(|drag| !drag.ghost) {
                 Some(drag) => (drag.center.0 - width / 2.0, drag.center.1 - height / 2.0),
                 None => (x, y - lifts.get(index).copied().unwrap_or(0.0)),
@@ -1508,11 +1565,6 @@ impl Scene {
             if let Some(visual) = self.slots.get(index) {
                 visual.SetOffset(v3(fit(x), fit(y)))?;
                 visual.SetSize(v2(fit(width), fit(height)))?;
-                let opacity = match dragged {
-                    Some(drag) if drag.removing => 0.55,
-                    Some(drag) if drag.ghost => 0.35,
-                    _ => 1.0,
-                };
                 visual.SetOpacity(opacity)?;
             }
             if let Some(Some(badge)) = self.badges.get(index) {
@@ -1532,13 +1584,7 @@ impl Scene {
                 });
                 overlay.SetSize(v2(fit(badge.width), fit(badge.height)))?;
                 overlay.SetOffset(v3(fit(badge.x), fit(badge.y)))?;
-                overlay.SetOpacity(if dragged.is_some_and(|drag| drag.ghost) {
-                    0.35
-                } else if dragged.is_some_and(|drag| drag.removing) {
-                    0.55
-                } else {
-                    1.0
-                })?;
+                overlay.SetOpacity(opacity)?;
             }
             if let Some(Some((_, count, aspect))) = self.counts.get(index) {
                 // Where an overlay would go, as tall; a longer count grows
@@ -1552,13 +1598,7 @@ impl Scene {
                 let wide = corner.height * aspect;
                 count.SetSize(v2(fit(wide), fit(corner.height)))?;
                 count.SetOffset(v3(fit(corner.x + corner.width - wide), fit(corner.y)))?;
-                count.SetOpacity(if dragged.is_some_and(|drag| drag.ghost) {
-                    0.35
-                } else if dragged.is_some_and(|drag| drag.removing) {
-                    0.55
-                } else {
-                    1.0
-                })?;
+                count.SetOpacity(opacity)?;
             }
             if let Some(Some(notice)) = self.attention.get(index) {
                 notice.place(
@@ -1569,18 +1609,13 @@ impl Scene {
                         height,
                     },
                     self.scale,
-                    if dragged.is_some_and(|drag| drag.ghost) {
-                        0.35
-                    } else if dragged.is_some_and(|drag| drag.removing) {
-                        0.55
-                    } else {
-                        1.0
-                    },
+                    opacity,
                     snap,
                 )?;
             }
             if let Some(Some(indicator)) = self.indicators.get(index) {
                 indicator.SetIsVisible(dragged.is_none())?;
+                indicator.SetOpacity(emerged)?;
                 indicator.SetOffset(v3(fit(dot.x), fit(dot.y)))?;
             }
             if let Some(Some(label)) = self.labels.get(index) {

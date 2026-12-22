@@ -42,6 +42,9 @@ pub struct Magnified {
     /// Right glass edge; expansion extends outward from the resting width.
     pub right: f32,
     pub rects: Vec<Rect>,
+    /// The first slot of the drawer and where the drawer starts, if there is
+    /// one (see [`crate::layout::Drawer`]).
+    pub drawer: Option<(usize, f32)>,
 }
 
 impl Magnified {
@@ -70,6 +73,25 @@ impl Magnified {
         })
     }
 
+    /// Whether `along` is on the drawer or the button's free end past it.
+    #[must_use]
+    pub fn in_drawer(&self, along: f32) -> bool {
+        self.drawer.is_some_and(|(_, start)| along >= start)
+    }
+
+    /// How much of the slot at `index` has come out of the drawer: 1 once
+    /// all of it has, and for every slot that is not in it.
+    #[must_use]
+    pub fn emerged(&self, index: usize) -> f32 {
+        match (self.drawer, self.rects.get(index)) {
+            (Some((first, start)), Some(rect)) if index >= first && rect.width > 0.0 => {
+                let half = rect.width / 2.0;
+                ((rect.x + half - start) / half).clamp(0.0, 1.0)
+            }
+            _ => 1.0,
+        }
+    }
+
     /// Whether the point `(along, across)` is on that button. `halo` is how
     /// far past the glass it still counts; toward the screen edge it always
     /// does, as for the icons, so the strip under the dock works too.
@@ -86,6 +108,10 @@ impl Magnified {
 ///
 /// Icons grow from their base; dividers only move. Both dock ends expand equally,
 /// keeping the dock centered.
+///
+/// A drawer on its way out slides from behind the end button's inner side with
+/// the button, its last icon first; the rest of the dock moves only by its
+/// `lean`. Shut, everything is where it is without the drawer.
 #[must_use]
 pub fn magnify(layout: &Layout, cursor: f32, amount: f32, magnifier: &Magnifier) -> Magnified {
     let strength = if layout.slots.is_empty() {
@@ -94,12 +120,20 @@ pub fn magnify(layout: &Layout, cursor: f32, amount: f32, magnifier: &Magnifier)
         (magnifier.max_scale - 1.0) * amount
     };
     let range = magnifier.range.max(f32::EPSILON);
+    let lean = layout
+        .drawer
+        .map_or(0.0, |drawer| drawer.lean * drawer.open);
+    let cursor = cursor + lean;
     let shift_of = |x: f32| strength * range * falloff_integral((x - cursor) / range);
 
     let (shift_left, shift_right) = (shift_of(0.0), shift_of(layout.elastic_width));
-    let centering = -(shift_left + shift_right) / 2.0;
+    // The end the dock is centred by goes with the drawer.
+    let shift_end = layout.drawer.map_or(shift_right, |drawer| {
+        mix(shift_of(drawer.start), shift_right, drawer.open)
+    });
+    let centering = -(shift_left + shift_end) / 2.0 - lean;
 
-    let rects = layout
+    let mut rects: Vec<Rect> = layout
         .slots
         .iter()
         .map(|slot| {
@@ -120,11 +154,29 @@ pub fn magnify(layout: &Layout, cursor: f32, amount: f32, magnifier: &Magnifier)
         })
         .collect();
 
+    let mut right = layout.width + shift_right + centering;
+    let drawer = layout.drawer.map(|drawer| {
+        let start = drawer.start + shift_of(drawer.start) + centering;
+        let shut = start + layout.end_button;
+        // What is still inside.
+        let inside = (right - shut) * (1.0 - drawer.open);
+        right -= inside;
+        for rect in rects.iter_mut().skip(drawer.first) {
+            rect.x -= inside;
+        }
+        (drawer.first, start)
+    });
     Magnified {
         left: shift_left + centering,
-        right: layout.width + shift_right + centering,
+        right,
         rects,
+        drawer,
     }
+}
+
+/// From `a` at 0 to `b` at 1.
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
 }
 
 #[cfg(test)]
@@ -265,6 +317,83 @@ mod tests {
                 assert!((rect.x + rect.width - with.right).abs() < 1e-3);
             }
         }
+    }
+
+    /// A dock with a button and a drawer of `apps`, `open` of the way out.
+    fn dock_with_drawer(icons: usize, apps: usize, open: f32, lean: f32) -> Layout {
+        let mut result = dock(icons);
+        result.add_drawer(apps, &M);
+        result.add_end_button(24.0);
+        if let Some(drawer) = &mut result.drawer {
+            (drawer.open, drawer.lean) = (open, lean);
+        }
+        result
+    }
+
+    #[test]
+    fn a_shut_drawer_should_not_show_nor_move_anything() {
+        let plain = dock_with_button(8, 24.0);
+        for lean in [0.0, 60.0] {
+            let shut = dock_with_drawer(8, 4, 0.0, lean);
+            for (cursor, amount) in [(0.0, 0.0), (140.0, 1.0), (plain.elastic_width, 0.6)] {
+                let expected = magnify(&plain, cursor, amount, &MAGNIFIER);
+                let result = magnify(&shut, cursor, amount, &MAGNIFIER);
+                assert!((result.left - expected.left).abs() < 1e-3);
+                assert!((result.right - expected.right).abs() < 1e-3);
+                assert_eq!(result.rects[..8], expected.rects[..]);
+                assert!((8..12).all(|index| result.emerged(index) == 0.0));
+                assert_eq!(result.icon_at(&shut, cursor, M.gap), {
+                    expected.icon_at(&plain, cursor, M.gap)
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn an_open_drawer_should_carry_on_the_row_and_its_magnification() {
+        let open = dock_with_drawer(8, 4, 1.0, 0.0);
+        let rest = magnify(&open, 0.0, 0.0, &MAGNIFIER);
+        let slots: Vec<Rect> = open.slots.iter().map(|slot| slot.rect).collect();
+        assert_eq!(rest.rects, slots);
+        assert_eq!((rest.left, rest.right), (0.0, open.width));
+        assert!((0..12).all(|index| rest.emerged(index) == 1.0));
+        let cursor = center(&open.slots[9].rect);
+        let result = magnify(&open, cursor, 1.0, &MAGNIFIER);
+        assert!((result.rects[9].width - M.icon * 1.6).abs() < 1e-3);
+        assert!((0..12).all(|index| result.emerged(index) == 1.0));
+        assert!((-result.left - (result.right - open.width)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_drawer_should_slide_out_steadily_with_the_button_at_its_end() {
+        for amount in [0.0, 1.0] {
+            let mut before = f32::MIN;
+            for step in 0..=20 {
+                let layout = dock_with_drawer(8, 4, step as f32 / 20.0, 0.0);
+                let state = magnify(&layout, 300.0, amount, &MAGNIFIER);
+                assert!(state.right > before, "step {step}");
+                before = state.right;
+                let seam = state.drawer.map_or(f32::NAN, |(_, start)| start);
+                let button = state.end_button(&layout).map_or(f32::NAN, |rect| rect.x);
+                assert!(button >= seam - 1e-3, "{button} {seam}");
+                // The last icon leads and none passes the button.
+                let last = state.rects[11];
+                assert!(last.x + last.width <= button + 1e-3);
+                let out: Vec<f32> = (8..12).map(|index| state.emerged(index)).collect();
+                assert!(out.windows(2).all(|pair| pair[0] <= pair[1]), "{out:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_dock_without_room_should_lean_back_by_as_much_as_it_needs() {
+        let open = dock_with_drawer(8, 4, 1.0, 70.0);
+        let state = magnify(&open, 0.0, 0.0, &MAGNIFIER);
+        assert_eq!((state.left, state.right), (-70.0, open.width - 70.0));
+        // The wave stays under the pointer on the dock as it is drawn.
+        let along = center(&state.rects[3]);
+        let result = magnify(&open, along, 1.0, &MAGNIFIER);
+        assert!((result.rects[3].width - M.icon * 1.6).abs() < 1e-3);
     }
 
     #[test]

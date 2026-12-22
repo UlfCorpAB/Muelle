@@ -318,6 +318,9 @@ impl App {
         if switched {
             self.close_preview();
             self.stop_mascot();
+            // What is elsewhere is not the same from there.
+            self.drawer = None;
+            self.peek = None;
             self.dock_display = Some(screen);
             muelle_shell::log::line(&format!(
                 "el dock pasa a la pantalla {},{} {}x{}",
@@ -415,7 +418,7 @@ impl App {
                                     stage.screen_rect(Rect {
                                         x: 0.0,
                                         y: 0.0,
-                                        width: stage.layout.width,
+                                        width: stage.layout.shut_width(),
                                         height: stage.layout.height,
                                     }),
                                     rect,

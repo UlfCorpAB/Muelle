@@ -46,6 +46,7 @@ pub(super) const TEXT: Strings = Strings {
     change_icon: "आइकन बदलें…",
     restore_icon: "मूल आइकन वापस लाएँ",
     move_to_this_screen: "विंडो को इस स्क्रीन पर ले जाएँ",
+    nothing_elsewhere: "दूसरी स्क्रीन पर कुछ खुला नहीं है",
     icon_pictures: "चित्र और आइकन",
     all_files: "सभी फ़ाइलें",
     icon_unreadable: "Muelle को उस फ़ाइल में कोई आइकन नहीं मिला। कोई चित्र (.png या .jpg), आइकन (.ico) या प्रोग्राम (.exe या .dll) चुनें।",

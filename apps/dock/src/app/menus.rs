@@ -294,6 +294,20 @@ impl App {
         if self.pointer_at_click()?.is_none() {
             return Ok(None);
         }
+        // On the Show Desktop button, and on what it slid out: the apps open
+        // on the other displays come out, or go back in.
+        let on_drawer = self
+            .hovered
+            .and_then(|index| self.entries.get(index))
+            .is_some_and(|entry| entry.role == Role::Away);
+        let mut nothing_elsewhere = false;
+        if self.on_button || on_drawer {
+            if self.toggle_drawer()? {
+                return Ok(None);
+            }
+            // The dock's own menu, saying so, unless there is no other display.
+            nothing_elsewhere = muelle_shell::system::monitor_rects().len() > 1;
+        }
         let Some(stage) = &self.stage else {
             return Ok(None);
         };
@@ -342,7 +356,12 @@ impl App {
                 } else {
                     text().turn_hiding_on
                 };
-                let items = vec![
+                let mut items = Vec::new();
+                if nothing_elsewhere {
+                    items.push(MenuItem::Header(text().nothing_elsewhere.to_owned()));
+                    items.push(MenuItem::Separator);
+                }
+                items.extend([
                     MenuItem::action(CMD_TOGGLE_HIDING, hiding),
                     MenuItem::action(CMD_SHOW_DESKTOP, text().show_desktop),
                     MenuItem::Separator,
@@ -352,7 +371,7 @@ impl App {
                     MenuItem::action(CMD_SETTINGS, text().settings),
                     MenuItem::Separator,
                     MenuItem::action(CMD_QUIT_DOCK, text().quit_dock),
-                ];
+                ]);
                 (MenuTarget::Dock, items, anchor)
             }
         };
@@ -487,6 +506,8 @@ impl App {
                 items.push(MenuItem::action(CMD_UNGROUP, t.ungroup));
             }
             Role::Start => items.push(MenuItem::action(CMD_OPEN, t.open)),
+            // A right-click there puts the drawer away instead.
+            Role::Away => {}
             Role::Window => {
                 items.push(MenuItem::action(CMD_OPEN, t.open));
                 items.push(MenuItem::Separator);

@@ -17,6 +17,9 @@ pub fn is_group_id(id: &str) -> bool {
 pub struct DockApp {
     pub id: String,
     pub running: bool,
+    /// Open, but with no window on the dock's display (see
+    /// [`Roster::apps_on`]).
+    pub away: bool,
 }
 
 /// Pinned apps gathered in one dock icon. The group's id stands in the
@@ -373,6 +376,44 @@ impl Roster {
                     Some(group) => group.apps.iter().any(|app| self.is_running(app)),
                     None => self.is_running(id),
                 },
+                away: false,
+            })
+            .collect()
+    }
+
+    /// The apps of a dock on one of several displays, in display order. `here`
+    /// tells whether an app has a window on it.
+    ///
+    /// The `main` display's dock keeps every pin, and the open apps with a
+    /// window on it; a pin open only elsewhere is `away`. On any other
+    /// display there are just the apps with a window there, those of a group
+    /// on their own.
+    #[must_use]
+    pub fn apps_on(&self, main: bool, here: impl Fn(&str) -> bool) -> Vec<DockApp> {
+        if !main {
+            return self
+                .pinned_apps()
+                .into_iter()
+                .chain(self.extra.iter().cloned())
+                .filter(|id| self.is_running(id) && here(id))
+                .map(|id| DockApp {
+                    id,
+                    running: true,
+                    away: false,
+                })
+                .collect();
+        }
+        self.apps()
+            .into_iter()
+            .filter_map(|app| {
+                let is_here = match self.group(&app.id) {
+                    Some(group) => group.apps.iter().any(|member| here(member)),
+                    None => here(&app.id),
+                };
+                (is_here || self.pinned.contains(&app.id)).then_some(DockApp {
+                    away: app.running && !is_here,
+                    ..app
+                })
             })
             .collect()
     }
@@ -432,6 +473,74 @@ impl Roster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `files` and a group of `chat` and `mail` pinned; `game` and `notes`
+    /// open without a pin.
+    fn two_displays() -> Roster {
+        let mut roster = Roster::new(
+            vec!["files".into(), "muelle:group:1".into(), "web".into()],
+            vec![],
+        )
+        .with_groups(vec![Group {
+            id: "muelle:group:1".into(),
+            apps: vec!["chat".into(), "mail".into()],
+        }]);
+        roster.sync(["web", "chat", "game", "notes"]);
+        roster
+    }
+
+    fn shown(apps: Vec<DockApp>) -> Vec<(String, bool, bool)> {
+        apps.into_iter()
+            .map(|app| (app.id, app.running, app.away))
+            .collect()
+    }
+
+    #[test]
+    fn the_main_display_should_keep_every_pin_and_only_its_own_open_apps() {
+        let roster = two_displays();
+        let here = |id: &str| id == "game";
+        assert_eq!(
+            shown(roster.apps_on(true, here)),
+            [
+                ("files".into(), false, false),
+                ("muelle:group:1".into(), true, true),
+                ("web".into(), true, true),
+                ("game".into(), true, false),
+            ]
+        );
+        // One window of a group's app is enough for the group to be here.
+        let here = |id: &str| id == "chat" || id == "web";
+        assert_eq!(
+            shown(roster.apps_on(true, here)),
+            [
+                ("files".into(), false, false),
+                ("muelle:group:1".into(), true, false),
+                ("web".into(), true, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn another_display_should_show_only_the_apps_open_on_it() {
+        let roster = two_displays();
+        let here = |id: &str| ["chat", "web", "notes"].contains(&id);
+        assert_eq!(
+            shown(roster.apps_on(false, here)),
+            [
+                ("chat".into(), true, false),
+                ("web".into(), true, false),
+                ("notes".into(), true, false),
+            ]
+        );
+        assert!(roster.apps_on(false, |_| false).is_empty());
+    }
+
+    #[test]
+    fn a_single_display_should_show_the_dock_as_always() {
+        let roster = two_displays();
+        let open = |id: &str| roster.is_running(id);
+        assert_eq!(roster.apps_on(true, open), roster.apps());
+    }
 
     #[test]
     fn profile_refinement_preserves_pin_order_and_group_members() {

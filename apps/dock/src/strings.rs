@@ -64,6 +64,9 @@ pub struct Strings {
     /// In a window preview's menu: moves the window to the display the
     /// preview is on.
     pub move_to_this_screen: &'static str,
+    /// In the dock's menu, instead of the Show Desktop button's drawer when
+    /// no app is open on another display.
+    pub nothing_elsewhere: &'static str,
     /// The icon dialog's file types: pictures and icon files, and every file.
     pub icon_pictures: &'static str,
     pub all_files: &'static str,

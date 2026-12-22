@@ -16,7 +16,7 @@ use crate::{
 
 use super::{
     App, CMD_MOVE_TO_SCREEN, HIDE_DELAY_MS, HIDE_TIMER, MenuRequest, MenuTarget, Outside,
-    PREVIEW_DWELL_MS, PREVIEW_TIMER, Role, Stage, window_of,
+    PREVIEW_DWELL_MS, PREVIEW_TIMER, Role, Stage, away_app, window_of,
 };
 
 impl App {
@@ -37,12 +37,8 @@ impl App {
         let entry = self.entries.get(index)?;
         let id = entry.id.as_deref()?;
         let has_windows = match entry.role {
-            Role::App if entry.running => self
-                .windows
-                .iter()
-                .filter(|window| window.app_id == id)
-                .nth(0)
-                .is_some(),
+            Role::App if entry.running => !self.shown_windows(id).is_empty(),
+            Role::Away => !self.shown_windows(id).is_empty(),
             Role::Window => {
                 window_of(id).is_some_and(|hwnd| self.windows.iter().any(|w| w.hwnd == hwnd))
             }
@@ -52,6 +48,9 @@ impl App {
     }
 
     pub(super) fn aim_preview(&mut self) {
+        if self.just_opened_drawer() {
+            return;
+        }
         let target = self.preview_target().map(|(id, _)| id);
         if self
             .preview
@@ -74,6 +73,7 @@ impl App {
         if self.preview_candidate.take().is_none() && self.preview.is_none() {
             return;
         }
+        self.end_peek();
         // SAFETY: The timer belongs to our UI window.
         unsafe {
             let _ = KillTimer(Some(self.input), PREVIEW_TIMER);
@@ -123,7 +123,11 @@ impl App {
         let windows = if let Some(hwnd) = window_of(&candidate) {
             vec![hwnd]
         } else {
-            self.preview_order.windows_of(&self.windows, &candidate)
+            let shown = self.shown_windows(&candidate);
+            let app = away_app(&candidate).unwrap_or(&candidate);
+            let mut windows = self.preview_order.windows_of(&self.windows, app);
+            windows.retain(|hwnd| shown.contains(hwnd));
+            windows
         };
         if windows.is_empty() {
             return Ok(());
@@ -141,6 +145,7 @@ impl App {
             Theme::new(stage.key.look),
         )?);
         // The view owns its animation and dismissal timer while it is open.
+        self.aim_peek()?;
         self.render()?;
         Ok(())
     }

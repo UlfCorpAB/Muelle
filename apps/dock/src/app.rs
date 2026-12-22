@@ -18,7 +18,9 @@ mod activation;
 mod assets;
 mod companion;
 pub(crate) use companion::companion_poke;
+mod displays;
 mod drag;
+mod drawer;
 mod events;
 mod feedback;
 mod groups;
@@ -85,6 +87,7 @@ use crate::{
     menu::{self, MenuItem},
     menubar::MenuBar,
     multi_window_view::MultiWindowView,
+    peek::Peek,
     press_watch::PressWatch,
     scene::Scene,
     thumbnails::Thumbnails,
@@ -300,6 +303,9 @@ const START_ID: &str = "muelle:start";
 /// it has no entry, since it is part of the glass and not an icon.
 const SHOW_DESKTOP_ID: &str = "muelle:show-desktop";
 const WINDOW_ID_PREFIX: &str = "muelle:window:";
+/// An app in the Show Desktop button's drawer: the same app can have its own
+/// icon in the dock too.
+const AWAY_ID_PREFIX: &str = "muelle:away:";
 const WINDOW_TITLE_CHARS: usize = 40;
 /// Fraction of a thumbnail slot covered by the app badge (see `scene`).
 const BADGE_CORNER: f32 = crate::scene::BADGE_SIZE * crate::scene::BADGE_INSIDE;
@@ -399,6 +405,8 @@ struct Entry {
     id: Option<String>,
     role: Role,
     running: bool,
+    /// Running, but only on another display.
+    away: bool,
     /// A group's apps, in order; empty for anything else. Part of the
     /// scene's key: the group's tile shows them.
     members: Vec<String>,
@@ -409,6 +417,9 @@ enum Role {
     App,
     /// Pinned apps gathered in one icon; a click unfolds them.
     Group,
+    /// An app open on another display, in the Show Desktop button's drawer:
+    /// a click brings its window here.
+    Away,
     Start,
     /// A minimized window, shown as a live thumbnail.
     Window,
@@ -424,6 +435,15 @@ fn window_id(hwnd: isize) -> String {
 
 fn window_of(id: &str) -> Option<isize> {
     id.strip_prefix(WINDOW_ID_PREFIX)?.parse().ok()
+}
+
+fn away_id(app: &str) -> String {
+    format!("{AWAY_ID_PREFIX}{app}")
+}
+
+/// The app of an icon in the Show Desktop button's drawer.
+fn away_app(id: &str) -> Option<&str> {
+    id.strip_prefix(AWAY_ID_PREFIX)
 }
 
 /// Work deferred until the app state is released. These calls may open a modal
@@ -747,6 +767,8 @@ pub(crate) struct App {
     roster: Roster,
     tracker: WindowTracker,
     windows: Vec<TrackedWindow>,
+    /// The display each of them is on.
+    displays: displays::Displays,
     preview_order: PreviewOrder,
     /// Where each window was last seen on screen while not maximized, for
     /// the genie of snapped windows (see `tracker::rect_before_minimize`).
@@ -835,6 +857,11 @@ pub(crate) struct App {
     hovered: Option<usize>,
     preview_candidate: Option<String>,
     preview: Option<MultiWindowView>,
+    /// The apps open on the other displays, slid out of the Show Desktop
+    /// button by a right-click.
+    drawer: Option<drawer::Drawer>,
+    /// A window of the drawer shown where it is, under the pointer.
+    peek: Option<Peek>,
     /// A group's apps, unfolded above it after a click.
     group_view: Option<GroupView>,
     /// The group whose view a press on the dock closed: releasing on that

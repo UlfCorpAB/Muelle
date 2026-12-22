@@ -46,6 +46,7 @@ pub(super) const TEXT: Strings = Strings {
     change_icon: "আইকন বদলান…",
     restore_icon: "আসল আইকন ফিরিয়ে আনুন",
     move_to_this_screen: "উইন্ডোটি এই স্ক্রিনে সরান",
+    nothing_elsewhere: "অন্য স্ক্রিনে কিছু খোলা নেই",
     icon_pictures: "ছবি ও আইকন",
     all_files: "সব ফাইল",
     icon_unreadable: "Muelle ওই ফাইলে কোনো আইকন খুঁজে পায়নি। একটি ছবি (.png বা .jpg), আইকন (.ico) বা প্রোগ্রাম (.exe বা .dll) বেছে নিন।",

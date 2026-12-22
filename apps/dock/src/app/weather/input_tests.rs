@@ -19,22 +19,25 @@ use windows::Win32::{
 };
 
 fn mount(app: &mut App, edge: DockEdge) -> Result<(POINT, POINT)> {
-    mount_with(app, edge, true, 0.0)
+    mount_with(app, edge, true, 0.0, 0)
 }
 
-/// An offscreen dock of two apps, with the weather card or an end button:
-/// returns a point on its tail and one on its first icon.
+/// An offscreen dock of two apps, with the weather card or an end button that
+/// can slide out `drawer` more: returns a point on its tail and one on its
+/// first icon.
 pub(in crate::app) fn mount_with(
     app: &mut App,
     edge: DockEdge,
     weather: bool,
     end_button: f32,
+    drawer: usize,
 ) -> Result<(POINT, POINT)> {
     let metrics = Metrics::DEFAULT;
     let mut layout = layout(&[ItemKind::Icon; 2], &metrics);
     if weather {
         crate::weather::reserve(&mut layout, &metrics, edge);
     }
+    layout.add_drawer(drawer, &metrics);
     layout.add_end_button(end_button);
     let frame = Frame::new(edge, (-32000.0, -32000.0), layout.height);
     let local = Frame::new(edge, (80.0, 80.0), layout.height);
@@ -48,7 +51,7 @@ pub(in crate::app) fn mount_with(
         &app.gfx,
         &SceneInput {
             layout: &layout,
-            contents: &[SlotContent::default(); 2],
+            contents: &vec![SlotContent::default(); 2 + drawer],
             theme: Theme::new(look),
             scale: 1.0,
             frame: local,

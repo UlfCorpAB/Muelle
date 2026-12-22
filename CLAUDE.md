@@ -314,6 +314,26 @@ cd apps\settings; pnpm test; pnpm build
       NSIS; `-MakeNsis` takes a path, and electron-builder's copy works
       (`%LOCALAPPDATA%\electron-builder\Cache\nsis\nsis-3.0.4.1\Bin\makensis.exe`).
 
+21. **A dock per display, and the other display's apps** (approved 2026-12-23): there is one
+    dock window, which moves to the display pointed at; now its contents change with it.
+    - `apps/dock/src/app/displays.rs`, `Roster::apps_on`: the main dock (the primary display,
+      or the one chosen in Settings) has the pins, recents and apps open there; any other has
+      only Start and the apps open there. A pin open only elsewhere has a hollow dot
+      (`Entry::away`, `scene::indicator`) and a click still reaches its windows; otherwise an
+      icon stands for the windows on its own display (`shown_windows`). With one display
+      nothing changes.
+    - Right-click on the Show Desktop button slides out the apps open on the other displays
+      (`apps/dock/src/app/drawer.rs`, `Role::Away`, ids `muelle:away:<app>`). Core:
+      `Layout::add_drawer` (its `open` and `lean` live in the layout, so every `magnify` call
+      agrees; shut equals the dock without it). It folds on another right-click, on picking a
+      window, or `FOLD_DELAY` (0.5 s) after the pointer leaves it, even for the rest of the
+      dock; its previews count as being on it. With nothing open elsewhere, the dock's menu
+      says so.
+    - Resting on one shows its window where it is (`apps/dock/src/peek.rs`): a click-through
+      window of ours with a live DWM picture over that display, dimmed by `DIM`. The window
+      itself is never touched. A click brings it here (`Outside::MoveToScreen`, item 12).
+    - The weather card steps aside while the drawer is out.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

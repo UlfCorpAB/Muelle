@@ -234,7 +234,7 @@ impl App {
                 folder: id,
             },
             // The user arranges the shortcuts folder in Explorer.
-            Role::App | Role::Group | Role::Start | Role::Window | Role::Shortcuts => {
+            Role::App | Role::Group | Role::Away | Role::Start | Role::Window | Role::Shortcuts => {
                 DropAction::Nothing
             }
         }
@@ -245,6 +245,10 @@ impl App {
         let Some(id) = self.incoming_pin.clone() else {
             return DropAction::Nothing;
         };
+        // Pins show in the main display's dock only.
+        if !(self.stage.as_ref()).is_some_and(|stage| self.is_main_dock(stage.key.screen)) {
+            return DropAction::Nothing;
+        }
         let explorer = explorer_id();
         let before = self
             .entries
@@ -325,14 +329,14 @@ impl App {
     pub(super) fn spring_target(&self) -> Option<String> {
         if let Some(view) = &self.group_view
             && let Ok(Some((id, _))) = view.item_at_cursor()
-            && !self.windows_of(&id).is_empty()
+            && !self.shown_windows(&id).is_empty()
         {
             return Some(id);
         }
         let entry = self.hovered.and_then(|index| self.entries.get(index))?;
         let id = entry.id.clone()?;
         match entry.role {
-            Role::App if !self.windows_of(&id).is_empty() => Some(id),
+            Role::App if !self.shown_windows(&id).is_empty() => Some(id),
             Role::Window => Some(id),
             Role::Group => Some(id),
             _ => None,
@@ -378,7 +382,7 @@ impl App {
             && let Ok(Some((item_id, _))) = view.item_at_cursor()
             && item_id == id
         {
-            let windows = self.windows_of(&id);
+            let windows = self.shown_windows(&id);
             if windows.is_empty() {
                 return Ok(None);
             }
@@ -403,7 +407,7 @@ impl App {
                 Ok(self.activating(vec![hwnd]))
             }
             Role::App => {
-                let windows = self.windows_of(&id);
+                let windows = self.shown_windows(&id);
                 if windows.is_empty() {
                     return Ok(None);
                 }

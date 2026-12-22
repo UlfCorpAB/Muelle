@@ -172,7 +172,7 @@ impl App {
     pub(super) fn aim(&mut self, along: f32, across: f32) {
         (self.cursor, self.across) = (along, across);
         let along = match &self.stage {
-            Some(stage) if stage.layout.end_button > 0.0 => along.min(stage.layout.elastic_width),
+            Some(stage) if stage.layout.end_button > 0.0 => along.min(stage.layout.icons_end()),
             _ => along,
         };
         if self.amount.value == 0.0 {
@@ -275,8 +275,11 @@ impl App {
 
     /// Only running or pinned apps, and groups, can be dragged. Explorer's
     /// built-in pin is managed by Settings; the other fixed items stay put too.
+    /// On another display than the main one, nothing can: the pins and the
+    /// order are the main dock's, which is not there to see it.
     pub(super) fn is_draggable(&self, entry: &Entry) -> bool {
         matches!(entry.role, Role::App | Role::Group)
+            && (self.stage.as_ref()).is_some_and(|stage| self.is_main_dock(stage.key.screen))
             && entry.id.as_ref().is_some_and(|id| {
                 *id != explorer_id() && (self.roster.is_pinned(id) || self.roster.is_running(id))
             })
@@ -394,6 +397,11 @@ impl App {
                 None
             }
             Role::Start => Some(Outside::OpenStart),
+            // The window `aim_peek` shows for it.
+            Role::Away => match self.shown_windows(&id).first() {
+                Some(&hwnd) => self.bring_here(hwnd)?,
+                None => None,
+            },
             Role::Window => window_of(&id).and_then(|hwnd| self.activating(vec![hwnd])),
             Role::Shortcuts => self.folder_menu(id)?,
             Role::Folder | Role::Trash => Some(Outside::Open(id)),
@@ -404,7 +412,7 @@ impl App {
     /// open it, bring its windows to the front, or minimize them if it is the
     /// app in front.
     pub(super) fn click_app(&mut self, id: String) -> Option<Outside> {
-        let windows = self.windows_of(&id);
+        let windows = self.shown_windows(&id);
         // As on the Windows taskbar: Shift+click opens another window of the
         // app, Ctrl+Shift+click opens it as administrator.
         // SAFETY: Read-only keyboard state queries.
@@ -559,7 +567,7 @@ mod button_tests {
         let mut fixture = Fixture::new()?;
         let app = &mut fixture.app;
         for edge in [DockEdge::Bottom, DockEdge::Left, DockEdge::Right] {
-            let (button, icon) = mount_with(app, edge, false, LENGTH)?;
+            let (button, icon) = mount_with(app, edge, false, LENGTH, 0)?;
             app.hovering = false;
             app.amount = Spring::at(0.0, 24.0);
 
@@ -612,7 +620,7 @@ mod button_tests {
         let _queue = queue()?;
         let mut fixture = Fixture::new()?;
         let app = &mut fixture.app;
-        let (button, icon) = mount_with(app, DockEdge::Bottom, false, LENGTH)?;
+        let (button, icon) = mount_with(app, DockEdge::Bottom, false, LENGTH, 0)?;
         // Files dragged in over it: it stays dark, and the icons still
         // magnify once the drag gets to them.
         app.drag_over = true;

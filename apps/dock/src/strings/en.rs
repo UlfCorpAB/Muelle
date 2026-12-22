@@ -54,6 +54,7 @@ pub(super) const TEXT: Strings = Strings {
     change_icon: "Change &Icon…",
     restore_icon: "Res&tore Original Icon",
     move_to_this_screen: "&Move Window to This Screen",
+    nothing_elsewhere: "Nothing Open on the Other Screen",
     icon_pictures: "Pictures and icons",
     all_files: "All files",
     icon_unreadable: "Muelle could not find an icon in that file. Choose a picture (.png or .jpg), an icon (.ico) or a program (.exe or .dll).",

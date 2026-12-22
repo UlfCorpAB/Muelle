@@ -404,9 +404,9 @@ pub fn multi_window_view_tick() {
             && !view.tick()?
         {
             app.close_preview();
-            app.render()?;
+            return app.render();
         }
-        Ok(())
+        app.aim_peek()
     });
 }
 
@@ -427,10 +427,15 @@ pub fn multi_window_view_release() {
         };
         match action {
             Some(MultiWindowAction::Activate(hwnd)) => {
+                let away = (app.preview.as_ref())
+                    .is_some_and(|view| super::away_app(&view.app_id).is_some());
                 app.close_preview();
                 // Resolve against the current tracker snapshot: a closed window
                 // must never select a different entry by its former index.
                 if app.windows.iter().any(|window| window.hwnd == hwnd) {
+                    if away {
+                        return app.bring_here(hwnd);
+                    }
                     return Ok(app.activating(vec![hwnd]));
                 }
             }
@@ -788,7 +793,10 @@ pub(super) unsafe extern "system" fn wndproc(
             with_app("Alt+Tab", App::check_task_switcher);
         }
         WM_TIMER if w.0 == FULLSCREEN_TIMER => {
-            with_app("pantalla completa", App::update_fullscreen);
+            with_app("pantalla completa", |app| {
+                app.update_fullscreen()?;
+                app.follow_moved_windows()
+            });
         }
         WM_TIMER if w.0 == SPRING_TIMER => {
             with_app_then("arrastre sobre una app", App::spring_open);
@@ -837,6 +845,9 @@ pub(super) unsafe extern "system" fn wndproc(
         edge_watch::CHANGED => with_app("borde de pantalla", App::edge_changed),
         WM_TIMER if w.0 == EDGE_TIMER => with_app("mostrar al llegar al borde", App::edge_rested),
         WM_TIMER if w.0 == PREVIEW_TIMER => with_app("selector de ventanas", App::preview_tick),
+        WM_TIMER if w.0 == super::drawer::FOLD_TIMER => {
+            with_app("cajón de las otras pantallas", App::watch_drawer);
+        }
         WM_TIMER if w.0 == LEAVE_TIMER => {
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe {

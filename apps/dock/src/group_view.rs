@@ -46,7 +46,7 @@ use windows_numerics::{Vector2, Vector3};
 use crate::{
     app,
     gfx::{Gfx, Ink},
-    scene::{AttentionBadge, Theme},
+    scene::{AttentionBadge, Theme, indicator, indicator_box},
 };
 
 const TIMER: usize = 1;
@@ -84,6 +84,8 @@ pub struct GroupItem {
     pub name: String,
     pub icon: Option<CompositionSurfaceBrush>,
     pub running: bool,
+    /// Running, but on another display: its dot is hollow.
+    pub away: bool,
 }
 
 /// Where and how a group unfolds.
@@ -534,14 +536,11 @@ impl GroupView {
         }
         let ink = if theme.light { Ink::Dark } else { Ink::Light };
         let dot_side = (DOT_SIZE * s).round();
-        let dot = c.CreateEllipseGeometry()?;
-        dot.SetCenter(v2(dot_side / 2.0, dot_side / 2.0))?;
-        dot.SetRadius(v2(dot_side / 2.0, dot_side / 2.0))?;
-        let dot_brush = c.CreateColorBrushWithColor(if theme.light {
+        let dot_color = if theme.light {
             rgba(0, 0, 0, 170)
         } else {
             rgba(255, 255, 255, 215)
-        })?;
+        };
         let glow_brush = c.CreateColorBrushWithColor(rgba(80, 150, 255, 80))?;
         let glow = (GLOW * s).round();
         for (index, (item, icon)) in items.iter().zip(&self.layout.icons).enumerate() {
@@ -570,12 +569,12 @@ impl GroupView {
             children.InsertAtTop(&picture)?;
 
             if item.running {
-                let shape = c.CreateSpriteShapeWithGeometry(&dot)?;
-                shape.SetFillBrush(&dot_brush)?;
-                let marker = c.CreateShapeVisual()?;
-                marker.SetSize(v2(dot_side, dot_side))?;
-                marker.Shapes()?.Append(&shape)?;
-                marker.SetOffset(v3(side + 3.0 * s, ((side - dot_side) / 2.0).round()))?;
+                let marker = indicator(c, dot_side, dot_color, item.away)?;
+                let around = indicator_box(dot_side);
+                marker.SetOffset(v3(
+                    side + 3.0 * s - (around - dot_side) / 2.0,
+                    ((side - around) / 2.0).round(),
+                ))?;
                 children.InsertAtTop(&marker)?;
             }
 

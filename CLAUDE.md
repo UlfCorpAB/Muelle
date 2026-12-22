@@ -60,6 +60,8 @@ cd apps\settings; pnpm test; pnpm build
   `latest.json`. Settings then offers the update (and installs it daily on its own when
   automatic updates are on). Takes about 7 minutes.
 - Pushes that change only Markdown files do not publish (`paths-ignore`).
+- GitHub can miss a push: on 2026-12-22 `3473b8b` arrived but started no run, with no outage
+  reported. The owner can start it by hand (Actions → Publish update → Run workflow).
 - Other branches run **Test build**: an unsigned installer as a run artifact.
 - The updater points at this fork (`apps/settings/src-tauri/tauri.conf.json`, and `RELEASES`
   in `src-tauri/src/main.rs`) and trusts only this fork's key. Its private half is in the

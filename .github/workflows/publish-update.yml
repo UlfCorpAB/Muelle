@@ -11,6 +11,7 @@ on:
     branches: [main]
     # Notes like CLAUDE.md change nothing in the app.
     paths-ignore: ['**.md']
+  # By hand, for a push that GitHub never started a run for (2026-12-22).
   workflow_dispatch:
 
 permissions:

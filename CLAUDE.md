@@ -297,6 +297,19 @@ cd apps\settings; pnpm test; pnpm build
     - Seen working on the owner's PC 2026-12-21. The search fallback shows spaces as `+` in
       Spotify's search box (the dock sends `%20`); not looked into.
 
+20. **Uninstalling keeps what the user made** (2026-12-22): running the installer over an
+    installed Muelle offers "Uninstall before installing" first, and the uninstall used to
+    delete all of `%LOCALAPPDATA%\Muelle`: on 2026-12-21 that lost the owner's chosen icons
+    (rebuilt from the originals in their Downloads), Spotify sign-in and lyrics timing.
+    - Now `MUELLE_REMOVE_LOCAL_DATA` (`apps/settings/src-tauri/installer/hooks.nsh`) deletes
+      only the icon cache and the logs, unless "Delete the application data" is ticked. New
+      files there are kept by default: name one in the macro only if Muelle makes it again.
+    - The uninstaller that runs is the *installed* version's, so one older than this still
+      deletes everything. Updates from Settings never uninstall.
+    - `scripts/Test-UninstallKeepsFiles.ps1` runs the real macro on made-up folders. It needs
+      NSIS; `-MakeNsis` takes a path, and electron-builder's copy works
+      (`%LOCALAPPDATA%\electron-builder\Cache\nsis\nsis-3.0.4.1\Bin\makensis.exe`).
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

@@ -74,12 +74,29 @@
   ${EndIf}
 !macroend
 
+; %LOCALAPPDATA%\Muelle holds things the user made there, which nothing can
+; bring back: the icons chosen for apps, the Spotify sign-in, lyrics timing and
+; the wallpaper in use. "Uninstall before installing" passes through here too, so
+; they go only when the user asks for app data to be deleted. Otherwise only
+; what Muelle makes again by itself goes; anything not named here stays.
+!macro MUELLE_REMOVE_LOCAL_DATA FOLDER
+  ${If} $DeleteAppDataCheckboxState = 1
+    RmDir /r "${FOLDER}"
+  ${Else}
+    RmDir /r "${FOLDER}\icons"
+    Delete "${FOLDER}\muelle.log"
+    Delete "${FOLDER}\muelle.old.log"
+    ; Only if nothing is left in it.
+    RmDir "${FOLDER}"
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
     SetShellVarContext current
     ; Never erase a recovery record unless restoration has been confirmed.
     ${If} $MuelleTaskbarRestored = 1
-      RmDir /r "$LOCALAPPDATA\Muelle"
+      !insertmacro MUELLE_REMOVE_LOCAL_DATA "$LOCALAPPDATA\Muelle"
     ${EndIf}
     ; Where Muelle remembers that it starts with Windows.
     DeleteRegKey HKCU "Software\Muelle"

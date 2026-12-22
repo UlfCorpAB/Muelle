@@ -41,6 +41,10 @@ jobs:
         shell: pwsh
         run: ./scripts/Test-InstallerPrivacy.ps1
 
+      - name: Check uninstalling keeps the user's files without uninstalling
+        shell: pwsh
+        run: ./scripts/Test-UninstallKeepsFiles.ps1
+
       # The settings app embeds its built front end at compile time.
       - name: Build settings UI
         working-directory: apps/settings

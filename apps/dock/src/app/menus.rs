@@ -191,9 +191,10 @@ pub(super) fn run_outside(outside: Outside) {
             // thread, where a hung app would freeze the dock.
             let started = thread::Builder::new()
                 .name("muelle-move-window".into())
-                .spawn(move || match window_move::to_screen_at(hwnd, at) {
-                    Ok(()) => launcher::activate(&[hwnd]),
-                    Err(error) => muelle_shell::log::line(&format!("mover ventana: {error}")),
+                .spawn(move || {
+                    if let Err(error) = window_move::bring_to_screen_at(hwnd, at) {
+                        muelle_shell::log::line(&format!("mover ventana: {error}"));
+                    }
                 });
             if let Err(error) = started {
                 muelle_shell::log::line(&format!("mover ventana: {error}"));

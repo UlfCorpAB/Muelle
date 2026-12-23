@@ -215,6 +215,10 @@ cd apps\settings; pnpm test; pnpm build
       Minimized: restored straight onto the display. Failures log "mover ventana".
     - Window placements count from each display's work-area corner (as PowerToys
       FancyZones found), not the primary display's.
+    - Task Manager and anything else running as administrator cannot be moved (2026-12-23): Windows
+      refuses it to an ordinary program ("Access is denied") and drops keys sent to such a window
+      too, so Win+Shift+Arrow only works from the owner's own keyboard. `bring_to_screen_at` brings
+      it to the front where it is. Moving it would take a Muelle with administrator rights.
 
 13. **Show Desktop button** (the dock's own trailing end; approved 2026-12-16): a full-depth
     segment past a straight seam, the bottom end on a side dock. Click = `Outside::ShowDesktop`

@@ -27,7 +27,7 @@ use windows::Win32::{
     },
 };
 
-use crate::tracker;
+use crate::{launcher, tracker};
 
 /// How long the window's app may take to answer before it counts as hung.
 const ANSWER_MS: u32 = 1000;
@@ -48,6 +48,30 @@ pub enum MoveError {
     NoScreen,
     #[error("Windows no movió la ventana: {0}")]
     Refused(#[from] windows::core::Error),
+}
+
+impl MoveError {
+    /// Whether the window is still where it was and can be brought to the
+    /// front there. A hung one is left alone.
+    const fn can_come_forward(&self) -> bool {
+        match self {
+            Self::NoScreen | Self::Refused(_) => true,
+            Self::Gone | Self::NotResponding => false,
+        }
+    }
+}
+
+/// Moves `hwnd` as [`to_screen_at`] does and brings it to the front.
+///
+/// Windows lets no ordinary program move the window of one running as
+/// administrator, such as Task Manager. That window comes to the front where
+/// it is, so that picking it does something; the error is still returned.
+pub fn bring_to_screen_at(hwnd: isize, point: POINT) -> Result<(), MoveError> {
+    let moved = to_screen_at(hwnd, point);
+    if moved.as_ref().err().is_none_or(MoveError::can_come_forward) {
+        launcher::activate(&[hwnd]);
+    }
+    moved
 }
 
 /// Moves `hwnd` to the display at `point` (where its preview was clicked)
@@ -359,6 +383,14 @@ fn height(rect: RECT) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use windows::{
+        Win32::{
+            Foundation::E_ACCESSDENIED,
+            UI::WindowsAndMessaging::{FindWindowW, GetForegroundWindow},
+        },
+        core::w,
+    };
+
     use super::*;
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
@@ -378,6 +410,39 @@ mod tests {
         right: 1920,
         bottom: 1000,
     };
+
+    #[test]
+    fn a_window_that_windows_will_not_move_can_come_forward_where_it_is() {
+        let refused = MoveError::Refused(E_ACCESSDENIED.into());
+        assert!(refused.can_come_forward());
+        assert!(MoveError::NoScreen.can_come_forward());
+    }
+
+    #[test]
+    fn a_window_that_is_gone_or_hung_should_be_left_alone() {
+        assert!(!MoveError::Gone.can_come_forward());
+        assert!(!MoveError::NotResponding.can_come_forward());
+    }
+
+    /// Needs Task Manager open and not minimized; brings it to the front.
+    #[test]
+    #[ignore = "needs Task Manager open, and brings it to the front"]
+    fn native_administrator_window_should_stay_and_come_forward() -> windows::core::Result<()> {
+        // SAFETY: Read-only lookups.
+        let window = unsafe { FindWindowW(w!("TaskManagerWindow"), None)? };
+        let before = tracker::visible_rect(window.0 as isize);
+        // The display nearest to this corner; whichever it is, moving is refused.
+        let moved = bring_to_screen_at(window.0 as isize, POINT { x: 5000, y: 5000 });
+        assert!(
+            matches!(&moved, Err(MoveError::Refused(error)) if error.code() == E_ACCESSDENIED),
+            "{moved:?}"
+        );
+        assert_eq!(tracker::visible_rect(window.0 as isize), before);
+        thread::sleep(Duration::from_millis(300));
+        // SAFETY: Read-only lookup.
+        assert_eq!(unsafe { GetForegroundWindow() }, window);
+        Ok(())
+    }
 
     #[test]
     fn a_window_that_fits_is_centred_in_the_work_area() {

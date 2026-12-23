@@ -12,23 +12,24 @@ use muelle_shell::{
 };
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
+        Foundation::{HWND, POINT, RECT},
         Graphics::Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, DeleteObject,
             HBITMAP,
         },
         UI::WindowsAndMessaging::{
-            CreatePopupMenu, DestroyMenu, GetForegroundWindow, GetMenuItemCount, HMENU,
-            InsertMenuItemW, MENUINFO, MENUITEMINFOW, MFS_DISABLED, MIIM_BITMAP, MIIM_ID,
-            MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, MIM_MAXHEIGHT, PostMessageW,
-            SetForegroundWindow, SetMenuInfo, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
-            WM_NULL,
+            CreatePopupMenu, DestroyMenu, GetMenuItemCount, HMENU, InsertMenuItemW, MENUINFO,
+            MENUITEMINFOW, MFS_DISABLED, MIIM_BITMAP, MIIM_ID, MIIM_STATE, MIIM_STRING,
+            MIIM_SUBMENU, MIM_MAXHEIGHT, SetMenuInfo, TRACK_POPUP_MENU_FLAGS,
         },
     },
     core::{HSTRING, PWSTR},
 };
 
-use crate::{menu::Placement, strings::text};
+use crate::{
+    menu::{Placement, track_native},
+    strings::text,
+};
 
 /// Items listed per folder; past this, a huge folder would make its menu
 /// slow to open and too long to use.
@@ -68,9 +69,8 @@ thread_local! {
 /// `anchor`, and returns the path of the item chosen (`None` if
 /// dismissed). Folders inside are submenus and are never returned.
 ///
-/// Runs a modal loop that keeps dispatching messages to the dock, whose
-/// window procedure hands `WM_INITMENUPOPUP` to [`init_popup`]. The caller
-/// must not hold the app state meanwhile.
+/// Runs a modal loop that keeps dispatching messages to the dock, so the
+/// caller must not hold the app state meanwhile.
 pub fn show(
     owner: HWND,
     folder: &str,
@@ -101,32 +101,21 @@ pub fn show(
     limit_height(root);
     fill(root, folder);
 
-    // SAFETY: Calls on our own menu and window; as for the dock's native
-    // menu, the owner must be in front for a click outside to close it.
-    let chosen = unsafe {
-        let previous = GetForegroundWindow();
-        let _ = SetForegroundWindow(owner);
-        let chosen = TrackPopupMenuEx(
-            root,
-            (TPM_RETURNCMD | TPM_RIGHTBUTTON | placement.native_flags()).0,
-            anchor.x,
-            anchor.y,
-            owner,
-            None,
-        );
-        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
+    let chosen = track_native(
+        owner,
+        root,
+        TRACK_POPUP_MENU_FLAGS(0),
+        anchor,
+        placement,
+        Some(init_popup),
+    );
+    // SAFETY: Our own menu, closed by now.
+    unsafe {
         let _ = DestroyMenu(root);
-        if chosen.0 == 0 {
-            // Dismissing gives the focus back, as the dock's own menu does.
-            let _ = SetForegroundWindow(previous);
-        }
-        chosen.0
-    };
+    }
     let open = OPEN.with_borrow_mut(Option::take)?;
-    usize::try_from(chosen)
-        .ok()?
-        .checked_sub(1)
-        .and_then(|index| open.commands.get(index).cloned())
+    let index = chosen?.checked_sub(1)?;
+    open.commands.get(index as usize).cloned()
 }
 
 /// Lists a folder's submenu as it opens. `false` for any other menu (the

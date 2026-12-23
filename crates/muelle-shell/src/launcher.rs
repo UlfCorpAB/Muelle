@@ -21,11 +21,12 @@ use windows::{
             Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
             WindowsAndMessaging::{
                 ASFW_ANY, AllowSetForegroundWindow, FindWindowW, GWL_EXSTYLE, GetForegroundWindow,
-                GetShellWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
-                IsWindow, IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG, SW_MINIMIZE, SW_RESTORE,
-                SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-                SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos,
-                ShowWindowAsync, SwitchToThisWindow, WM_CLOSE, WM_NULL, WS_EX_TOPMOST,
+                GetShellWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
+                HWND_NOTOPMOST, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
+                SMTO_ABORTIFHUNG, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+                SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindowAsync,
+                SwitchToThisWindow, WM_CLOSE, WM_NULL, WS_EX_TOPMOST,
             },
         },
     },
@@ -484,6 +485,7 @@ fn activate_with(windows: &[isize], request_focus: impl FnOnce(HWND) -> bool) {
         else {
             return;
         };
+        let ordinary = !is_topmost(front);
         if IsIconic(front).as_bool() && !ShowWindowAsync(front, SW_RESTORE).as_bool() {
             // As in native Alt+Tab, this also restores elevated applications.
             SwitchToThisWindow(front, true);
@@ -508,7 +510,38 @@ fn activate_with(windows: &[isize], request_focus: impl FnOnce(HWND) -> bool) {
         {
             return;
         }
+        if ordinary {
+            keep_ordinary(front);
+        }
         stack_group_behind(front, windows, || GetForegroundWindow());
+    }
+}
+
+fn is_topmost(hwnd: HWND) -> bool {
+    // SAFETY: Read-only query; a closed window has no styles.
+    unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+
+/// Bringing an ordinary window to the front must not leave it always on top.
+/// Windows marks one that it places among the always-on-top windows, such as
+/// ours, and it then covers every other app until it is closed.
+fn keep_ordinary(hwnd: HWND) {
+    if !is_topmost(hwnd) {
+        return;
+    }
+    crate::log::line("ventana traída al frente: quedó siempre visible; se corrige");
+    // SAFETY: Changes only the order of another app's window, queued so that
+    // a hung one cannot hold us up; it fails if the window is gone.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_NOTOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
+        );
     }
 }
 
@@ -524,8 +557,7 @@ unsafe fn bring_to_front(hwnd: HWND) -> bool {
 fn stack_group_behind(front: HWND, windows: &[isize], foreground: impl Fn() -> HWND) {
     // SAFETY: Read-only checks and queued positioning of live top-level windows.
     unsafe {
-        if foreground() != front || GetWindowLongW(front, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0
-        {
+        if foreground() != front || is_topmost(front) {
             return;
         }
         let mut previous = front;
@@ -539,7 +571,7 @@ fn stack_group_behind(front: HWND, windows: &[isize], foreground: impl Fn() -> H
                 || !IsWindowVisible(hwnd).as_bool()
                 || IsIconic(hwnd).as_bool()
                 || crate::tracker::is_cloaked(hwnd)
-                || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0
+                || is_topmost(hwnd)
             {
                 continue;
             }
@@ -726,6 +758,38 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(!unsafe { IsIconic(target) }.as_bool());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop; positions only test-owned windows"]
+    fn native_window_brought_forward_should_not_stay_always_on_top() -> windows::core::Result<()> {
+        let desktop = Desktop::new()?;
+        let [left, right, _] = desktop.windows[..] else {
+            unreachable!("three test windows");
+        };
+        // Windows' own part is played here: it marks the window on the way.
+        let pin = |hwnd: HWND| {
+            // SAFETY: Moves only a window of this test.
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                )
+            }
+            .is_ok()
+        };
+        activate_with(&[left.0 as isize], pin);
+        assert!(!is_topmost(left));
+        // One that its user had pinned before stays so.
+        assert!(pin(right));
+        activate_with(&[right.0 as isize], |_| true);
+        assert!(is_topmost(right));
         Ok(())
     }
 

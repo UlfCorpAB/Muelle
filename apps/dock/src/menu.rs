@@ -8,6 +8,7 @@
 //! The menu exists only while open.
 
 use std::{
+    cell::Cell,
     sync::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -47,18 +48,18 @@ use windows::{
             WindowsAndMessaging::{
                 AppendMenuW, CS_DROPSHADOW, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
                 DestroyMenu, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetMessageW,
-                IDC_ARROW, KillTimer, LoadCursorW, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
-                MSG, PostMessageW, PostQuitMessage, RegisterClassW, SPI_GETHIGHCONTRAST,
+                HMENU, IDC_ARROW, KillTimer, LoadCursorW, MF_CHECKED, MF_GRAYED, MF_SEPARATOR,
+                MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SPI_GETHIGHCONTRAST,
                 SPI_GETSCREENREADER, SW_SHOWNA, SWP_NOACTIVATE,
                 SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetCursor, SetForegroundWindow, SetTimer,
                 SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_CENTERALIGN,
                 TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON,
                 TPM_TOPALIGN, TPM_VCENTERALIGN, TRACK_POPUP_MENU_FLAGS, TrackPopupMenuEx,
                 TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED,
-                WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE,
-                WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
-                WM_SYSKEYDOWN, WM_THEMECHANGED, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW,
-                WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                WM_CHAR, WM_INITMENUPOPUP, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+                WM_SETTINGCHANGE, WM_SYSKEYDOWN, WM_THEMECHANGED, WM_TIMER, WM_XBUTTONDOWN,
+                WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -1006,27 +1007,120 @@ fn show_native(
             };
         }
 
-        // Without making the window foreground, TrackPopupMenu does not dismiss
-        // the menu when the user clicks outside it.
+        let chosen = track_native(owner, menu, TPM_NONOTIFY, anchor, placement, None);
+        let _ = DestroyMenu(menu);
+        chosen
+    }
+}
+
+/// Fills a native submenu that is about to open; `false` if it is not its own.
+pub(crate) type FillPopup = fn(HMENU) -> bool;
+
+/// Runs a native menu and returns the command chosen (`None` if dismissed).
+/// The app in front before gets the focus back either way.
+///
+/// Such a menu only closes on a click elsewhere if its owner is the active
+/// window. The dock must not be that owner: it is always on top, and the
+/// window of an app opened from the menu then came up right behind it, always
+/// on top as well and over every other app. A hidden, ordinary window is the
+/// owner instead; `fallback` only if Windows refuses to create it.
+pub(crate) fn track_native(
+    fallback: HWND,
+    menu: HMENU,
+    flags: TRACK_POPUP_MENU_FLAGS,
+    anchor: POINT,
+    placement: Placement,
+    fill: Option<FillPopup>,
+) -> Option<u32> {
+    let hidden = MenuOwner::new(anchor)
+        .inspect_err(|error| muelle_shell::log::line(&format!("menú sin dueño propio: {error}")))
+        .ok();
+    let owner = hidden.as_ref().map_or(fallback, |owner| owner.0);
+    FILL_POPUP.set(fill);
+    // SAFETY: Calls on a live menu and on windows of this thread.
+    let chosen = unsafe {
         let previous = GetForegroundWindow();
         let _ = SetForegroundWindow(owner);
         let chosen = TrackPopupMenuEx(
             menu,
-            (TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | placement.native_flags()).0,
+            (TPM_RETURNCMD | TPM_RIGHTBUTTON | flags | placement.native_flags()).0,
             anchor.x,
             anchor.y,
             owner,
             None,
         );
         let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(menu);
-
-        let chosen = u32::try_from(chosen.0).ok().filter(|&command| command != 0);
+        // Before the owner goes, or Windows would choose who gets the focus.
         if GetForegroundWindow() == owner {
             let _ = SetForegroundWindow(previous);
         }
-        chosen
+        chosen.0
+    };
+    FILL_POPUP.set(None);
+    u32::try_from(chosen).ok().filter(|&command| command != 0)
+}
+
+thread_local! {
+    static FILL_POPUP: Cell<Option<FillPopup>> = const { Cell::new(None) };
+}
+
+/// See [`track_native`]. Never shown.
+struct MenuOwner(HWND);
+
+impl MenuOwner {
+    /// At the menu's place, so that Windows sizes it for that display.
+    fn new(anchor: POINT) -> windows::core::Result<Self> {
+        static CLASS: OnceLock<u16> = OnceLock::new();
+        let class = w!("MuelleMenuOwner");
+        // SAFETY: Registers a class of this process and creates a window of it.
+        unsafe {
+            let instance = GetModuleHandleW(None)?;
+            CLASS.get_or_init(|| {
+                RegisterClassW(&WNDCLASSW {
+                    lpfnWndProc: Some(owner_proc),
+                    hInstance: instance.into(),
+                    lpszClassName: class,
+                    ..Default::default()
+                })
+            });
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class,
+                w!("Muelle"),
+                WS_POPUP,
+                anchor.x,
+                anchor.y,
+                0,
+                0,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .map(Self)
+        }
     }
+}
+
+impl Drop for MenuOwner {
+    fn drop(&mut self) {
+        // SAFETY: Our own window, on the thread that created it.
+        unsafe {
+            let _ = DestroyWindow(self.0);
+        }
+    }
+}
+
+unsafe extern "system" fn owner_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if msg == WM_INITMENUPOPUP
+        && FILL_POPUP
+            .get()
+            .is_some_and(|fill| fill(HMENU(w.0 as *mut _)))
+    {
+        return LRESULT(0);
+    }
+    // SAFETY: The default handling of this window's own message.
+    unsafe { DefWindowProcW(hwnd, msg, w, l) }
 }
 
 /// Windows has no public API for dark Win32 menus, so this uses `uxtheme.dll`
@@ -1257,6 +1351,52 @@ mod tests {
             let _ = DestroyWindow(owner);
         }
         result
+    }
+
+    #[test]
+    fn a_native_menu_should_belong_to_a_hidden_ordinary_window() -> windows::core::Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongW, IsWindow, IsWindowVisible,
+        };
+        let owner = MenuOwner::new(POINT { x: 10, y: 10 })?;
+        let hwnd = owner.0;
+        // SAFETY: Read-only queries of our own window.
+        let (style, visible) = unsafe {
+            (
+                GetWindowLongW(hwnd, GWL_EXSTYLE) as u32,
+                IsWindowVisible(hwnd).as_bool(),
+            )
+        };
+        assert_eq!(style & WS_EX_TOPMOST.0, 0);
+        assert!(!visible);
+        drop(owner);
+        // SAFETY: Only asks whether the handle still names a window.
+        assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
+        Ok(())
+    }
+
+    #[test]
+    fn a_submenu_should_be_filled_only_by_the_menu_that_is_open() -> windows::core::Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+        thread_local! {
+            static FILLED: Cell<usize> = const { Cell::new(0) };
+        }
+        let owner = MenuOwner::new(POINT::default())?;
+        let open = |submenu: usize| {
+            // SAFETY: Our own window handles the message; the menu is only a number to it.
+            unsafe { SendMessageW(owner.0, WM_INITMENUPOPUP, Some(WPARAM(submenu)), None) }
+        };
+        open(1);
+        assert_eq!(FILLED.get(), 0);
+        FILL_POPUP.set(Some(|menu| {
+            FILLED.set(menu.0 as usize);
+            true
+        }));
+        open(2);
+        FILL_POPUP.set(None);
+        open(3);
+        assert_eq!(FILLED.get(), 2);
+        Ok(())
     }
 
     #[test]

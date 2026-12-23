@@ -402,6 +402,21 @@ cd apps\settings; pnpm test; pnpm build
     - Never tried: Explorer restart, wallpaper or display changes, full screen, energy saver,
       Windows 10.
 
+24. **Windows that stayed always on top** (2026-12-23): apps opened from the dock's *plain* menu came
+    up always on top, over every other app until closed.
+    - The owner's PC reports a screen reader to Windows (`HKCU\Control Panel\Accessibility\Blind
+      Access`, `On` = 1, since 2022), so the dock uses Windows' own menus there, not the drawn ones.
+      Such a menu needs its owner to be the active window, and that was the dock, itself always on
+      top. Recorded five times of five: menu, then a new window right behind the dock's, marked. The
+      same app opened without that menu was not.
+    - Why Windows marks it is not known: about 90 tries with stand-in windows or the same app,
+      and six on the real dock, never did it. What all five had in common is gone:
+      `menu::track_native` gives native menus (also `folder_menu.rs`) a hidden, ordinary owner
+      (`MenuOwner`). The owner found all windows normal with it, the same day.
+    - `launcher::activate` also puts a window back that was ordinary before it was raised and marked
+      after ("quedó siempre visible" in the log). A window its user pinned is left alone.
+    - Upstream knows the symptom for Edge and Brave (`recover_browser_z_order`, an opt-in feature).
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

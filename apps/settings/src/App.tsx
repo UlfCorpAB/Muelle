@@ -17,6 +17,7 @@ import {
   type IslandMaterial,
   type IslandStyle,
   type Language,
+  type LockClockFont,
   type LockClockPlacement,
   type LockClockStyle,
   type SpotifyStatus,
@@ -367,6 +368,11 @@ export function App() {
   const lockClock = config.lockClock ?? true;
   const lockClockSize = config.lockClockSize ?? "medium";
   const lockClockStyle = config.lockClockStyle ?? "glass";
+  const glassNumerals = {
+    font: config.lockClockFont ?? "stencil",
+    weight: config.lockClockWeight ?? 75,
+    translucency: config.lockClockTranslucency ?? 60,
+  };
   const exampleDate = new Intl.DateTimeFormat(language, { weekday: "short", month: "short", day: "numeric" })
     .format(new Date(2026, 3, 23)).replace(/[,،]/g, "");
   const glassChoices = GLASSES.map((choice) => ({
@@ -930,9 +936,49 @@ export function App() {
                       ["bricks", t.lockClockBricks, t.lockClockBricksHint],
                     ] as const).map(([value, label, detail]) => ({
                       value, label, detail,
-                      preview: <LockClockStylePreview style={value} date={exampleDate} wallpaper={wallpaper} />,
+                      preview: <LockClockStylePreview style={value} glass={glassNumerals} date={exampleDate} wallpaper={wallpaper} />,
                     }))}
                     onChange={(lockClockStyle) => update({ lockClockStyle })}
+                  />
+                </SubRow>
+                <SubRow label={t.lockClockFont} stacked open={lockClock && lockClockStyle === "glass"}>
+                  <VisualChoices<LockClockFont>
+                    label={t.lockClockFont}
+                    hideLabel
+                    columns={3}
+                    value={glassNumerals.font}
+                    options={([
+                      ["standard", t.lockClockFontStandard],
+                      ["rounded", t.lockClockFontRounded],
+                      ["stencil", t.lockClockFontStencil],
+                      ["serif", t.lockClockFontSerif],
+                      ["slab", t.lockClockFontSlab],
+                      ["rails", t.lockClockFontRails],
+                    ] as const).map(([value, label]) => ({
+                      value, label,
+                      preview: <LockClockStylePreview style="glass" glass={{ ...glassNumerals, font: value, translucency: 0 }} wallpaper={wallpaper} />,
+                    }))}
+                    onChange={(lockClockFont) => update({ lockClockFont })}
+                  />
+                </SubRow>
+                <SubRow label={t.lockClockWeight} open={lockClock && lockClockStyle === "glass"}>
+                  <Slider
+                    label={t.lockClockWeight}
+                    unit="%"
+                    value={glassNumerals.weight}
+                    min={0}
+                    max={100}
+                    onChange={(lockClockWeight) => update({ lockClockWeight })}
+                  />
+                </SubRow>
+                <SubRow label={t.lockClockTranslucency} hint={t.lockClockTranslucencyHint} open={lockClock && lockClockStyle === "glass"}>
+                  <Slider
+                    label={t.lockClockTranslucency}
+                    unit="%"
+                    value={glassNumerals.translucency}
+                    min={0}
+                    max={100}
+                    onChange={(lockClockTranslucency) => update({ lockClockTranslucency })}
                   />
                 </SubRow>
                 <SubRow label={t.lockClockPlacement} stacked open={lockClock}>
@@ -948,7 +994,7 @@ export function App() {
                       ["bottomRight", t.lockClockBottomRight, undefined],
                     ] as const).map(([value, label, hint]) => ({
                       value, label, hint,
-                      preview: <LockClockPreview style={lockClockStyle} placement={value} size={lockClockSize} date={exampleDate} wallpaper={wallpaper} />,
+                      preview: <LockClockPreview style={lockClockStyle} glass={glassNumerals} placement={value} size={lockClockSize} date={exampleDate} wallpaper={wallpaper} />,
                     }))}
                     onChange={(lockClockPlacement) => update({ lockClockPlacement })}
                   />

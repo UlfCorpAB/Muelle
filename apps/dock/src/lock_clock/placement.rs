@@ -1,11 +1,11 @@
 //! Where the lock-screen clock goes, and how large it is there. All of it
 //! follows the size of the display, as the clock of a lock screen does.
 
-use muelle_config::{ClockSize, LockClockPlacement, LockClockStyle};
+use muelle_config::{ClockSize, LockClockPlacement};
 use muelle_shell::system::Monitor;
 use windows::Win32::Foundation::RECT;
 
-use crate::gfx::lock_clock::{lock_room, measures, widest};
+use crate::gfx::lock_clock::{Design, lock_room, measures, widest};
 
 /// Over the date's capitals, for numerals of height one: accents and other
 /// scripts reach over them.
@@ -34,7 +34,7 @@ pub struct Spot {
     pub height: i32,
     pub top: i32,
     pub align: Align,
-    pub style: LockClockStyle,
+    pub design: Design,
 }
 
 /// Of the height of the display. Large is as in the picture that this clock
@@ -49,11 +49,12 @@ const fn share(size: ClockSize) -> f32 {
 
 #[must_use]
 pub fn spot(
-    style: LockClockStyle,
+    design: Design,
     placement: LockClockPlacement,
     size: ClockSize,
     monitor: &Monitor,
 ) -> Spot {
+    let style = design.style;
     let measures = measures(style);
     let screen = monitor.screen;
     let (wide, tall) = (
@@ -63,7 +64,7 @@ pub fn spot(
     let margin = tall.min(wide) * MARGIN;
     let (work_top, work_bottom) = (monitor.work_top as f32, monitor.work_bottom as f32);
     let height = (tall * share(size) * measures.scale)
-        .min((wide - margin * 2.0) / widest(style))
+        .min((wide - margin * 2.0) / widest(design))
         .min((work_bottom - work_top) / (1.0 + measures.over) - 1.0)
         .floor();
     let over = height * measures.over;
@@ -85,7 +86,7 @@ pub fn spot(
         LockClockPlacement::BottomRight => Align::Right,
     };
     let room = lock_room(style, height);
-    let whole = (widest(style) * height + room * 2.0).ceil();
+    let whole = (widest(design) * height + room * 2.0).ceil();
     let left = match align {
         Align::Left => monitor.work_left as f32 + margin - room,
         Align::Middle => screen.left as f32 + (wide - whole) / 2.0,
@@ -104,13 +105,14 @@ pub fn spot(
         height: height as i32,
         top,
         align,
-        style,
+        design,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use muelle_config::{Config, LockClockFont, LockClockStyle};
 
     const fn monitor(left: i32, top: i32, right: i32, bottom: i32, bar: i32, dock: i32) -> Monitor {
         Monitor {
@@ -147,8 +149,24 @@ mod tests {
         LockClockStyle::Bricks,
     ];
 
+    fn design(style: LockClockStyle) -> Design {
+        Design::of(&Config {
+            lock_clock_style: style,
+            ..Default::default()
+        })
+    }
+
+    /// The glass clock when it takes the most room.
+    fn heavy() -> Design {
+        Design::of(&Config {
+            lock_clock_font: LockClockFont::Slab,
+            lock_clock_weight: 100,
+            ..Default::default()
+        })
+    }
+
     fn glass(placement: LockClockPlacement, size: ClockSize, monitor: &Monitor) -> Spot {
-        spot(LockClockStyle::Glass, placement, size, monitor)
+        spot(design(LockClockStyle::Glass), placement, size, monitor)
     }
 
     /// Where the numerals start and end on screen, up and down.
@@ -166,15 +184,18 @@ mod tests {
             monitor(-1080, 0, 0, 1920, 28, 70),
             monitor(0, 0, 3440, 1440, 28, 0),
         ] {
-            for (placement, size, style) in PLACEMENTS.into_iter().flat_map(|placement| {
+            for (placement, size, design) in PLACEMENTS.into_iter().flat_map(|placement| {
                 SIZES.into_iter().flat_map(move |size| {
                     STYLES
                         .into_iter()
-                        .map(move |style| (placement, size, style))
+                        .map(design)
+                        .chain([heavy()])
+                        .map(move |design| (placement, size, design))
                 })
             }) {
                 {
-                    let spot = spot(style, placement, size, &monitor);
+                    let style = design.style;
+                    let spot = spot(design, placement, size, &monitor);
                     let (top, bottom) = numerals(spot);
                     let over = spot.height as f32 * measures(style).over;
                     let told = format!("{style:?} {placement:?} {size:?} {monitor:?}");
@@ -214,8 +235,7 @@ mod tests {
         let upright = monitor(0, 0, 1080, 1920, 0, 0);
         let narrow = glass(LockClockPlacement::Center, ClockSize::Large, &upright);
         assert!(
-            narrow.height as f32 * widest(LockClockStyle::Glass)
-                <= 1080.0 * (1.0 - MARGIN * 2.0) + 5.0
+            narrow.height as f32 * widest(narrow.design) <= 1080.0 * (1.0 - MARGIN * 2.0) + 5.0
         );
     }
 }

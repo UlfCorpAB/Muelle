@@ -8,6 +8,8 @@ export type MascotCharacter = "crab" | "capybara" | "olga";
 export type DockPosition = "left" | "bottom" | "right";
 /** How the lock-screen clock looks, and where it is on the primary display. */
 export type LockClockStyle = "glass" | "neon" | "flip" | "stars" | "tide" | "horizon" | "bricks";
+/** The typeface of the glass one. */
+export type LockClockFont = "standard" | "rounded" | "stencil" | "serif" | "slab" | "rails";
 export type LockClockPlacement = "top" | "center" | "bottomLeft" | "bottomRight";
 export type ClockSize = "small" | "medium" | "large";
 export type DockDensity = "compact" | "normal" | "spacious";
@@ -55,6 +57,11 @@ export interface Config {
   /** The date and the time in large numerals on the desktop. */
   lockClock?: boolean;
   lockClockStyle?: LockClockStyle;
+  /** The glass style's own: how thick its numerals are and how much shows
+   * through them, 0 to 100. */
+  lockClockFont?: LockClockFont;
+  lockClockWeight?: number;
+  lockClockTranslucency?: number;
   lockClockPlacement?: LockClockPlacement;
   lockClockSize?: ClockSize;
   menuBar: boolean;

@@ -29,15 +29,13 @@ use crate::{
     clock::{create_window, destroy, fade, move_window, settling},
     gfx::{
         Gfx,
-        lock_clock::{Piece, date_over_middle, line_up, lock_room, measures},
+        lock_clock::{Design, Piece, date_over_middle, line_up, lock_room, measures},
     },
 };
 
 pub mod placement;
 use placement::{Align, Spot};
 
-/// Saturation of the wallpaper in the glass, in percent.
-const VIBRANCY: u8 = 135;
 /// How long each half of a card takes to turn over.
 const FLIP: Duration = Duration::from_millis(230);
 /// A tube of light coming on, and a brick falling into place.
@@ -162,8 +160,8 @@ impl LockClock {
     /// Where its numerals and its date are on screen.
     pub fn card(&self) -> RECT {
         let height = self.spot.height as f32;
-        let style = self.spot.style;
-        let (left, width) = self.extent(line_up(style, &self.reading.time).1);
+        let Design { style, .. } = self.spot.design;
+        let (left, width) = self.extent(line_up(self.spot.design, &self.reading.time).1);
         let left = self.spot.window.left + left as i32;
         let numerals = self.spot.window.top + self.spot.top;
         RECT {
@@ -182,7 +180,7 @@ impl LockClock {
     }
 
     fn room(&self) -> f32 {
-        lock_room(self.spot.style, self.spot.height as f32)
+        lock_room(self.spot.design.style, self.spot.height as f32)
     }
 
     /// Where something `width` pixels wide starts in the window.
@@ -203,10 +201,10 @@ impl LockClock {
             return Ok(false);
         }
         // A style that was just chosen shows how it comes in.
-        let animate = animate && spot.style != self.spot.style;
+        let animate = animate && spot.design.style != self.spot.design.style;
         let redraw = glass != self.glass
-            || (spot.height, spot.align, spot.style)
-                != (self.spot.height, self.spot.align, self.spot.style);
+            || (spot.height, spot.align, spot.design)
+                != (self.spot.height, self.spot.align, self.spot.design);
         if spot.window != self.spot.window {
             move_window(self.window, spot.window);
         }
@@ -233,8 +231,8 @@ impl LockClock {
             return Ok(false);
         }
         self.forget_faded()?;
-        let style = self.spot.style;
-        let wide = |time: &str| line_up(style, time).1;
+        let Design { style, .. } = self.spot.design;
+        let wide = |time: &str| line_up(self.spot.design, time).1;
         let wider = wide(&reading.time) != wide(&self.reading.time);
         if (&reading.time, reading.minute) != (&self.reading.time, self.reading.minute) {
             self.tell_time(gfx, &reading, animate)?;
@@ -253,8 +251,8 @@ impl LockClock {
     fn tell_time(&mut self, gfx: &Gfx, reading: &Reading, animate: bool) -> Result<()> {
         let height = self.spot.height as f32;
         let room = self.room();
-        let style = self.spot.style;
-        let (places, width) = line_up(style, &reading.time);
+        let Design { style, .. } = self.spot.design;
+        let (places, width) = line_up(self.spot.design, &reading.time);
         let (left, _) = self.extent(width);
         // From the right: at ten o'clock the minutes are still the minutes.
         let mut before: Vec<Sign> = std::mem::take(&mut self.signs);
@@ -311,21 +309,22 @@ impl LockClock {
 
     fn draw_sign(&self, gfx: &Gfx, piece: Piece, x: f32) -> Result<Sign> {
         let c = &gfx.compositor;
-        let style = self.spot.style;
+        let design = self.spot.design;
         let height = self.spot.height as f32;
-        let mut art = gfx.lock_sign(style, piece, height, self.glass)?;
+        let mut art = gfx.lock_sign(design, piece, height, self.glass)?;
         let size = Vector2::new(art.width, art.height);
         let body = c.CreateContainerVisual()?;
         body.SetSize(size)?;
         if let Some(mask) = &art.glass {
-            match gfx.shaped_backdrop(VIBRANCY, mask) {
+            match gfx.shaped_backdrop(design.tone(), mask) {
                 Some(brush) => {
                     let glass = c.CreateSpriteVisual()?;
                     glass.SetSize(size)?;
                     glass.SetBrush(&brush)?;
+                    glass.SetOpacity(design.frost())?;
                     body.Children()?.InsertAtTop(&glass)?;
                 }
-                None => art = gfx.lock_sign(style, piece, height, false)?,
+                None => art = gfx.lock_sign(design, piece, height, false)?,
             }
         }
         let face = picture(gfx, &art.light, size)?;
@@ -350,7 +349,7 @@ impl LockClock {
         let digits = old
             .as_ref()
             .is_some_and(|old| old.piece.sign.is_ascii_digit() && new.piece.sign.is_ascii_digit());
-        if self.spot.style == LockClockStyle::Flip
+        if self.spot.design.style == LockClockStyle::Flip
             && digits
             && let Some(old) = old
         {
@@ -358,13 +357,13 @@ impl LockClock {
         }
         for part in [&new.shadow, &new.body] {
             part.SetOpacity(0.0)?;
-            if self.spot.style == LockClockStyle::Neon {
+            if self.spot.design.style == LockClockStyle::Neon {
                 flicker(gfx, part)?;
             } else {
                 fade(gfx, part, 1.0)?;
             }
         }
-        if self.spot.style == LockClockStyle::Bricks {
+        if self.spot.design.style == LockClockStyle::Bricks {
             for part in [&new.shadow, &new.body] {
                 let to = Vector3::new(new.x, self.top(), 0.0);
                 fall(gfx, part, to, self.spot.height as f32)?;
@@ -433,8 +432,9 @@ impl LockClock {
     /// animated.
     fn tell_sky(&mut self, gfx: &Gfx, reading: &Reading) -> Result<()> {
         let height = self.spot.height as f32;
-        let (left, width) = self.extent(line_up(self.spot.style, &reading.time).1);
-        let sky = gfx.lock_sky(self.spot.style, reading.minute, width, height)?;
+        let Design { style, .. } = self.spot.design;
+        let (left, width) = self.extent(line_up(self.spot.design, &reading.time).1);
+        let sky = gfx.lock_sky(style, reading.minute, width, height)?;
         self.skies.Children()?.RemoveAll()?;
         if let Some(sky) = sky {
             let sprite = picture(gfx, &sky.brush, Vector2::new(sky.width, sky.height))?;
@@ -450,12 +450,12 @@ impl LockClock {
 
     fn tell_date(&mut self, gfx: &Gfx, reading: &Reading, animate: bool) -> Result<()> {
         let height = self.spot.height as f32;
-        let style = self.spot.style;
+        let Design { style, .. } = self.spot.design;
         let art = gfx.lock_date(style, &reading.date, height)?;
         let sprite = picture(gfx, &art.brush, Vector2::new(art.width, art.height))?;
         let width = art.width - art.room * 2.0;
         let left = if date_over_middle(style) {
-            let (left, numerals) = self.extent(line_up(style, &reading.time).1);
+            let (left, numerals) = self.extent(line_up(self.spot.design, &reading.time).1);
             (left + (numerals - width) / 2.0).round()
         } else {
             self.start(width)
@@ -580,7 +580,7 @@ fn slide(gfx: &Gfx, visual: &ContainerVisual, to: Vector3, animate: bool) -> Res
 mod tests {
     use super::*;
     use crate::gfx::lock_clock::private_gfx;
-    use muelle_config::{ClockSize, LockClockPlacement};
+    use muelle_config::{ClockSize, Config, LockClockPlacement};
     use std::time::Instant;
     use windows::Win32::{
         Graphics::Gdi::{
@@ -666,7 +666,10 @@ mod tests {
         };
         let spot = |style| {
             placement::spot(
-                style,
+                Design::of(&Config {
+                    lock_clock_style: style,
+                    ..Default::default()
+                }),
                 LockClockPlacement::Center,
                 ClockSize::Medium,
                 &monitor,

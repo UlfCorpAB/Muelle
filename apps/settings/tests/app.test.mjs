@@ -37,6 +37,7 @@ const base = {
   pinned: [], recent: [], shortcutsFolder: null,
 };
 const clockStyles = ["glass", "neon", "flip", "stars", "tide", "horizon", "bricks"];
+const clockFonts = ["standard", "rounded", "stencil", "serif", "slab", "rails"];
 const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 function* elements(node) {
   if (Array.isArray(node)) { for (const child of node) yield* elements(child); }
@@ -247,7 +248,9 @@ test("the gallery draws every style of the lock-screen clock, and the chosen one
     const html = renderToStaticMarkup(fixture("clock", { lockClockStyle: chosen }).body());
     for (const style of clockStyles) {
       const drawn = html.split(`data-style="${style}"`).length - 1;
-      assert.equal(drawn, style === chosen ? 5 : 1, `${chosen}: ${style}`);
+      const typefaces = style === "glass" ? clockFonts.length : 0;
+      assert.equal(drawn, (style === chosen ? 5 : 1) + typefaces, `${chosen}: ${style}`);
+      if (style === "glass") continue;
       const [picture] = html.match(new RegExp(`[^"]*/clock/${style}\\.png`));
       assert.ok(readFileSync(new URL(picture)).length > 1000);
     }
@@ -258,8 +261,8 @@ test("each place of the lock-screen clock is drawn over the wallpaper, in every 
   for (const language of Object.keys(texts)) {
     const html = renderToStaticMarkup(fixture("clock", { language }).body());
     for (const place of ["top", "center", "bottomLeft", "bottomRight"]) {
-      // The gallery of styles has one of each in the middle.
-      const drawn = place === "center" ? 1 + clockStyles.length : 1;
+      // The galleries of styles and typefaces have one of each in the middle.
+      const drawn = place === "center" ? 1 + clockStyles.length + clockFonts.length : 1;
       assert.equal(html.split(`data-placement="${place}"`).length - 1, drawn, `${language}: ${place}`);
     }
     for (const style of clockStyles) {
@@ -268,6 +271,46 @@ test("each place of the lock-screen clock is drawn over the wallpaper, in every 
     }
     assert.doesNotMatch(html, /undefined|Invalid Date/);
   }
+});
+
+test("only the glass clock has a typeface, a thickness and a translucency, each saved alone", async () => {
+  const { lockClockFont, lockClockWeight, lockClockTranslucency } = texts.en;
+  const control = (from, label) => [...elements(from.body())].find((node) => node.props.label === label && "value" in node.props);
+  const open = (from, label) => [...elements(from.body())].find((node) => node.props.label === label && "open" in node.props).props.open;
+  for (const label of [lockClockFont, lockClockWeight, lockClockTranslucency]) {
+    assert.equal(open(fixture("clock", { lockClockStyle: "neon" }), label), false);
+    assert.equal(open(fixture("clock", { lockClock: false }), label), false);
+    assert.equal(open(fixture("clock"), label), true);
+  }
+  const view = fixture("clock");
+  assert.deepEqual([lockClockFont, lockClockWeight, lockClockTranslucency].map((label) => control(view, label).props.value), ["stencil", 75, 60]);
+  assert.deepEqual(control(view, lockClockFont).props.options.map((option) => option.value), clockFonts);
+  const cleanup = await view.mount();
+  try {
+    view.change(lockClockFont, "rails");
+    view.change(lockClockWeight, 12);
+    view.change(lockClockTranslucency, 100);
+    for (const { delay } of [...view.timers.values()]) view.fire(delay);
+    await settle();
+    assert.deepEqual(Object.assign({}, ...view.calls), { lockClockFont: "rails", lockClockWeight: 12, lockClockTranslucency: 100 });
+  } finally { cleanup(); }
+});
+
+test("the glass clock is drawn in its typeface, thickness and translucency", () => {
+  const drawn = new Set();
+  for (const lockClockFont of clockFonts) for (const lockClockWeight of [0, 47, 100]) {
+    const html = renderToStaticMarkup(fixture("clock", { lockClockFont, lockClockWeight }).body());
+    // The first is in the gallery of styles, the last ones in their places.
+    const paths = [...html.matchAll(/class="lock-glass" d="([^"]+)"/g)].map(([, path]) => path);
+    assert.equal(paths.length, 1 + clockFonts.length + 4);
+    assert.equal(paths[0], paths.at(-1));
+    assert.equal(paths[0], paths[1 + clockFonts.indexOf(lockClockFont)]);
+    drawn.add(paths[0]);
+  }
+  assert.equal(drawn.size, clockFonts.length * 3);
+  const white = [0, 60, 100].map((lockClockTranslucency) =>
+    Number(renderToStaticMarkup(fixture("clock", { lockClockTranslucency }).body()).match(/fill-opacity="([^"]+)"/)[1]));
+  assert.ok(white[0] > .9 && white[0] > white[1] && white[1] > white[2] && white[2] < .2, String(white));
 });
 
 const wallpaperButtons = (view) => [...elements(view.body())].filter((node) => node.type === "button" && "data-wallpaper-id" in node.props);

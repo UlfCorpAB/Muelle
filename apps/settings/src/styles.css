@@ -564,6 +564,7 @@ input:focus-visible {
 .preview-lock .lock-clock { position: absolute; width: auto; overflow: visible; filter: drop-shadow(0 1px 2px #0004); }
 .preview-lock-style .lock-clock[data-placement] { inset: 15% 13%; width: 74%; height: 70%; transform: none; }
 .preview-lock-style .lock-clock[data-style="horizon"] { inset: 9% 6%; width: 88%; height: 80%; }
+.lock-glass { fill: #fff; stroke: #fffc; stroke-width: 14; stroke-linejoin: round; }
 .lock-clock text { fill: #fff; font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-weight: 600; }
 .lock-clock[data-style="neon"] text { fill: #f2e9ff; stroke: #8f3dff; stroke-width: 34; paint-order: stroke; }
 .lock-clock[data-style="stars"] text { font-weight: 400; }

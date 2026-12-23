@@ -61,6 +61,27 @@ fn vibrancy_matrix(saturation: f32, opacity: f32) -> [f32; 20] {
     matrix
 }
 
+/// What glass in a shape of its own does to what shows through it.
+#[derive(Clone, Copy, Debug)]
+pub struct Tone {
+    /// Saturation, 1.0 being unchanged.
+    pub vibrancy: f32,
+    /// How much brighter it gets, and the light that is added to all of it.
+    pub gain: f32,
+    pub lift: f32,
+}
+
+impl Tone {
+    pub(super) fn matrix(self) -> [f32; 20] {
+        let mut matrix = vibrancy_matrix(self.vibrancy, 1.0);
+        for row in matrix.as_chunks_mut::<4>().0.iter_mut().take(3) {
+            row.iter_mut().for_each(|cell| *cell *= self.gain);
+        }
+        matrix[16..19].fill(self.lift);
+        matrix
+    }
+}
+
 impl IGraphicsEffect_Impl for ColorMatrix_Impl {
     fn Name(&self) -> Result<HSTRING> {
         Ok(HSTRING::new())
@@ -200,28 +221,23 @@ impl Gfx {
         }
     }
 
-    /// Frosted glass in the shape of `mask`, with the saturation of what
-    /// shows through it at `vibrancy` percent. `None` if Windows cannot make
-    /// the effect.
+    /// Frosted glass in the shape of `mask`. `None` if Windows cannot make the
+    /// effect.
     pub fn shaped_backdrop(
         &self,
-        vibrancy: u8,
+        tone: Tone,
         mask: &CompositionSurfaceBrush,
     ) -> Option<CompositionEffectBrush> {
-        self.shaped(vibrancy, mask)
+        self.shaped(tone, mask)
             .inspect_err(|error| {
                 muelle_shell::log::line(&format!("cristal con forma no disponible: {error}"));
             })
             .ok()
     }
 
-    fn shaped(
-        &self,
-        vibrancy: u8,
-        mask: &CompositionSurfaceBrush,
-    ) -> Result<CompositionEffectBrush> {
+    fn shaped(&self, tone: Tone, mask: &CompositionSurfaceBrush) -> Result<CompositionEffectBrush> {
         let vivid: IGraphicsEffectSource = ColorMatrix {
-            matrix: vibrancy_matrix(f32::from(vibrancy) / 100.0, 1.0),
+            matrix: tone.matrix(),
         }
         .into();
         let effect: IGraphicsEffect = AlphaMask { source: vivid }.into();
@@ -269,7 +285,7 @@ impl Gfx {
 
 #[cfg(test)]
 mod tests {
-    use super::vibrancy_matrix;
+    use super::{Tone, vibrancy_matrix};
 
     fn apply(matrix: &[f32; 20], [r, g, b, a]: [f32; 4]) -> [f32; 4] {
         std::array::from_fn(|out| {
@@ -288,6 +304,18 @@ mod tests {
         assert!(grey[..3].iter().all(|channel| (channel - 0.4).abs() < 1e-5));
         let [r, g, b, a] = apply(&matrix, [0.8, 0.4, 0.3, 1.0]);
         assert!(r > 0.8 && g < 0.4 && b < 0.3);
+        assert!((a - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_tone_should_brighten_without_touching_what_is_transparent() {
+        let tone = Tone {
+            vibrancy: 1.0,
+            gain: 1.5,
+            lift: 0.1,
+        };
+        let [r, g, b, a] = apply(&tone.matrix(), [0.2, 0.4, 0.6, 1.0]);
+        assert!((r - 0.4).abs() < 1e-5 && (g - 0.7).abs() < 1e-5 && (b - 1.0).abs() < 1e-5);
         assert!((a - 1.0).abs() < 1e-6);
     }
 

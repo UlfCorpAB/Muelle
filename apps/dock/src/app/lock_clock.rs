@@ -5,7 +5,10 @@ use super::{
     desktop::{set_timer, stop_timer},
     millis,
 };
-use crate::lock_clock::{LockClock, Reading, placement::spot};
+use crate::{
+    gfx::lock_clock::Design,
+    lock_clock::{LockClock, Reading, placement::spot},
+};
 use anyhow::Result;
 use chrono::Timelike;
 use muelle_core::clock::until_next_minute;
@@ -56,7 +59,7 @@ impl App {
             return Ok(());
         };
         let spot = spot(
-            self.config.lock_clock_style,
+            Design::of(&self.config),
             self.config.lock_clock_placement,
             self.config.lock_clock_size,
             &monitor,

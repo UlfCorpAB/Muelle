@@ -349,7 +349,10 @@ cd apps\settings; pnpm test; pnpm build
       lock-screen clock (item 23; one keeper for both, held in `app/desktop.rs`) right above the
       window with the desktop's icons (`WorkerW` or `Progman`, looked up every time) whenever the
       order changes. Win+D raises that window over everything, so the clock is away
-      for 0.3-0.5 s. Owned by `Progman` it stays buried; owned by the icon window it would tie the
+      for 0.3-0.5 s. A click on the desktop raises it too, for under 20 ms: so the keeper waits
+      `RAISED_MS` (60 ms) before following it up, whenever the icons are over any of them
+      (`Step::Move::buried`): doing so at once put the clocks over every app for ~100 ms. `DeferWindowPos` is no use here: it refuses `SWP_NOSENDCHANGING`, and then none
+      of the clocks is ever shown (`native_keeper_should_show...` tests that). Owned by `Progman` it stays buried; owned by the icon window it would tie the
       dock's input to Explorer's (`spikes/src/bin/spike_desktop_layer.rs`).
     - The hands turn on the compositor (no measurable CPU). `Pace`: `Sweep`; `Minutes` without the
       second hand in energy saver, full screen or with animations off; `Rest` while covered.
@@ -367,7 +370,15 @@ cd apps\settings; pnpm test; pnpm build
       (sizes and places), `app/lock_clock.rs` (life cycle; one timer a minute, no animation in
       between), `gfx/lock_clock.rs` (`Measures` per style, `line_up`, the glass style),
       `gfx/lock_styles.rs` (the other six), `gfx/numerals.rs` (the glass stencil numerals),
-      `gfx/strokes.rs` (single-line numerals and constellations). All drawn here: no Apple artwork.
+      `gfx/strokes.rs` (single-line numerals and constellations). All drawn here: no Apple artwork,
+      and no Apple font (its licence allows mock-ups only).
+    - The glass style has six typefaces (`LockClockFont`: `standard`, `rounded`, `stencil`, `serif`,
+      `slab`, `rails`), a thickness and a translucency, 0-100 each. `numerals.rs` builds the outlines
+      for any thickness from the same few measures; `Design::tone` and `MILK` (`gfx/lock_clock.rs`)
+      hold the material, measured against the owner's macOS screenshot; `Tone` (`gfx/vibrancy.rs`)
+      is its colour matrix. The other styles ignore all three.
+    - Settings draws the glass numerals itself from `src/assets/clock/numerals.json`, their outlines
+      in steps of ten, written by `scripts/Export-ClockStyles.ps1` too: there is no `glass.png`.
     - Glass and Tide show the wallpaper frosted through the numerals' own shape
       (`Gfx::shaped_backdrop`); without glass they are drawn milkier.
     - Styles: `glass`; `neon` (flickers on); `flip` (the cards turn over, `turn_over`); `stars`;
@@ -382,7 +393,8 @@ cd apps\settings; pnpm test; pnpm build
       `native_lock_clock_changes_in_every_style` does it in a real window past the edge of the
       displays, and writes the frames (BGRA) to `MUELLE_LOCK_FRAMES`.
     - Config: `lockClock` (on), `lockClockStyle` (`glass`), `lockClockPlacement` (`center`),
-      `lockClockSize` (`medium`).
+      `lockClockSize` (`medium`), `lockClockFont` (`stencil`), `lockClockWeight` (75),
+      `lockClockTranslucency` (60).
     - Never tried: Explorer restart, wallpaper or display changes, full screen, energy saver,
       Windows 10.
 

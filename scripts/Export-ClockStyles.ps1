@@ -4,8 +4,9 @@ Draws the styles of the lock-screen clock for their gallery in Settings.
 
 .DESCRIPTION
 The dock's own drawing code makes the pictures, so run this again after changing
-how a style looks or adding one: it writes a PNG for each style, and how it is
-laid out (styles.json), to apps/settings/src/assets/clock.
+how a style looks or adding one: it writes a PNG for each style, how it is laid
+out (styles.json), and the outlines of the glass numerals in every typeface and
+eleven thicknesses (numerals.json), to apps/settings/src/assets/clock.
 #>
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
@@ -17,10 +18,12 @@ Add-Type -AssemblyName PresentationCore, WindowsBase
 Push-Location $root
 try {
     $env:MUELLE_LOCK_EXPORT = $work
-    cargo test --quiet -p muelle --bin muelle -- --ignored export_lock_styles
+    cargo test --quiet -p muelle --bin muelle -- --ignored export_lock_
     if ($LASTEXITCODE) { throw "The styles could not be drawn." }
     $styles = Get-Content -Raw -Encoding UTF8 (Join-Path $work "styles.json") | ConvertFrom-Json
     foreach ($style in $styles.PSObject.Properties) {
+        # Settings draws the glass one itself.
+        if ($style.Name -eq "glass") { continue }
         $width, $height = $style.Value.pixels
         $pixels = [IO.File]::ReadAllBytes((Join-Path $work "$($style.Name).bgra"))
         $picture = [Windows.Media.Imaging.BitmapSource]::Create($width, $height, 96, 96,
@@ -30,7 +33,7 @@ try {
         $file = [IO.File]::Create((Join-Path $assets "$($style.Name).png"))
         try { $encoder.Save($file) } finally { $file.Close() }
     }
-    Copy-Item (Join-Path $work "styles.json") $assets
+    Copy-Item (Join-Path $work "styles.json"), (Join-Path $work "numerals.json") $assets
     Get-ChildItem $assets | Select-Object Name, Length
 }
 finally {

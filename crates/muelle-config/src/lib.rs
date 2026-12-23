@@ -207,6 +207,11 @@ pub struct Config {
     /// the macOS lock screen. It stays where `lock_clock_placement` says.
     pub lock_clock: bool,
     pub lock_clock_style: LockClockStyle,
+    /// The glass style's typeface, how thick its strokes are and how much of
+    /// the wallpaper shows through it, both in percent.
+    pub lock_clock_font: LockClockFont,
+    pub lock_clock_weight: u8,
+    pub lock_clock_translucency: u8,
     pub lock_clock_placement: LockClockPlacement,
     pub lock_clock_size: ClockSize,
     // Retired switches, whose saved values are ignored: the attention
@@ -313,6 +318,41 @@ pub enum LockClockStyle {
     #[serde(other)]
     Glass,
 }
+
+/// The typeface of the lock-screen clock's glass style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LockClockFont {
+    /// Without serifs, as everywhere on macOS.
+    Standard,
+    /// With round ends.
+    Rounded,
+    /// With serifs, and thin where it lies flat.
+    Serif,
+    /// With thick, square serifs.
+    Slab,
+    /// Two rails along every stroke.
+    Rails,
+    /// Cut like a stencil.
+    #[default]
+    #[serde(other)]
+    Stencil,
+}
+
+impl LockClockFont {
+    pub const ALL: [Self; 6] = [
+        Self::Standard,
+        Self::Rounded,
+        Self::Stencil,
+        Self::Serif,
+        Self::Slab,
+        Self::Rails,
+    ];
+}
+
+/// As thick, and as clear, as the clock of the macOS lock screen.
+pub const DEFAULT_LOCK_CLOCK_WEIGHT: u8 = 75;
+pub const DEFAULT_LOCK_CLOCK_TRANSLUCENCY: u8 = 60;
 
 /// Where the lock-screen clock is on the primary display.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -694,6 +734,8 @@ impl Config {
             .menu_bar_appearance
             .map(|theme| theme.migrated(self.appearance_mode).0);
         self.transparency = self.transparency.min(MAX_TRANSPARENCY);
+        self.lock_clock_weight = self.lock_clock_weight.min(100);
+        self.lock_clock_translucency = self.lock_clock_translucency.min(100);
         self.dock_corner_radius = self.dock_corner_radius.min(MAX_DOCK_CORNER_RADIUS);
         self.weather_auto_city = self.weather_auto_city.filter(|city| {
             city.valid()
@@ -797,6 +839,9 @@ impl Default for Config {
             desktop_clock_place: None,
             lock_clock: true,
             lock_clock_style: LockClockStyle::Glass,
+            lock_clock_font: LockClockFont::Stencil,
+            lock_clock_weight: DEFAULT_LOCK_CLOCK_WEIGHT,
+            lock_clock_translucency: DEFAULT_LOCK_CLOCK_TRANSLUCENCY,
             lock_clock_placement: LockClockPlacement::Center,
             lock_clock_size: ClockSize::Medium,
         }
@@ -1181,6 +1226,28 @@ mod tests {
             serde_json::from_str(r#"{"lockClockPlacement":"ceiling","lockClockStyle":"cheese"}"#)?;
         assert_eq!(unknown.lock_clock_style, LockClockStyle::Glass);
         assert_eq!(unknown.lock_clock_placement, LockClockPlacement::Center);
+        Ok(())
+    }
+
+    #[test]
+    fn the_glass_clock_should_keep_its_typeface_and_stay_within_its_sliders()
+    -> Result<(), serde_json::Error> {
+        let older: Config = serde_json::from_str("{}")?;
+        assert_eq!(older.lock_clock_font, LockClockFont::Stencil);
+        assert_eq!(older.lock_clock_weight, DEFAULT_LOCK_CLOCK_WEIGHT);
+        assert_eq!(
+            older.lock_clock_translucency,
+            DEFAULT_LOCK_CLOCK_TRANSLUCENCY
+        );
+        let chosen = serde_json::from_str::<Config>(
+            r#"{"lockClockFont":"serif","lockClockWeight":200,"lockClockTranslucency":0}"#,
+        )?
+        .sanitized();
+        assert_eq!(chosen.lock_clock_font, LockClockFont::Serif);
+        assert_eq!(chosen.lock_clock_weight, 100);
+        assert_eq!(chosen.lock_clock_translucency, 0);
+        let unknown: Config = serde_json::from_str(r#"{"lockClockFont":"comic"}"#)?;
+        assert_eq!(unknown.lock_clock_font, LockClockFont::Stencil);
         Ok(())
     }
 

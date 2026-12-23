@@ -61,9 +61,10 @@ impl Fixture {
                 .cast::<ICompositorDesktopInterop>()?
                 .CreateDesktopWindowTarget(visual, true)?
         };
-        // No clock on the desktop of whoever runs the tests.
+        // No clocks on the desktop of whoever runs the tests.
         let config = Config {
             desktop_clock: false,
+            lock_clock: false,
             ..Config::default()
         };
         let app = App {
@@ -142,7 +143,9 @@ impl Fixture {
             mascot: None,
             companion: super::super::companion::State::default(),
             weather: super::super::weather::State::default(),
+            desktop: super::super::desktop::State::default(),
             clock: super::super::clock::State::default(),
+            lock_clock: super::super::lock_clock::State::default(),
             // Initial registration notifications establish the baseline after
             // the queue starts, without playing a startup charging/saver act.
             power_seen: None,

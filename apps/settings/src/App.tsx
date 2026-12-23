@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type AppearanceMode,
   type AudioOutput,
+  type ClockSize,
   type Config,
   type DockPosition,
   type DockDensity,
@@ -16,6 +17,8 @@ import {
   type IslandMaterial,
   type IslandStyle,
   type Language,
+  type LockClockPlacement,
+  type LockClockStyle,
   type SpotifyStatus,
   type UpdateInfo,
   type WindowsPreferences,
@@ -48,7 +51,7 @@ import {
 import { Card, FeatureTile, FeatureTiles, Row, Segmented, Select, Slider, SubRow, Toggle, VisualChoices } from "./controls";
 import {
   AccessoriesTilePreview, DisplaysTilePreview, DockDensityPreview, DockItemPreview, DockPreview, HidingPreview,
-  IslandPreview, MascotPreview, MonitorTilePreview, MusicTilePreview, NotificationsTilePreview, SettingIcon,
+  IslandPreview, LockClockPreview, LockClockStylePreview, MascotPreview, MonitorTilePreview, MusicTilePreview, NotificationsTilePreview, SettingIcon,
   SpeedPreview, ThemePreview, UsageTilePreview,
 } from "./visuals";
 import { type SectionId, SectionIcon } from "./icons";
@@ -361,6 +364,11 @@ export function App() {
   const glass = glassOf(config.appearance);
   const transparency = config.transparency ?? TRANSPARENCY.usual;
   const corner = config.dockCornerRadius ?? CORNER_RADIUS.usual;
+  const lockClock = config.lockClock ?? true;
+  const lockClockSize = config.lockClockSize ?? "medium";
+  const lockClockStyle = config.lockClockStyle ?? "glass";
+  const exampleDate = new Intl.DateTimeFormat(language, { weekday: "short", month: "short", day: "numeric" })
+    .format(new Date(2026, 3, 23)).replace(/[,،]/g, "");
   const glassChoices = GLASSES.map((choice) => ({
     value: choice,
     label: glassName(t, choice),
@@ -523,11 +531,6 @@ export function App() {
                     onChange={(menuBarAppearance) => update({ menuBarAppearance })}
                   />
                 </SubRow>
-              </Card>
-              <Card>
-                <Row icon={<SettingIcon name="clock" />} label={t.desktopClock} hint={t.desktopClockHint}>
-                  <Toggle label={t.desktopClock} checked={config.desktopClock ?? true} onChange={(desktopClock) => update({ desktopClock })} />
-                </Row>
               </Card>
               <WallpaperGallery texts={t} onApplied={(image) => {
                 wallpaperRevision.current += 1;
@@ -905,6 +908,70 @@ export function App() {
                 </SubRow>
               </Card>
             </>
+          ) : section === "clock" ? (
+            <>
+              <Card>
+                <Row icon={<SettingIcon name="lockClock" />} label={t.lockClock} hint={t.lockClockHint}>
+                  <Toggle label={t.lockClock} checked={lockClock} onChange={(on) => update({ lockClock: on })} />
+                </Row>
+                <SubRow label={t.lockClockStyle} stacked open={lockClock}>
+                  <VisualChoices<LockClockStyle>
+                    label={t.lockClockStyle}
+                    hideLabel
+                    columns={3}
+                    value={lockClockStyle}
+                    options={([
+                      ["glass", t.lockClockGlass, t.lockClockGlassHint],
+                      ["neon", t.lockClockNeon, t.lockClockNeonHint],
+                      ["flip", t.lockClockFlip, t.lockClockFlipHint],
+                      ["stars", t.lockClockStars, t.lockClockStarsHint],
+                      ["tide", t.lockClockTide, t.lockClockTideHint],
+                      ["horizon", t.lockClockHorizon, t.lockClockHorizonHint],
+                      ["bricks", t.lockClockBricks, t.lockClockBricksHint],
+                    ] as const).map(([value, label, detail]) => ({
+                      value, label, detail,
+                      preview: <LockClockStylePreview style={value} date={exampleDate} wallpaper={wallpaper} />,
+                    }))}
+                    onChange={(lockClockStyle) => update({ lockClockStyle })}
+                  />
+                </SubRow>
+                <SubRow label={t.lockClockPlacement} stacked open={lockClock}>
+                  <VisualChoices<LockClockPlacement>
+                    label={t.lockClockPlacement}
+                    hideLabel
+                    columns={2}
+                    value={config.lockClockPlacement ?? "center"}
+                    options={([
+                      ["top", t.lockClockTop, t.lockClockTopHint],
+                      ["center", t.lockClockCenter, undefined],
+                      ["bottomLeft", t.lockClockBottomLeft, undefined],
+                      ["bottomRight", t.lockClockBottomRight, undefined],
+                    ] as const).map(([value, label, hint]) => ({
+                      value, label, hint,
+                      preview: <LockClockPreview style={lockClockStyle} placement={value} size={lockClockSize} date={exampleDate} wallpaper={wallpaper} />,
+                    }))}
+                    onChange={(lockClockPlacement) => update({ lockClockPlacement })}
+                  />
+                </SubRow>
+                <SubRow label={t.lockClockSize} open={lockClock}>
+                  <Segmented<ClockSize>
+                    label={t.lockClockSize}
+                    value={lockClockSize}
+                    options={[
+                      { value: "small", label: t.small },
+                      { value: "medium", label: t.medium },
+                      { value: "large", label: t.large },
+                    ]}
+                    onChange={(size) => update({ lockClockSize: size })}
+                  />
+                </SubRow>
+              </Card>
+              <Card>
+                <Row icon={<SettingIcon name="clock" />} label={t.desktopClock} hint={t.desktopClockHint}>
+                  <Toggle label={t.desktopClock} checked={config.desktopClock ?? true} onChange={(desktopClock) => update({ desktopClock })} />
+                </Row>
+              </Card>
+            </>
           ) : (
             <>
               <Card>
@@ -998,7 +1065,7 @@ function updateHint(t: Texts, state: UpdateState, version: string): string {
   }
 }
 
-const SECTIONS: readonly SectionId[] = ["appearance", "dock", "windows", "menubar", "system"];
+const SECTIONS: readonly SectionId[] = ["appearance", "dock", "windows", "menubar", "clock", "system"];
 
 const GLASSES: readonly Glass[] = ["frosted", "liquidGlass"];
 const MODES: readonly AppearanceMode[] = ["auto", "light", "dark"];
@@ -1032,6 +1099,8 @@ function sectionTitle(t: Texts, section: SectionId): string {
       return t.windows;
     case "menubar":
       return t.menuBar;
+    case "clock":
+      return t.clock;
     case "system":
       return t.system;
   }

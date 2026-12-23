@@ -483,6 +483,117 @@ pub fn clock_text() -> String {
     format!("{}  {}", text(&date, date_len), text(&time, time_len))
 }
 
+/// The time as the user's region writes it, in digits alone: "9:41".
+#[must_use]
+pub fn time_digits() -> String {
+    use windows::Win32::{
+        Globalization::{GetTimeFormatEx, TIME_NOSECONDS, TIME_NOTIMEMARKER},
+        System::SystemInformation::GetLocalTime,
+    };
+    let mut text = [0u16; 32];
+    // SAFETY: The buffer lives for the call, which returns the length
+    // written including the terminator (0 on failure).
+    let written = unsafe {
+        GetTimeFormatEx(
+            None,
+            TIME_NOSECONDS | TIME_NOTIMEMARKER,
+            None,
+            None,
+            Some(&mut text),
+        )
+    };
+    let text = String::from_utf16_lossy(&text[..(written - 1).max(0) as usize]);
+    hours_and_minutes(&text).unwrap_or_else(|| {
+        // SAFETY: Reads the clock.
+        let now = unsafe { GetLocalTime() };
+        format!("{}:{:02}", now.wHour, now.wMinute)
+    })
+}
+
+/// The two numbers in a time, whatever a region puts between them.
+fn hours_and_minutes(text: &str) -> Option<String> {
+    let mut numbers = text
+        .split(|sign: char| !sign.is_ascii_digit())
+        .filter(|part| !part.is_empty());
+    let (hours, minutes) = (numbers.next()?, numbers.next()?);
+    (numbers.next().is_none() && hours.len() <= 2 && minutes.len() == 2)
+        .then(|| format!("{hours}:{minutes}"))
+}
+
+/// The weekday, the day and the month, short and in the order of the user's
+/// region: "Thu Apr 23", "Thu 23 Apr".
+#[must_use]
+pub fn short_date() -> String {
+    use windows::Win32::Globalization::{GetDateFormatEx, GetLocaleInfoEx, LOCALE_SMONTHDAY};
+    use windows::core::{HSTRING, PCWSTR};
+    let mut order = [0u16; 80];
+    let mut date = [0u16; 80];
+    // SAFETY: The buffers and the pattern live for the calls, which return
+    // the length written including the terminator (0 on failure).
+    unsafe {
+        let written = GetLocaleInfoEx(PCWSTR::null(), LOCALE_SMONTHDAY, Some(&mut order));
+        let order = String::from_utf16_lossy(&order[..(written - 1).max(0) as usize]);
+        let pattern = HSTRING::from(date_pattern(&order));
+        let written = GetDateFormatEx(
+            None,
+            Default::default(),
+            None,
+            &pattern,
+            Some(&mut date),
+            None,
+        );
+        String::from_utf16_lossy(&date[..(written - 1).max(0) as usize])
+    }
+}
+
+/// From how a region writes a day and its month ("MMMM d"): with a short
+/// month, after a short weekday.
+fn date_pattern(month_and_day: &str) -> String {
+    if !(month_and_day.contains('M') && month_and_day.contains('d')) {
+        return "ddd d MMM".into();
+    }
+    // Some regions put the day first with a zero before it.
+    let short = month_and_day.replace("MMMM", "MMM").replace("dd", "d");
+    format!("ddd {short}")
+}
+
+#[cfg(test)]
+mod lock_clock_tests {
+    use super::{date_pattern, hours_and_minutes, short_date, time_digits};
+
+    #[test]
+    fn a_time_should_read_the_same_whatever_a_region_puts_in_it() {
+        for (written, expected) in [
+            ("9:41", Some("9:41")),
+            ("09:41", Some("09:41")),
+            ("9.41", Some("9:41")),
+            ("21h41", Some("21:41")),
+            (" 9:41 ", Some("9:41")),
+            ("", None),
+            ("941", None),
+            ("9:41:30", None),
+        ] {
+            assert_eq!(hours_and_minutes(written).as_deref(), expected, "{written}");
+        }
+    }
+
+    #[test]
+    fn a_date_should_keep_the_order_of_its_region() {
+        assert_eq!(date_pattern("MMMM d"), "ddd MMM d");
+        assert_eq!(date_pattern("d MMMM"), "ddd d MMM");
+        assert_eq!(date_pattern("MMMM dd"), "ddd MMM d");
+        assert_eq!(date_pattern("M月d日"), "ddd M月d日");
+        assert_eq!(date_pattern("d 'de' MMMM"), "ddd d 'de' MMM");
+        assert_eq!(date_pattern(""), "ddd d MMM");
+    }
+
+    #[test]
+    fn windows_should_give_a_time_and_a_date() {
+        assert!(hours_and_minutes(&time_digits()).is_some());
+        assert!(short_date().chars().any(|sign| sign.is_ascii_digit()));
+    }
+}
+
 #[cfg(test)]
 mod language_tests {
     use super::{UiLanguage, ui_language_from_id};

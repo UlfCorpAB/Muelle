@@ -59,7 +59,7 @@ const QUIET_VIBRANCY: u8 = 70;
 /// The shadow of the quiet clock, against the usual one.
 const QUIET_SHADOW: f32 = 0.6;
 
-const FADE: Duration = Duration::from_millis(350);
+pub const FADE: Duration = Duration::from_millis(350);
 const GLIDE: Duration = Duration::from_millis(260);
 const LIFT: Duration = Duration::from_millis(180);
 
@@ -549,7 +549,7 @@ impl Tree {
 }
 
 /// From the opacity it has now to `to`.
-fn fade(gfx: &Gfx, visual: &ContainerVisual, to: f32) -> Result<()> {
+pub fn fade(gfx: &Gfx, visual: &ContainerVisual, to: f32) -> Result<()> {
     let fade = gfx.compositor.CreateScalarKeyFrameAnimation()?;
     fade.InsertKeyFrameWithEasingFunction(1.0, to, &settling(gfx)?)?;
     fade.SetDuration(FADE.into())?;
@@ -558,7 +558,7 @@ fn fade(gfx: &Gfx, visual: &ContainerVisual, to: f32) -> Result<()> {
 }
 
 /// Quick at first, and slower towards the end.
-fn settling(gfx: &Gfx) -> Result<CompositionEasingFunction> {
+pub fn settling(gfx: &Gfx) -> Result<CompositionEasingFunction> {
     Ok(gfx
         .compositor
         .CreateCubicBezierEasingFunction(Vector2::new(0.2, 0.8), Vector2::new(0.2, 1.0))?
@@ -583,7 +583,7 @@ fn every_display() -> RECT {
     }
 }
 
-fn move_window(hwnd: HWND, to: RECT) {
+pub fn move_window(hwnd: HWND, to: RECT) {
     // SAFETY: Our own window, on its owning thread; its place in the order
     // belongs to the desktop layer's keeper.
     unsafe {
@@ -599,7 +599,7 @@ fn move_window(hwnd: HWND, to: RECT) {
     }
 }
 
-fn destroy(hwnd: HWND) {
+pub fn destroy(hwnd: HWND) {
     // SAFETY: Our own window, destroyed once on its owning thread.
     unsafe {
         let _ = DestroyWindow(hwnd);
@@ -608,7 +608,7 @@ fn destroy(hwnd: HWND) {
 
 /// A window that never takes the focus nor shows in the taskbar or Alt+Tab,
 /// hidden for now.
-fn create_window(extra: WINDOW_EX_STYLE, place: RECT) -> Result<HWND> {
+pub fn create_window(extra: WINDOW_EX_STYLE, place: RECT) -> Result<HWND> {
     static CLASS: OnceLock<bool> = OnceLock::new();
     let class = w!("MuelleClock");
     // SAFETY: Standard class registration and window creation on the UI

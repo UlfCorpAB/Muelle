@@ -514,7 +514,7 @@ input:focus-visible {
 .visual-choice input:checked + .visual-choice-body { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); box-shadow: 0 0 0 1px var(--accent); }
 .visual-choice input:focus-visible + .visual-choice-body { outline: 2px solid var(--accent); outline-offset: 4px; }
 .visual-choice-label { position: relative; width: 100%; padding: 0 18px; font-size: 12px; font-weight: 500; text-align: center; overflow-wrap: anywhere; }
-.visual-choice-detail { margin-top: -4px; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.visual-choice-detail { margin-top: -4px; text-align: center; font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .visual-preview { display: flex; justify-content: center; width: 100%; pointer-events: none; }
 .visual-check { position: absolute; top: 50%; right: 0; transform: translateY(-50%); display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); color: white; opacity: 0; }
 .visual-choice input:checked + .visual-choice-body .visual-check { opacity: 1; }
@@ -558,6 +558,21 @@ input:focus-visible {
 .preview-speed { width: 100%; max-width: 120px; height: 48px; color: var(--text-dim); }
 
 .card-note { margin: 0; padding: 0 14px 14px; }
+
+/* The lock-screen clock in its place: percentages of the display, as in placement.rs. */
+.preview-lock { height: auto; aspect-ratio: 16 / 9; }
+.preview-lock .lock-clock { position: absolute; width: auto; overflow: visible; filter: drop-shadow(0 1px 2px #0004); }
+.preview-lock-style .lock-clock[data-placement] { inset: 15% 13%; width: 74%; height: 70%; transform: none; }
+.preview-lock-style .lock-clock[data-style="horizon"] { inset: 9% 6%; width: 88%; height: 80%; }
+.lock-clock text { fill: #fff; font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-weight: 600; }
+.lock-clock[data-style="neon"] text { fill: #f2e9ff; stroke: #8f3dff; stroke-width: 34; paint-order: stroke; }
+.lock-clock[data-style="stars"] text { font-weight: 400; }
+.lock-clock[data-style="horizon"] text { font-weight: 350; }
+.lock-clock[data-style="bricks"] text { font-weight: 700; }
+.lock-clock[data-placement="top"] { left: 50%; top: 9%; transform: translateX(-50%); }
+.lock-clock[data-placement="center"] { left: 50%; top: 44%; transform: translate(-50%, -50%); }
+.lock-clock[data-placement="bottomLeft"] { left: 4%; bottom: 16%; }
+.lock-clock[data-placement="bottomRight"] { right: 4%; bottom: 16%; }
 
 /* Themes: the same tints, blur and rims the dock draws (scene.rs), at preview size. */
 .preview-theme { height: 92px; }

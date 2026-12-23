@@ -6,13 +6,14 @@
 
 import type { ReactNode } from "react";
 
-export type SectionId = "appearance" | "dock" | "windows" | "menubar" | "system";
+export type SectionId = "appearance" | "dock" | "windows" | "menubar" | "clock" | "system";
 
 const TILES: Record<SectionId, [string, string]> = {
   appearance: ["#5c5c62", "#1c1c1e"],
   dock: ["#4aa3ff", "#0a6cf0"],
   windows: ["#b57bff", "#7d3ff0"],
   menubar: ["#ff9f45", "#f0640a"],
+  clock: ["#6fd3ff", "#1f8fd8"],
   system: ["#a1a1a6", "#6e6e73"],
 };
 
@@ -47,6 +48,15 @@ const GLYPHS: Record<SectionId, ReactNode> = {
       <rect x="4" y="5" width="16" height="14" rx="2" fill="#fff" opacity="0.55" />
       <rect x="4" y="5" width="16" height="3.6" rx="1.6" fill="#fff" />
       <circle cx="16.8" cy="6.8" r="0.9" fill="#f0640a" />
+    </>
+  ),
+  // The date over the time, as on a lock screen.
+  clock: (
+    <>
+      <rect x="8.4" y="5.6" width="7.2" height="1.8" rx="0.9" fill="#fff" />
+      <path d="M4.6 10.6 6.8 9.4H8v8H5.8v-5.2l-1.2.6zM16 10.6l2.2-1.2h1.2v8h-2.2v-5.2l-1.2.6z" fill="#fff" />
+      <circle cx="12" cy="11.6" r="1.2" fill="#fff" />
+      <circle cx="12" cy="15.4" r="1.2" fill="#fff" />
     </>
   ),
   // A gear.

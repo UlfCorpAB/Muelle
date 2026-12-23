@@ -6,6 +6,10 @@ export type IslandMaterial = "black" | "frosted";
 export type GenieSpeed = "normal" | "fast" | "faster";
 export type MascotCharacter = "crab" | "capybara" | "olga";
 export type DockPosition = "left" | "bottom" | "right";
+/** How the lock-screen clock looks, and where it is on the primary display. */
+export type LockClockStyle = "glass" | "neon" | "flip" | "stars" | "tide" | "horizon" | "bricks";
+export type LockClockPlacement = "top" | "center" | "bottomLeft" | "bottomRight";
+export type ClockSize = "small" | "medium" | "large";
 export type DockDensity = "compact" | "normal" | "spacious";
 export type DockAutoHideSpeed = "smooth" | "normal" | "fast";
 /** View of the existing two settings; saved atomically as a mutually exclusive pair. */
@@ -48,6 +52,11 @@ export interface Config {
   jumpLists: boolean;
   /** An analogue clock on the desktop, behind the windows. */
   desktopClock?: boolean;
+  /** The date and the time in large numerals on the desktop. */
+  lockClock?: boolean;
+  lockClockStyle?: LockClockStyle;
+  lockClockPlacement?: LockClockPlacement;
+  lockClockSize?: ClockSize;
   menuBar: boolean;
   menuBarAutoHide: boolean;
   menuBarSmartHide?: boolean;

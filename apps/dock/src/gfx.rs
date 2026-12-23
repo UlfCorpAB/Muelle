@@ -5,6 +5,10 @@
 mod backdrop;
 #[path = "gfx/clock.rs"]
 pub mod clock;
+#[path = "gfx/lock_clock.rs"]
+pub mod lock_clock;
+#[path = "gfx/numerals.rs"]
+pub mod numerals;
 #[path = "gfx/vibrancy.rs"]
 mod vibrancy;
 #[path = "gfx/weather.rs"]

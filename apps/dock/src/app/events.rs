@@ -698,7 +698,7 @@ pub(super) unsafe extern "system" fn wndproc(
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe { SetTimer(Some(hwnd), BIN_TIMER, BIN_DELAY_MS, None) };
         }
-        WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA => super::clock::work_area_changed(),
+        WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA => super::desktop::work_area_changed(),
         WM_SETTINGCHANGE if w.0 == SPI_SETDESKWALLPAPER.0 as usize => {
             // FindWindow can return either dock HWND. Both must accept Settings'
             // notification; broadcast duplicates share one queued brush update.
@@ -816,23 +816,29 @@ pub(super) unsafe extern "system" fn wndproc(
         super::clock::TOUCHED => with_app_then("reloj del escritorio", |app| {
             app.clock_touched(w.0, crate::clock::point(l))
         }),
-        super::clock::REORDERED => with_app("orden de las ventanas", |app| {
-            app.clock_surroundings_changed();
+        super::desktop::REORDERED => with_app("orden de las ventanas", |app| {
+            app.desktop_changed();
             Ok(())
         }),
-        WM_TIMER if w.0 == super::clock::CHECK_TIMER => {
-            with_app("alrededor del reloj", App::check_clock);
+        WM_TIMER if w.0 == super::desktop::CHECK_TIMER => {
+            with_app("alrededor del reloj", App::check_desktop);
         }
         WM_TIMER if w.0 == super::clock::HANDS_TIMER => {
             with_app("hora del reloj", App::move_hands);
         }
-        WM_TIMER if w.0 == super::clock::PLACE_TIMER => {
+        WM_TIMER if w.0 == super::lock_clock::MINUTE_TIMER => {
+            with_app("minuto del reloj", App::update_lock_clock);
+        }
+        WM_TIMER if w.0 == super::lock_clock::FADED_TIMER => {
+            with_app("reloj de bloqueo", App::forget_faded_time);
+        }
+        WM_TIMER if w.0 == super::desktop::PLACE_TIMER => {
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe {
                 let _ = KillTimer(Some(hwnd), w.0);
             }
             with_app("sitio del reloj", |app| {
-                app.sync_clock();
+                app.sync_desktop();
                 Ok(())
             });
         }
@@ -853,7 +859,7 @@ pub(super) unsafe extern "system" fn wndproc(
             with_app("pausar mascota", |app| {
                 app.companion_locked(true);
                 app.weather_locked(true);
-                app.clock_locked(true)
+                app.desktop_locked(true)
             });
         }
         WM_WTSSESSION_CHANGE if w.0 == WTS_SESSION_UNLOCK as usize => {
@@ -862,7 +868,7 @@ pub(super) unsafe extern "system" fn wndproc(
                 app.weather_locked(false);
                 app.weather_resumed()?;
                 app.arm_welcome();
-                app.clock_locked(false)
+                app.desktop_locked(false)
             });
         }
         edge_watch::CHANGED => with_app("borde de pantalla", App::edge_changed),
@@ -909,7 +915,7 @@ pub(super) unsafe extern "system" fn wndproc(
                     } else {
                         app.refresh()?;
                     }
-                    app.sync_clock();
+                    app.sync_desktop();
                     app.update_fullscreen()?;
                     app.power_moment();
                     Ok(())
@@ -929,7 +935,7 @@ pub(super) unsafe extern "system" fn wndproc(
         // WM_TIMECHANGE
         0x001E => with_app("cambio de hora", |app| {
             app.weather_resumed()?;
-            app.move_hands()
+            app.tell_time()
         }),
         WM_POWERBROADCAST if w.0 == 4 => {
             // PBT_APMSUSPEND
@@ -948,7 +954,7 @@ pub(super) unsafe extern "system" fn wndproc(
                 app.sync_companion();
                 app.moments.rested();
                 app.arm_welcome();
-                app.move_hands()
+                app.tell_time()
             });
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe { SetTimer(Some(hwnd), TASKBAR_TIMER, TASKBAR_DELAY_MS, None) };
@@ -977,7 +983,7 @@ pub(super) unsafe extern "system" fn wndproc(
             crate::overlays::reclaim();
             with_app("Explorer reiniciado", |app| {
                 app.taskbar_attempts = 0;
-                app.settle_clock();
+                app.settle_desktop();
                 Ok(())
             });
             // SAFETY: `hwnd` is this live window on its owning UI thread.

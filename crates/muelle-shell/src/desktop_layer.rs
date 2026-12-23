@@ -12,7 +12,7 @@
 //! input of the two processes together, so a hung Explorer would freeze the
 //! dock, and one that restarts would take our windows with it.
 
-use std::{cell::Cell, sync::mpsc::channel, thread};
+use std::{cell::RefCell, rc::Rc, sync::mpsc::channel, thread};
 
 use thiserror::Error;
 use windows::{
@@ -50,7 +50,7 @@ const SETTLE: u32 = WM_APP;
 /// More windows than any desktop has; the order can change while it is read.
 const MAX_WINDOWS: usize = 4096;
 
-/// Holds two windows on the desktop from a thread of its own: while Windows
+/// Holds windows on the desktop from a thread of its own: while Windows
 /// shows the desktop, the dock's thread is busy with every window that
 /// minimizes, and the wallpaper would cover ours meanwhile.
 pub struct Keeper {
@@ -65,7 +65,7 @@ impl Keeper {
     /// # Errors
     ///
     /// If the thread or its hooks cannot be created.
-    pub fn start(windows: [isize; 2], notify: isize, message: u32) -> Result<Self, LayerError> {
+    pub fn start(windows: Vec<isize>, notify: isize, message: u32) -> Result<Self, LayerError> {
         let (sender, receiver) = channel();
         thread::Builder::new()
             .name("muelle-desktop-layer".into())
@@ -87,12 +87,15 @@ impl Keeper {
                         )
                     };
                     let hooks = [hook(EVENT_OBJECT_REORDER), hook(EVENT_SYSTEM_FOREGROUND)];
-                    let kept = Kept {
-                        windows: windows.map(|hwnd| HWND(hwnd as *mut _)),
+                    let kept = Rc::new(Kept {
+                        windows: windows
+                            .into_iter()
+                            .map(|hwnd| HWND(hwnd as *mut _))
+                            .collect(),
                         notify: HWND(notify as *mut _),
                         message,
-                    };
-                    KEPT.set(Some(kept));
+                    });
+                    KEPT.set(Some(Rc::clone(&kept)));
                     let working = hooks.iter().all(|hook| !hook.is_invalid());
                     let _ = sender.send(working.then(|| GetCurrentThreadId()));
                     if working {
@@ -138,13 +141,12 @@ impl Drop for Keeper {
 }
 
 thread_local! {
-    static KEPT: Cell<Option<Kept>> = const { Cell::new(None) };
+    static KEPT: RefCell<Option<Rc<Kept>>> = const { RefCell::new(None) };
 }
 
-#[derive(Clone, Copy)]
 struct Kept {
     /// From top to bottom.
-    windows: [HWND; 2],
+    windows: Vec<HWND>,
     notify: HWND,
     message: u32,
 }
@@ -152,13 +154,17 @@ struct Kept {
 impl Kept {
     /// Puts the windows right above the desktop's icons, unless they are
     /// there already.
-    fn settle(self) {
+    fn settle(&self) {
         let Some(host) = icon_host() else { return };
-        let [top, bottom] = self.windows;
         // SAFETY: Reads the order of the windows and moves only our own.
         unsafe {
             let above = |hwnd| GetWindow(hwnd, GW_HWNDPREV).unwrap_or_default();
-            if above(host) == bottom && above(bottom) == top && IsWindowVisible(bottom).as_bool() {
+            let mut below = host;
+            let in_place = self.windows.iter().rev().all(|&hwnd| {
+                let next = above(std::mem::replace(&mut below, hwnd));
+                next == hwnd && IsWindowVisible(hwnd).as_bool()
+            });
+            if in_place {
                 return;
             }
             let mut neighbour = above(host);
@@ -172,9 +178,9 @@ impl Kept {
             } else {
                 neighbour
             };
-            // The lower one first, with the drawing: each call ends once the
+            // The lowest first, with the drawings: each call ends once the
             // dock's thread has heard of it, up to 300 ms while it is busy.
-            for hwnd in [bottom, top] {
+            for &hwnd in self.windows.iter().rev() {
                 // Without SWP_NOSENDCHANGING, Windows would ask the dock's
                 // thread first, and wait for it to be free.
                 let _ = SetWindowPos(
@@ -210,7 +216,9 @@ unsafe extern "system" fn on_event(
     if event == EVENT_OBJECT_REORDER && hwnd != unsafe { GetDesktopWindow() } {
         return;
     }
-    let Some(kept) = KEPT.get() else { return };
+    let Some(kept) = KEPT.with_borrow(Clone::clone) else {
+        return;
+    };
     kept.settle();
     // SAFETY: A notification without data, never a call that waits.
     unsafe {

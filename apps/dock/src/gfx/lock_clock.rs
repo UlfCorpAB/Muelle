@@ -1,0 +1,979 @@
+//! The artwork of the lock-screen clock: numerals as large as a hand, with
+//! the date over them. All measures are fractions of the numerals' height, so
+//! the clock looks the same at any size. The glass ones are drawn here, and
+//! the other styles in `styles`.
+use super::numerals::{EM, SPACE, WIDEST, edge, facing, sign_shape, sign_width};
+use super::*;
+use muelle_config::LockClockStyle;
+use windows::Win32::Graphics::Direct2D::{
+    CLSID_D2D1GaussianBlur, Common::D2D1_COMPOSITE_MODE_SOURCE_OVER,
+    D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, D2D1_IMAGE_BRUSH_PROPERTIES,
+    D2D1_INTERPOLATION_MODE_LINEAR, D2D1_PROPERTY_TYPE_FLOAT, ID2D1Brush, ID2D1Geometry,
+    ID2D1Image,
+};
+
+#[path = "strokes.rs"]
+mod strokes;
+#[path = "lock_styles.rs"]
+mod styles;
+pub use styles::Piece;
+use styles::{Cell, Page};
+
+/// How a style lays the clock out.
+#[derive(Clone, Copy, Debug)]
+pub struct Measures {
+    /// How tall the numerals are next to the glass ones.
+    pub scale: f32,
+    /// Widths of a digit, but for the glass ones, which have their own, and
+    /// of the colon; and the space between two signs.
+    digit: f32,
+    colon: f32,
+    space: f32,
+    /// The size of the date's letters.
+    pub date: f32,
+    /// From the date's baseline down to the numerals.
+    pub gap: f32,
+    /// From the numerals up to the top of all that is over them.
+    pub over: f32,
+    /// Room around everything for its shadow, or its light.
+    room: f32,
+}
+
+#[must_use]
+pub const fn measures(style: LockClockStyle) -> Measures {
+    let glass = Measures {
+        scale: 1.0,
+        digit: WIDEST / EM,
+        colon: 0.262,
+        space: SPACE / EM,
+        date: 0.285,
+        gap: 0.200,
+        over: 0.400,
+        room: 0.16,
+    };
+    match style {
+        LockClockStyle::Glass => glass,
+        LockClockStyle::Neon => Measures {
+            scale: 1.0,
+            digit: 0.60,
+            colon: 0.16,
+            space: 0.17,
+            date: 0.25,
+            gap: 0.24,
+            over: 0.42,
+            room: 0.27,
+        },
+        LockClockStyle::Flip => Measures {
+            digit: 0.69,
+            colon: 0.16,
+            space: 0.070,
+            gap: 0.180,
+            over: 0.380,
+            ..glass
+        },
+        LockClockStyle::Stars => Measures {
+            scale: 1.0,
+            digit: 0.66,
+            colon: 0.20,
+            space: 0.17,
+            date: 0.24,
+            gap: 0.25,
+            over: 0.42,
+            room: 0.24,
+        },
+        LockClockStyle::Tide => Measures {
+            digit: 0.70,
+            colon: 0.21,
+            space: 0.095,
+            ..glass
+        },
+        LockClockStyle::Horizon => Measures {
+            scale: 0.74,
+            digit: 0.76,
+            colon: 0.24,
+            space: 0.03,
+            // Between the ground and the way over it.
+            date: 0.215,
+            gap: 0.315,
+            over: styles::SKY,
+            room: 0.17,
+        },
+        LockClockStyle::Bricks => Measures {
+            digit: 4.0 / 7.0,
+            colon: 1.0 / 7.0,
+            space: 0.115,
+            date: 0.27,
+            ..glass
+        },
+    }
+}
+
+/// How wide the widest time is.
+#[must_use]
+pub const fn widest(style: LockClockStyle) -> f32 {
+    let measures = measures(style);
+    measures.digit * 4.0 + measures.colon + measures.space * 4.0
+}
+
+/// Where each sign of a time such as "9:41" starts, and how wide it all is.
+#[must_use]
+pub fn line_up(style: LockClockStyle, time: &str) -> (Vec<(char, f32)>, f32) {
+    let Measures {
+        digit,
+        colon,
+        space,
+        ..
+    } = measures(style);
+    let mut end = 0.0;
+    let signs = time
+        .chars()
+        .map(|sign| {
+            let start = if end > 0.0 { end + space } else { 0.0 };
+            end = start
+                + match style {
+                    LockClockStyle::Glass => sign_width(sign) / EM,
+                    _ if sign.is_ascii_digit() => digit,
+                    _ => colon,
+                };
+            (sign, start)
+        })
+        .collect();
+    (signs, end)
+}
+
+/// Whether the date belongs to the numerals, in the middle over them, however
+/// the clock is aligned.
+#[must_use]
+pub const fn date_over_middle(style: LockClockStyle) -> bool {
+    matches!(style, LockClockStyle::Horizon)
+}
+
+const SHADOW: f32 = 0.050;
+
+/// How thick the bright line around the glass is.
+const RIM: f32 = 0.0062;
+/// The slope from the rim to the flat middle, soft like a shadow: how thick
+/// the part it comes from is, how far that spreads, and how strong it is.
+const GLOW: Slope = Slope {
+    depth: 0.014,
+    spread: 0.020,
+    alpha: 0.62,
+};
+/// On the side that the light comes from, the top left.
+const LIT: Slope = Slope {
+    depth: 0.026,
+    spread: 0.013,
+    alpha: 0.50,
+};
+const SHADED: Slope = Slope {
+    depth: 0.030,
+    spread: 0.012,
+    alpha: 0.15,
+};
+
+struct Slope {
+    depth: f32,
+    spread: f32,
+    alpha: f32,
+}
+
+/// The date, with `room` around it.
+pub struct DateArt {
+    pub brush: CompositionSurfaceBrush,
+    pub width: f32,
+    pub height: f32,
+    pub room: f32,
+    /// From the top of the drawing.
+    pub baseline: f32,
+}
+
+/// A sign of the time as the layers it is made of. All have the same size,
+/// with `room` around the numeral.
+pub struct SignArt {
+    pub shadow: CompositionSurfaceBrush,
+    /// Where the wallpaper shows through, frosted.
+    pub glass: Option<CompositionSurfaceBrush>,
+    /// The light on the glass, or the whole sign without glass.
+    pub light: CompositionSurfaceBrush,
+    pub width: f32,
+    pub height: f32,
+}
+
+const fn white(alpha: f32) -> D2D1_COLOR_F {
+    rgb(1.0, 1.0, 1.0, alpha)
+}
+
+/// The way of the sun or the moon, to go over the numerals.
+pub struct SkyArt {
+    pub brush: CompositionSurfaceBrush,
+    pub width: f32,
+    pub height: f32,
+    /// How far its top is over the numerals, and how far left of them it starts.
+    pub over: f32,
+    pub room: f32,
+}
+
+/// Room around numerals `height` pixels tall, and around their date.
+#[must_use]
+pub fn lock_room(style: LockClockStyle, height: f32) -> f32 {
+    (height * measures(style).room).ceil()
+}
+
+/// A digit or the colon of glass as it lies in its drawing.
+struct Sign {
+    shape: ID2D1Geometry,
+    cell: Cell,
+}
+
+impl Sign {
+    fn new(gfx: &Gfx, sign: char, height: f32) -> Result<Self> {
+        // SAFETY: The device is live, and the matrix through its call.
+        unsafe {
+            let factory = gfx._d2d.GetFactory()?;
+            let shape = sign_shape(&factory, sign)?;
+            let scale = height / EM;
+            let room = lock_room(LockClockStyle::Glass, height);
+            let place = Matrix3x2 {
+                M11: scale,
+                M12: 0.0,
+                M21: 0.0,
+                M22: scale,
+                M31: room,
+                M32: room,
+            };
+            Ok(Self {
+                shape: factory.CreateTransformedGeometry(&shape, &place)?.cast()?,
+                cell: Cell {
+                    width: sign_width(sign) * scale,
+                    height,
+                    room,
+                },
+            })
+        }
+    }
+}
+
+/// The date as it lies in its drawing.
+struct DateLine {
+    layout: IDWriteTextLayout,
+    width: f32,
+    height: f32,
+    room: f32,
+    baseline: f32,
+}
+
+impl DateLine {
+    /// To go over numerals `height` pixels tall.
+    fn new(gfx: &Gfx, style: LockClockStyle, date: &str, height: f32) -> Result<Self> {
+        let font = if muelle_shell::system::is_windows_11() {
+            w!("Segoe UI Variable Display")
+        } else {
+            w!("Segoe UI")
+        };
+        let text: Vec<u16> = date.encode_utf16().collect();
+        // SAFETY: The strings and buffers passed live for each call.
+        unsafe {
+            let format = gfx.dwrite.CreateTextFormat(
+                font,
+                None,
+                styles::date_ink(style).weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                height * measures(style).date,
+                w!(""),
+            )?;
+            set_text_direction(&format, date)?;
+            let layout = gfx
+                .dwrite
+                .CreateTextLayout(&text, &format, 4096.0, 1024.0)?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            let mut lines = [DWRITE_LINE_METRICS::default()];
+            let mut count = 0;
+            layout.GetLineMetrics(Some(&mut lines), &mut count)?;
+            Ok(Self {
+                layout,
+                width: metrics.width,
+                height: metrics.height,
+                room: lock_room(style, height),
+                baseline: lines[0].baseline,
+            })
+        }
+    }
+
+    fn whole(&self) -> (u32, u32) {
+        (
+            (self.width + self.room * 2.0).ceil() as u32,
+            (self.height + self.room * 2.0).ceil() as u32,
+        )
+    }
+}
+
+impl Gfx {
+    /// The date to go over numerals `height` pixels tall.
+    pub fn lock_date(&self, style: LockClockStyle, date: &str, height: f32) -> Result<DateArt> {
+        let line = DateLine::new(self, style, date, height)?;
+        let (width, tall) = line.whole();
+        Ok(DateArt {
+            brush: self.draw(width, tall, |dc| paint_date(dc, style, &line, height))?,
+            width: width as f32,
+            height: tall as f32,
+            room: line.room,
+            baseline: line.room + line.baseline,
+        })
+    }
+
+    /// A digit or the colon, `height` pixels tall. `glass`: the wallpaper can
+    /// show through it, frosted.
+    pub fn lock_sign(
+        &self,
+        style: LockClockStyle,
+        piece: Piece,
+        height: f32,
+        glass: bool,
+    ) -> Result<SignArt> {
+        if style == LockClockStyle::Glass {
+            let sign = Sign::new(self, piece.sign, height)?;
+            let (width, tall) = sign.cell.whole();
+            return Ok(SignArt {
+                shadow: self.draw(width, tall, |dc| paint_sign_shadow(dc, &sign))?,
+                glass: glass
+                    .then(|| self.draw(width, tall, |dc| fill(dc, &sign.shape, white(1.0))))
+                    .transpose()?,
+                light: self.draw(width, tall, |dc| paint_light(dc, &sign, glass))?,
+                width: width as f32,
+                height: tall as f32,
+            });
+        }
+        let cell = cell_of(style, piece.sign, height);
+        let (width, tall) = cell.whole();
+        let glass = glass && style == LockClockStyle::Tide;
+        Ok(SignArt {
+            shadow: self.draw(width, tall, |dc| {
+                styles::paint_under(&Page::new(self, dc, cell)?, style, piece)
+            })?,
+            glass: glass
+                .then(|| {
+                    self.draw(width, tall, |dc| {
+                        let page = Page::new(self, dc, cell)?;
+                        fill(dc, &styles::vessel(&page, piece.sign)?, white(1.0))
+                    })
+                })
+                .transpose()?,
+            light: self.draw(width, tall, |dc| {
+                styles::paint_over(&Page::new(self, dc, cell)?, style, piece, glass)
+            })?,
+            width: width as f32,
+            height: tall as f32,
+        })
+    }
+
+    /// What the sky is like at `minute`, for the style that has one, over
+    /// numerals `width` and `height` pixels large.
+    pub fn lock_sky(
+        &self,
+        style: LockClockStyle,
+        minute: u16,
+        width: f32,
+        height: f32,
+    ) -> Result<Option<SkyArt>> {
+        if style != LockClockStyle::Horizon {
+            return Ok(None);
+        }
+        let (cell, tall) = sky_cell(style, width, height);
+        let whole = (width + cell.room * 2.0).ceil() as u32;
+        Ok(Some(SkyArt {
+            brush: self.draw(whole, tall, |dc| {
+                styles::paint_sky(&Page::new(self, dc, cell)?, minute)
+            })?,
+            width: whole as f32,
+            height: tall as f32,
+            over: cell.room + height * styles::SKY,
+            room: cell.room,
+        }))
+    }
+}
+
+fn cell_of(style: LockClockStyle, sign: char, height: f32) -> Cell {
+    let measures = measures(style);
+    let width = if sign.is_ascii_digit() {
+        measures.digit
+    } else {
+        measures.colon
+    };
+    Cell {
+        width: width * height,
+        height,
+        room: lock_room(style, height),
+    }
+}
+
+/// The sky's place in its drawing, and how tall that is: down to the numerals.
+fn sky_cell(style: LockClockStyle, width: f32, height: f32) -> (Cell, u32) {
+    let room = lock_room(style, height);
+    let cell = Cell {
+        width,
+        height,
+        room,
+    };
+    (cell, (height * styles::SKY + room).ceil() as u32)
+}
+
+fn fill(dc: &ID2D1DeviceContext, shape: &ID2D1Geometry, color: D2D1_COLOR_F) -> Result<()> {
+    // SAFETY: The brush and the shape live through the call.
+    unsafe {
+        let brush = dc.CreateSolidColorBrush(&color, None)?;
+        dc.FillGeometry(shape, &brush, None);
+    }
+    Ok(())
+}
+
+fn blend(
+    dc: &ID2D1DeviceContext,
+    from: Vector2,
+    to: Vector2,
+    stops: &[(f32, D2D1_COLOR_F)],
+) -> Result<ID2D1Brush> {
+    let stops: Vec<_> = stops
+        .iter()
+        .map(|&(position, color)| D2D1_GRADIENT_STOP { position, color })
+        .collect();
+    // SAFETY: The stops and the structures live through the calls.
+    unsafe {
+        let stops = dc.CreateGradientStopCollection(
+            &stops,
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_BUFFER_PRECISION_8BPC_UNORM,
+            D2D1_EXTEND_MODE_CLAMP,
+            D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
+        )?;
+        let brush = dc.CreateLinearGradientBrush(
+            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: from,
+                endPoint: to,
+            },
+            None,
+            &stops,
+        )?;
+        Ok(brush.cast()?)
+    }
+}
+
+/// What `paint` draws, out of focus.
+fn blurred(
+    dc: &ID2D1DeviceContext,
+    deviation: f32,
+    paint: impl FnOnce(&ID2D1DeviceContext) -> Result<()>,
+) -> Result<ID2D1Image> {
+    // SAFETY: The target and the transform are put back before the effect is
+    // used; its value lives through the call.
+    unsafe {
+        let target = dc.GetTarget()?;
+        let mut transform = Matrix3x2::default();
+        dc.GetTransform(&mut transform);
+        let sharp = dc.CreateCommandList()?;
+        dc.SetTarget(&sharp);
+        dc.SetTransform(&Matrix3x2::identity());
+        let painted = paint(dc);
+        dc.SetTarget(&target);
+        dc.SetTransform(&transform);
+        painted?;
+        sharp.Close()?;
+        let blur = dc.CreateEffect(&CLSID_D2D1GaussianBlur)?;
+        blur.SetInput(0, &sharp, true);
+        blur.SetValue(
+            D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32,
+            D2D1_PROPERTY_TYPE_FLOAT,
+            &deviation.to_le_bytes(),
+        )?;
+        Ok(blur.GetOutput()?)
+    }
+}
+
+/// `part` of a sign out of focus, kept inside of it.
+fn paint_slope(
+    dc: &ID2D1DeviceContext,
+    shape: &ID2D1Geometry,
+    cell: &Cell,
+    part: &ID2D1Geometry,
+    color: D2D1_COLOR_F,
+    spread: f32,
+) -> Result<()> {
+    let soft = blurred(dc, spread, |dc| fill(dc, part, color))?;
+    let (width, height) = cell.whole();
+    // SAFETY: The image, the brush and the shape live through the calls.
+    unsafe {
+        let brush = dc.CreateImageBrush(
+            &soft,
+            &D2D1_IMAGE_BRUSH_PROPERTIES {
+                sourceRectangle: D2D_RECT_F {
+                    left: 0.0,
+                    top: 0.0,
+                    right: width as f32,
+                    bottom: height as f32,
+                },
+                extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR,
+            },
+            None,
+        )?;
+        dc.FillGeometry(shape, &brush, None);
+    }
+    Ok(())
+}
+
+fn paint_sign_shadow(dc: &ID2D1DeviceContext, sign: &Sign) -> Result<()> {
+    paint_shadow(dc, sign.cell.height * SHADOW, |dc| {
+        fill(dc, &sign.shape, rgb(0.0, 0.0, 0.0, 0.26))
+    })
+}
+
+fn paint_date(
+    dc: &ID2D1DeviceContext,
+    style: LockClockStyle,
+    line: &DateLine,
+    height: f32,
+) -> Result<()> {
+    let ink = styles::date_ink(style);
+    let write = |dc: &ID2D1DeviceContext, color| {
+        // SAFETY: The brush and the layout live through the calls.
+        unsafe {
+            let ink = dc.CreateSolidColorBrush(&color, None)?;
+            let at = Vector2::new(line.room, line.room);
+            dc.DrawTextLayout(at, &line.layout, &ink, D2D1_DRAW_TEXT_OPTIONS_NONE);
+        }
+        anyhow::Ok(())
+    };
+    paint_shadow(dc, height * SHADOW * 0.7, |dc| {
+        write(dc, rgb(0.0, 0.0, 0.0, ink.shadow))
+    })?;
+    if let Some(light) = ink.glow {
+        for spread in [0.045, 0.016] {
+            paint_shadow(dc, height * spread, |dc| write(dc, light))?;
+        }
+    }
+    write(dc, ink.color)
+}
+
+fn paint_shadow(
+    dc: &ID2D1DeviceContext,
+    deviation: f32,
+    paint: impl FnOnce(&ID2D1DeviceContext) -> Result<()>,
+) -> Result<()> {
+    let shadow = blurred(dc, deviation, paint)?;
+    // SAFETY: The image lives through the call.
+    unsafe {
+        dc.DrawImage(
+            &shadow,
+            None,
+            None,
+            D2D1_INTERPOLATION_MODE_LINEAR,
+            D2D1_COMPOSITE_MODE_SOURCE_OVER,
+        );
+    }
+    Ok(())
+}
+
+fn paint_light(dc: &ID2D1DeviceContext, sign: &Sign, glass: bool) -> Result<()> {
+    let Sign { shape, cell } = sign;
+    let Cell { height, room, .. } = cell;
+    let (left, top, bottom) = (*room, *room, room + height);
+    if !glass {
+        return fill(dc, shape, white(0.93));
+    }
+    // SAFETY: The shapes and the brushes live through the calls.
+    unsafe {
+        let factory = dc.GetFactory()?;
+        let body = blend(
+            dc,
+            Vector2::new(0.0, top),
+            Vector2::new(0.0, bottom),
+            &[(0.0, white(0.44)), (0.5, white(0.33)), (1.0, white(0.27))],
+        )?;
+        dc.FillGeometry(shape, &body, None);
+        let part = edge(&factory, shape, GLOW.depth * height)?;
+        paint_slope(
+            dc,
+            shape,
+            cell,
+            &part,
+            white(GLOW.alpha),
+            GLOW.spread * height,
+        )?;
+        let (along, down) = (SHADED.depth * height * 0.6, SHADED.depth * height);
+        let part = facing(&factory, shape, (-along, -down))?;
+        let dark = rgb(0.02, 0.05, 0.12, SHADED.alpha);
+        paint_slope(dc, shape, cell, &part, dark, SHADED.spread * height)?;
+        let (along, down) = (LIT.depth * height * 0.6, LIT.depth * height);
+        let part = facing(&factory, shape, (along, down))?;
+        paint_slope(
+            dc,
+            shape,
+            cell,
+            &part,
+            white(LIT.alpha),
+            LIT.spread * height,
+        )?;
+        let rim = blend(
+            dc,
+            Vector2::new(left, top),
+            Vector2::new(left + height * 0.4, bottom),
+            &[(0.0, white(0.95)), (0.45, white(0.50)), (1.0, white(0.95))],
+        )?;
+        dc.FillGeometry(&edge(&factory, shape, RIM * height)?, &rim, None);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Direct2D::{
+        D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_CPU_READ, D2D1_BITMAP_OPTIONS_TARGET,
+        D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_EXTEND_MODE_MIRROR, D2D1_MAP_OPTIONS_READ,
+        ID2D1Bitmap1,
+    };
+
+    const STYLES: [LockClockStyle; 7] = [
+        LockClockStyle::Glass,
+        LockClockStyle::Neon,
+        LockClockStyle::Flip,
+        LockClockStyle::Stars,
+        LockClockStyle::Tide,
+        LockClockStyle::Horizon,
+        LockClockStyle::Bricks,
+    ];
+
+    #[test]
+    fn signs_should_follow_each_other_with_the_same_space_between() {
+        for style in STYLES {
+            let (signs, width) = line_up(style, "9:41");
+            let order: String = signs.iter().map(|(sign, _)| *sign).collect();
+            assert_eq!(order, "9:41");
+            let wide = |sign: &str| line_up(style, sign).1;
+            assert!((signs[1].1 - wide("9") - measures(style).space).abs() < 1e-4);
+            assert!((width - signs[3].1 - wide("1")).abs() < 1e-4);
+            assert_eq!(line_up(style, "").1, 0.0);
+        }
+    }
+
+    #[test]
+    fn no_time_should_be_wider_than_the_widest() {
+        for style in STYLES {
+            for minute in 0..24 * 60 {
+                let time = format!("{}:{:02}", minute / 60, minute % 60);
+                assert!(line_up(style, &time).1 <= widest(style) + 1e-4, "{style:?}");
+            }
+        }
+    }
+
+    /// A picture in memory to draw on, and to read back.
+    struct Easel<'a> {
+        gfx: &'a Gfx,
+        dc: ID2D1DeviceContext,
+        size: D2D_SIZE_U,
+        target: ID2D1Bitmap1,
+    }
+
+    fn pixels(
+        options: windows::Win32::Graphics::Direct2D::D2D1_BITMAP_OPTIONS,
+    ) -> D2D1_BITMAP_PROPERTIES1 {
+        D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: options,
+            ..Default::default()
+        }
+    }
+
+    impl<'a> Easel<'a> {
+        fn new(gfx: &'a Gfx, width: u32, height: u32) -> Result<Self> {
+            let size = D2D_SIZE_U { width, height };
+            // SAFETY: A private device and bitmap.
+            unsafe {
+                let dc = gfx
+                    ._d2d
+                    .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+                let target = dc.CreateBitmap(
+                    size,
+                    None,
+                    0,
+                    &pixels(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW),
+                )?;
+                dc.SetTarget(&target);
+                dc.BeginDraw();
+                dc.Clear(None);
+                Ok(Self {
+                    gfx,
+                    dc,
+                    size,
+                    target,
+                })
+            }
+        }
+
+        /// Draws a whole clock as the window puts it together. `frost`: what
+        /// shows through glass.
+        fn clock(
+            &self,
+            style: LockClockStyle,
+            (time, minute, date): (&str, u16, &str),
+            (left, top): (f32, f32),
+            tall: f32,
+            frost: Option<&windows::Win32::Graphics::Direct2D::ID2D1ImageBrush>,
+        ) -> Result<()> {
+            let dc = &self.dc;
+            let (signs, width) = line_up(style, time);
+            let room = lock_room(style, tall);
+            let to = |x: f32, y: f32| {
+                // SAFETY: The matrix lives through the call.
+                unsafe { dc.SetTransform(&Matrix3x2::translation(x.round(), y.round())) };
+            };
+            if style == LockClockStyle::Horizon {
+                to(left - room, top - room - tall * styles::SKY);
+                let (cell, _) = sky_cell(style, width * tall, tall);
+                styles::paint_sky(&Page::new(self.gfx, dc, cell)?, minute)?;
+            }
+            let count = signs.len();
+            for over in [false, true] {
+                for (index, &(sign, start)) in signs.iter().enumerate() {
+                    let (x, y) = ((left + start * tall).round() - room, top - room);
+                    to(x, y);
+                    let piece = Piece {
+                        sign,
+                        place: count - 1 - index,
+                        minute,
+                    };
+                    let shape;
+                    let cell;
+                    if style == LockClockStyle::Glass {
+                        let sign = Sign::new(self.gfx, sign, tall)?;
+                        if !over {
+                            paint_sign_shadow(dc, &sign)?;
+                            continue;
+                        }
+                        (shape, cell) = (Some(sign.shape), sign.cell);
+                    } else {
+                        cell = cell_of(style, sign, tall);
+                        let page = Page::new(self.gfx, dc, cell)?;
+                        if !over {
+                            styles::paint_under(&page, style, piece)?;
+                            continue;
+                        }
+                        shape = (style == LockClockStyle::Tide)
+                            .then(|| styles::vessel(&page, sign))
+                            .transpose()?;
+                    }
+                    if let (Some(shape), Some(frost)) = (&shape, frost) {
+                        // SAFETY: The shape and the brush live through the calls.
+                        unsafe {
+                            frost.SetTransform(&Matrix3x2::translation(-x.round(), -y.round()));
+                            dc.FillGeometry(shape, frost, None);
+                        }
+                    }
+                    match shape {
+                        Some(shape) if style == LockClockStyle::Glass => {
+                            paint_light(dc, &Sign { shape, cell }, frost.is_some())?;
+                        }
+                        _ => styles::paint_over(
+                            &Page::new(self.gfx, dc, cell)?,
+                            style,
+                            piece,
+                            frost.is_some(),
+                        )?,
+                    }
+                }
+            }
+            if !date.is_empty() {
+                let line = DateLine::new(self.gfx, style, date, tall)?;
+                to(
+                    left + (width * tall - line.width) / 2.0 - line.room,
+                    top - tall * measures(style).gap - line.room - line.baseline,
+                );
+                paint_date(dc, style, &line, tall)?;
+            }
+            to(0.0, 0.0);
+            Ok(())
+        }
+
+        /// The pixels (BGRA, premultiplied).
+        fn finish(self) -> Result<Vec<u8>> {
+            let D2D_SIZE_U { width, height } = self.size;
+            // SAFETY: Reads a private bitmap back once it is done.
+            unsafe {
+                self.dc.EndDraw(None, None)?;
+                let read = self.dc.CreateBitmap(
+                    self.size,
+                    None,
+                    0,
+                    &pixels(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW),
+                )?;
+                read.CopyFromBitmap(None, &self.target, None)?;
+                let map = read.Map(D2D1_MAP_OPTIONS_READ)?;
+                let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+                for row in 0..height {
+                    pixels.extend_from_slice(std::slice::from_raw_parts(
+                        map.bits.add((row * map.pitch) as usize),
+                        (width * 4) as usize,
+                    ));
+                }
+                read.Unmap()?;
+                Ok(pixels)
+            }
+        }
+    }
+
+    fn private_gfx() -> Result<(windows::System::DispatcherQueueController, Gfx)> {
+        use windows::Win32::System::WinRT::{
+            CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
+            DispatcherQueueOptions,
+        };
+        // SAFETY: A private dispatcher on this test thread.
+        let queue = unsafe {
+            CreateDispatcherQueueController(DispatcherQueueOptions {
+                dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_STA,
+            })?
+        };
+        Ok((queue, Gfx::new()?))
+    }
+
+    fn style_named(name: &str) -> Result<LockClockStyle> {
+        Ok(serde_json::from_value(serde_json::json!(name))?)
+    }
+
+    /// Draws `MUELLE_LOCK_LINES` ("glass 12:21|neon 9:41") over a picture and
+    /// writes the pixels (BGRA) to `MUELLE_LOCK_PREVIEW` to look at them. The
+    /// picture is pixels too, `MUELLE_LOCK_SIZE` ("1210x710") of them.
+    #[test]
+    #[ignore = "writes a preview of the lock-screen clock"]
+    fn preview_lock_clock() -> Result<()> {
+        let var = |name: &str| std::env::var(name).ok();
+        let (Some(out), Some(back)) = (var("MUELLE_LOCK_PREVIEW"), var("MUELLE_LOCK_BACK")) else {
+            return Ok(());
+        };
+        let size = var("MUELLE_LOCK_SIZE").unwrap_or_else(|| "1210x710".into());
+        let (width, height) = size.split_once('x').context("size")?;
+        let lines = var("MUELLE_LOCK_LINES").unwrap_or_else(|| "glass 12:21".into());
+        let tall: f32 = var("MUELLE_LOCK_HEIGHT").map_or(Ok(185.0), |tall| tall.parse())?;
+        let date = var("MUELLE_LOCK_DATE").unwrap_or_default();
+        let (_queue, gfx) = private_gfx()?;
+        let easel = Easel::new(&gfx, width.parse()?, height.parse()?)?;
+        let wallpaper = std::fs::read(back)?;
+        let D2D_SIZE_U { width, height } = easel.size;
+        assert_eq!(wallpaper.len(), (width * height * 4) as usize);
+        let dc = &easel.dc;
+        // SAFETY: Drawing on a private bitmap.
+        let frost = unsafe {
+            let wallpaper = dc.CreateBitmap(
+                easel.size,
+                Some(wallpaper.as_ptr().cast()),
+                width * 4,
+                &pixels(D2D1_BITMAP_OPTIONS_NONE),
+            )?;
+            let sharp = D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR;
+            dc.DrawBitmap(&wallpaper, None, 1.0, sharp, None, None);
+            // As the compositor would frost it.
+            let blur = dc.CreateEffect(&CLSID_D2D1GaussianBlur)?;
+            blur.SetInput(0, &wallpaper, true);
+            blur.SetValue(
+                D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32,
+                D2D1_PROPERTY_TYPE_FLOAT,
+                &14.0f32.to_le_bytes(),
+            )?;
+            dc.CreateImageBrush(
+                &blur.GetOutput()?,
+                &D2D1_IMAGE_BRUSH_PROPERTIES {
+                    sourceRectangle: D2D_RECT_F {
+                        left: 0.0,
+                        top: 0.0,
+                        right: width as f32,
+                        bottom: height as f32,
+                    },
+                    extendModeX: D2D1_EXTEND_MODE_MIRROR,
+                    extendModeY: D2D1_EXTEND_MODE_MIRROR,
+                    interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR,
+                },
+                None,
+            )?
+        };
+        let lines: Vec<&str> = lines.split('|').collect();
+        let each = height as f32 / lines.len() as f32;
+        for (index, line) in lines.iter().enumerate() {
+            let (style, time) = line.split_once(' ').context("style and time")?;
+            let style = style_named(style)?;
+            let (hours, minutes) = time.split_once(':').context("time")?;
+            let minute = hours.parse::<u16>()? * 60 + minutes.parse::<u16>()?;
+            let left = (width as f32 - line_up(style, time).1 * tall) / 2.0;
+            let over = measures(style).over * tall;
+            let top = each * (index as f32 + 0.5) - (tall + over) / 2.0 + over;
+            easel.clock(
+                style,
+                (time, minute, &date),
+                (left, top),
+                tall,
+                Some(&frost),
+            )?;
+        }
+        std::fs::write(&out, easel.finish()?)?;
+        Ok(())
+    }
+
+    /// Draws each style on nothing, for the pictures in Settings: see
+    /// `scripts/Export-ClockStyles.ps1`, which turns them into PNG files.
+    #[test]
+    #[ignore = "writes the pictures of the styles for Settings"]
+    fn export_lock_styles() -> Result<()> {
+        const TALL: f32 = 160.0;
+        const TIME: (&str, u16, &str) = ("9:41", 9 * 60 + 41, "");
+        let Ok(folder) = std::env::var("MUELLE_LOCK_EXPORT") else {
+            return Ok(());
+        };
+        let folder = std::path::PathBuf::from(folder);
+        let mut described = serde_json::Map::new();
+        let (_queue, gfx) = private_gfx()?;
+        for style in STYLES {
+            let named = serde_json::to_value(style)?;
+            let name = named.as_str().context("a style without a name")?;
+            let Measures {
+                scale,
+                date,
+                gap,
+                over,
+                ..
+            } = measures(style);
+            let (room, wide) = (lock_room(style, TALL), line_up(style, TIME.0).1);
+            // The date is not in the picture: Settings writes it.
+            let above = if style == LockClockStyle::Horizon {
+                over
+            } else {
+                0.0
+            };
+            let width = (wide * TALL + room * 2.0).ceil();
+            let height = ((1.0 + above) * TALL + room * 2.0).ceil();
+            let easel = Easel::new(&gfx, width as u32, height as u32)?;
+            easel.clock(style, TIME, (room, room + above * TALL), TALL, None)?;
+            std::fs::write(folder.join(format!("{name}.bgra")), easel.finish()?)?;
+            let part = |pixels: f32| (pixels / TALL * 1000.0).round() as i32;
+            described.insert(
+                name.into(),
+                serde_json::json!({
+                    "pixels": [width as u32, height as u32], "scale": (f64::from(scale) * 100.0).round() / 100.0,
+                    "width": part(wide * TALL), "over": part(over * TALL),
+                    "picture": [-part(room), -part(room + above * TALL), part(width), part(height)],
+                    "date": part(date * TALL), "gap": part(gap * TALL),
+                }),
+            );
+        }
+        let described = serde_json::to_string_pretty(&described)?;
+        std::fs::write(folder.join("styles.json"), described)?;
+        Ok(())
+    }
+}

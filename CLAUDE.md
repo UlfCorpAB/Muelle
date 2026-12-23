@@ -345,17 +345,42 @@ cd apps\settings; pnpm test; pnpm build
     `app/clock.rs` (life cycle, drag, menu); angles in `crates/muelle-core/src/clock.rs`.
     - Two windows: a click-through one over every display draws (the clock moves inside it, in
       step with the compositor), and an invisible one of the card's shape takes the mouse.
-    - `crates/muelle-shell/src/desktop_layer.rs`: `Keeper`, on a thread of its own, puts them right
-      above the window with the desktop's icons (`WorkerW` or `Progman`, looked up every time)
-      whenever the order changes. Win+D raises that window over everything, so the clock is away
+    - `crates/muelle-shell/src/desktop_layer.rs`: `Keeper`, on a thread of its own, puts them and the
+      lock-screen clock (item 23; one keeper for both, held in `app/desktop.rs`) right above the
+      window with the desktop's icons (`WorkerW` or `Progman`, looked up every time) whenever the
+      order changes. Win+D raises that window over everything, so the clock is away
       for 0.3-0.5 s. Owned by `Progman` it stays buried; owned by the icon window it would tie the
       dock's input to Explorer's (`spikes/src/bin/spike_desktop_layer.rs`).
     - The hands turn on the compositor (no measurable CPU). `Pace`: `Sweep`; `Minutes` without the
       second hand in energy saver, full screen or with animations off; `Rest` while covered.
     - Quiet (grey glass) while an app is in use. Click: Windows' Clock app, or Date & time settings
-      without it. Sizes only in its right-click menu.
+      without it. Sizes only in its right-click menu; its switch is in Settings → Clock.
     - Config: `desktopClock` (on), `desktopClockSize`, `desktopClockPlace` (the dock's own). Muelle
       0.1.28-ulf.18 and older drop them when they save.
+    - Never tried: Explorer restart, wallpaper or display changes, full screen, energy saver,
+      Windows 10.
+
+23. **Lock Screen clock on the desktop** (2026-12-23, from the owner's macOS screenshot): the date
+    and the time in large numerals on the primary display, behind every window; clicks go through
+    it. Settings → Clock: switch, seven styles, four places, three sizes.
+    - `apps/dock/src/lock_clock.rs` (the window, how signs change), `lock_clock/placement.rs`
+      (sizes and places), `app/lock_clock.rs` (life cycle; one timer a minute, no animation in
+      between), `gfx/lock_clock.rs` (`Measures` per style, `line_up`, the glass style),
+      `gfx/lock_styles.rs` (the other six), `gfx/numerals.rs` (the glass stencil numerals),
+      `gfx/strokes.rs` (single-line numerals and constellations). All drawn here: no Apple artwork.
+    - Glass and Tide show the wallpaper frosted through the numerals' own shape
+      (`Gfx::shaped_backdrop`); without glass they are drawn milkier.
+    - Styles: `glass`; `neon` (flickers on); `flip` (the cards turn over, `turn_over`); `stars`;
+      `tide` (the water rises from :00 to :59); `horizon` (the sun from 6 to 18, the moon from 18
+      to 6: fixed hours, not the real sunrise); `bricks` (drop in). They come in only when a digit
+      changes, or when the style is chosen, and only while the clock is in view.
+    - A new style: a variant of `LockClockStyle` (`muelle-config`, `apps/settings/src/config.ts`),
+      its `Measures`, `paint_under`/`paint_over`/`date_ink`, then `scripts/Export-ClockStyles.ps1`
+      (the dock's code draws the pictures of the gallery in Settings: run it after any change of
+      looks), `LOCK_CLOCKS` in `visuals.tsx`, the gallery in `App.tsx`, and names in eight languages.
+    - To look at one over a picture: the ignored test `preview_lock_clock`.
+    - Config: `lockClock` (on), `lockClockStyle` (`glass`), `lockClockPlacement` (`center`),
+      `lockClockSize` (`medium`).
     - Never tried: Explorer restart, wallpaper or display changes, full screen, energy saver,
       Windows 10.
 

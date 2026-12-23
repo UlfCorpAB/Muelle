@@ -18,6 +18,7 @@ mod activation;
 mod assets;
 mod clock;
 mod companion;
+mod desktop;
 pub(crate) use clock::signal as clock_signal;
 pub(crate) use companion::companion_poke;
 mod displays;
@@ -28,6 +29,7 @@ mod feedback;
 mod groups;
 mod input;
 mod lifecycle;
+mod lock_clock;
 mod menus;
 mod preferences;
 mod previews;
@@ -877,7 +879,9 @@ pub(crate) struct App {
     mascot: Option<mascot::Mascot>,
     companion: companion::State,
     weather: weather::State,
+    desktop: desktop::State,
     clock: clock::State,
+    lock_clock: lock_clock::State,
     /// Charging and energy saver at the last power change.
     power_seen: Option<(Option<bool>, bool)>,
     /// When the charger act last played.

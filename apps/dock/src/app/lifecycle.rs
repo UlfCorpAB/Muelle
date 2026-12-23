@@ -309,7 +309,9 @@ pub fn run() -> Result<()> {
             mascot: None,
             companion: super::companion::State::default(),
             weather: super::weather::State::default(),
+            desktop: super::desktop::State::default(),
             clock: super::clock::State::default(),
+            lock_clock: super::lock_clock::State::default(),
             // Initial registration notifications establish the baseline after
             // the queue starts, without playing a startup charging/saver act.
             power_seen: None,
@@ -354,7 +356,7 @@ pub fn run() -> Result<()> {
         // After the dock: creating the bar and reserving its strip take
         // 60-130 ms, which the dock no longer waits for.
         app.apply_menu_bar_setting();
-        app.sync_clock();
+        app.sync_desktop();
         // Otherwise the bar shows no app name until the user switches windows.
         if let Err(error) = app.update_menu_bar_app() {
             eprintln!("muelle: barra superior: {error:#}");

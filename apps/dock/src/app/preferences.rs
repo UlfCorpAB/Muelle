@@ -223,7 +223,7 @@ impl App {
         }
         self.sync_thumbnails();
         self.apply_menu_bar_setting();
-        self.sync_clock();
+        self.sync_desktop();
         self.update_menu_bar_app()?;
         self.calm_windows();
         self.refresh()?;

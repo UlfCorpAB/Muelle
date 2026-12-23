@@ -24,6 +24,7 @@ mod folder_menu;
 mod gfx;
 mod group_view;
 mod guard;
+mod lock_clock;
 mod lyrics;
 mod mascot;
 mod media;

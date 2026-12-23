@@ -548,7 +548,7 @@ impl App {
         }
         self.sync_companion();
         self.sync_weather();
-        self.clock_surroundings_changed();
+        self.desktop_changed();
         Ok(())
     }
 

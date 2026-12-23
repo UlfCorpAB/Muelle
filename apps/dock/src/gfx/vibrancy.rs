@@ -15,11 +15,12 @@ use windows::{
         IGraphicsEffect, IGraphicsEffect_Impl, IGraphicsEffectSource, IGraphicsEffectSource_Impl,
     },
     UI::Composition::{
-        CompositionBrush, CompositionEffectFactory, CompositionEffectSourceParameter,
+        CompositionBrush, CompositionEffectBrush, CompositionEffectFactory,
+        CompositionEffectSourceParameter, CompositionSurfaceBrush,
     },
     Win32::{
         Foundation::{E_BOUNDS, E_INVALIDARG},
-        Graphics::Direct2D::CLSID_D2D1ColorMatrix,
+        Graphics::Direct2D::{CLSID_D2D1AlphaMask, CLSID_D2D1ColorMatrix},
         System::WinRT::Graphics::Direct2D::{
             GRAPHICS_EFFECT_PROPERTY_MAPPING, IGraphicsEffectD2D1Interop,
             IGraphicsEffectD2D1Interop_Impl,
@@ -116,6 +117,64 @@ impl IGraphicsEffectD2D1Interop_Impl for ColorMatrix_Impl {
     }
 }
 
+/// Direct2D's alpha mask effect (CLSID_D2D1AlphaMask): `source` only where
+/// the mask is opaque.
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct AlphaMask {
+    source: IGraphicsEffectSource,
+}
+
+fn mask_name() -> &'static HSTRING {
+    h!("mask")
+}
+
+impl IGraphicsEffect_Impl for AlphaMask_Impl {
+    fn Name(&self) -> Result<HSTRING> {
+        Ok(HSTRING::new())
+    }
+
+    fn SetName(&self, _name: &HSTRING) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl IGraphicsEffectSource_Impl for AlphaMask_Impl {}
+
+impl IGraphicsEffectD2D1Interop_Impl for AlphaMask_Impl {
+    fn GetEffectId(&self) -> Result<GUID> {
+        Ok(CLSID_D2D1AlphaMask)
+    }
+
+    fn GetNamedPropertyMapping(
+        &self,
+        _name: &PCWSTR,
+        _index: *mut u32,
+        _mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
+    ) -> Result<()> {
+        Err(E_INVALIDARG.into())
+    }
+
+    fn GetPropertyCount(&self) -> Result<u32> {
+        Ok(0)
+    }
+
+    fn GetProperty(&self, _index: u32) -> Result<IPropertyValue> {
+        Err(E_BOUNDS.into())
+    }
+
+    fn GetSource(&self, index: u32) -> Result<IGraphicsEffectSource> {
+        match index {
+            0 => Ok(self.source.clone()),
+            1 => CompositionEffectSourceParameter::Create(mask_name())?.cast(),
+            _ => Err(E_BOUNDS.into()),
+        }
+    }
+
+    fn GetSourceCount(&self) -> Result<u32> {
+        Ok(2)
+    }
+}
+
 /// Effect factories already made, by vibrancy and frost: a theme uses at
 /// most two, and the menu bar rebuilds every minute for its clock.
 /// A copy of `Gfx` starts with the same factories (they are shared COM objects).
@@ -139,6 +198,41 @@ impl Gfx {
                 Ok(host)
             }
         }
+    }
+
+    /// Frosted glass in the shape of `mask`, with the saturation of what
+    /// shows through it at `vibrancy` percent. `None` if Windows cannot make
+    /// the effect.
+    pub fn shaped_backdrop(
+        &self,
+        vibrancy: u8,
+        mask: &CompositionSurfaceBrush,
+    ) -> Option<CompositionEffectBrush> {
+        self.shaped(vibrancy, mask)
+            .inspect_err(|error| {
+                muelle_shell::log::line(&format!("cristal con forma no disponible: {error}"));
+            })
+            .ok()
+    }
+
+    fn shaped(
+        &self,
+        vibrancy: u8,
+        mask: &CompositionSurfaceBrush,
+    ) -> Result<CompositionEffectBrush> {
+        let vivid: IGraphicsEffectSource = ColorMatrix {
+            matrix: vibrancy_matrix(f32::from(vibrancy) / 100.0, 1.0),
+        }
+        .into();
+        let effect: IGraphicsEffect = AlphaMask { source: vivid }.into();
+        let brush = self
+            .compositor
+            .CreateEffectFactory(&effect)?
+            .CreateBrush()?;
+        let host = self.compositor.CreateHostBackdropBrush()?;
+        brush.SetSourceParameter(source_name(), &host)?;
+        brush.SetSourceParameter(mask_name(), mask)?;
+        Ok(brush)
     }
 
     fn vibrant(

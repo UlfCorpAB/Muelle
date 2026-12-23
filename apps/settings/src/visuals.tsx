@@ -1,6 +1,14 @@
 import type { CSSProperties, ReactNode } from "react";
-import type { AppearanceMode, DockDensity, DockPosition, GenieSpeed, Glass, IslandStyle, MascotCharacter } from "./config";
+import type { AppearanceMode, ClockSize, DockDensity, DockPosition, GenieSpeed, Glass, IslandStyle, LockClockPlacement, LockClockStyle, MascotCharacter } from "./config";
 import { MASCOT_PALETTE, MASCOT_SPRITES } from "./mascots";
+import bricksClock from "./assets/clock/bricks.png";
+import flipClock from "./assets/clock/flip.png";
+import glassClock from "./assets/clock/glass.png";
+import horizonClock from "./assets/clock/horizon.png";
+import neonClock from "./assets/clock/neon.png";
+import starsClock from "./assets/clock/stars.png";
+import tideClock from "./assets/clock/tide.png";
+import clockLayouts from "./assets/clock/styles.json";
 import claudeLogo from "./assets/usage/claude.svg";
 import codexLogo from "./assets/usage/codex.svg";
 import downloadsIcon from "./assets/icons/downloads.webp";
@@ -20,6 +28,7 @@ const PATHS = {
   windows: <><rect x="3" y="3" width="13" height="11" rx="2" /><path d="M8 17v2a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2" /><path d="M6 7h7" /></>,
   genie: <><path d="M4 4h16v9c0 4-8 3-8 7M4 4v9c0 4 8 3 8 7M9 21h6M7 8h10" /></>,
   clock: <><rect x="3" y="3" width="18" height="18" rx="5" /><path d="M12 7.5V12l3 2" /></>,
+  lockClock: <><rect x="3" y="3" width="18" height="18" rx="4" /><path d="M9.5 7h5M7 11.5l1.5-1V17m7-5.5 1.5-1V17" /><circle cx="12" cy="12.4" r=".6" fill="currentColor" /><circle cx="12" cy="15.4" r=".6" fill="currentColor" /></>,
   menu: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18m-5-3h2M6 6h1" /></>,
   music: <><path d="M9 17V5l12-2v12M9 9l12-2" /><ellipse cx="6" cy="18" rx="3" ry="2" /><ellipse cx="18" cy="16" rx="3" ry="2" /></>,
   ai: <><path d="m12 2 2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z" /></>,
@@ -123,6 +132,50 @@ export function ThemePreview({ glass, mode, transparency, corner, wallpaper }: {
     {mode === "auto"
       ? <><ThemeLayer {...layer} dark={false} /><ThemeLayer {...layer} dark half /></>
       : <ThemeLayer {...layer} dark={mode === "dark"} />}
+  </span>;
+}
+
+/** Drawn by the dock itself: `scripts/Export-ClockStyles.ps1`. */
+const LOCK_CLOCKS = {
+  glass: glassClock, neon: neonClock, flip: flipClock, stars: starsClock, tide: tideClock, horizon: horizonClock, bricks: bricksClock,
+} satisfies Record<LockClockStyle, string>;
+
+/** Shares of the display's height, as in `lock_clock/placement.rs`. */
+const LOCK_CLOCK_SHARE = { small: 12, medium: 18, large: 26 } satisfies Record<ClockSize, number>;
+
+/** The lock-screen clock at 9:41, in thousandths of its numerals' height. The
+ * date is written here, in the language of Settings. */
+function LockClockFace({ style, placement, height, date }: {
+  style: LockClockStyle; placement: LockClockPlacement; height?: number; date: string;
+}) {
+  const { width, over, scale, gap, date: letters, picture: [x, y, wide, tall] } = clockLayouts[style];
+  // Under the sun's way the date is always in the middle.
+  const side = style === "horizon" ? "center" : placement;
+  return <svg className="lock-clock" data-style={style} data-placement={placement} viewBox={`0 ${-over} ${width} ${1000 + over}`}
+    style={height ? { height: `${(height * scale * (1000 + over)) / 1000}%` } : undefined}>
+    <image href={LOCK_CLOCKS[style]} x={x} y={y} width={wide} height={tall} />
+    <text x={side === "bottomLeft" ? 0 : side === "bottomRight" ? width : width / 2} y={-gap} fontSize={letters}
+      textAnchor={side === "bottomLeft" ? "start" : side === "bottomRight" ? "end" : "middle"}>{date}</text>
+  </svg>;
+}
+
+/** A style of the lock-screen clock, close by. */
+export function LockClockStylePreview({ style, date, wallpaper }: { style: LockClockStyle; date: string; wallpaper: string | null }) {
+  return <span className="preview-screen preview-lock preview-lock-style">
+    {wallpaper ? <img className="preview-wallpaper" src={wallpaper} alt="" /> : null}
+    <LockClockFace style={style} placement="center" date={date} />
+  </span>;
+}
+
+/** The lock-screen clock where it is on the desktop. */
+export function LockClockPreview({ style, placement, size, date, wallpaper }: {
+  style: LockClockStyle; placement: LockClockPlacement; size: ClockSize; date: string; wallpaper: string | null;
+}) {
+  return <span className="preview-screen preview-lock">
+    {wallpaper ? <img className="preview-wallpaper" src={wallpaper} alt="" /> : null}
+    <MiniBar />
+    <LockClockFace style={style} placement={placement} height={LOCK_CLOCK_SHARE[size]} date={date} />
+    <span className="preview-dock" data-position="bottom" style={{ "--mini-icon": "6px" } as CSSProperties}>{MINI_ICONS}</span>
   </span>;
 }
 

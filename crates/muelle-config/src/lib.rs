@@ -203,6 +203,12 @@ pub struct Config {
     /// Where the user left the clock; `None` is the top right corner of the
     /// primary display. The dock owns it, like `custom_icons`.
     pub desktop_clock_place: Option<ClockPlace>,
+    /// The date and the time in large glass numerals on the desktop, as on
+    /// the macOS lock screen. It stays where `lock_clock_placement` says.
+    pub lock_clock: bool,
+    pub lock_clock_style: LockClockStyle,
+    pub lock_clock_placement: LockClockPlacement,
+    pub lock_clock_size: ClockSize,
     // Retired switches, whose saved values are ignored: the attention
     // indicator follows Windows' own "Show badges on taskbar apps"; icons
     // always bounce for attention; window previews always have a close
@@ -261,7 +267,7 @@ pub enum GenieSpeed {
     Fast,
 }
 
-/// How big the desktop clock is.
+/// How big a clock on the desktop is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ClockSize {
@@ -275,7 +281,7 @@ pub enum ClockSize {
 }
 
 impl ClockSize {
-    /// Side of the clock, in logical pixels.
+    /// Side of the analogue clock, in logical pixels.
     #[must_use]
     pub const fn side(self) -> u32 {
         match self {
@@ -284,6 +290,42 @@ impl ClockSize {
             Self::Large => 240,
         }
     }
+}
+
+/// What the lock-screen clock is made of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LockClockStyle {
+    /// Tubes of light.
+    Neon,
+    /// The cards of a station's departure board, which turn over.
+    Flip,
+    /// Constellations.
+    Stars,
+    /// Vessels that fill with water as the hour goes by.
+    Tide,
+    /// The sun, or the moon, on its way over the time.
+    Horizon,
+    /// Toy bricks.
+    Bricks,
+    /// A stencil's numerals of frosted glass, as on macOS.
+    #[default]
+    #[serde(other)]
+    Glass,
+}
+
+/// Where the lock-screen clock is on the primary display.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LockClockPlacement {
+    /// In the middle of the upper part, where macOS has it.
+    Top,
+    BottomLeft,
+    BottomRight,
+    /// A little over the middle of the display.
+    #[default]
+    #[serde(other)]
+    Center,
 }
 
 /// Where the desktop clock is: on which display, and how far from the edges
@@ -753,6 +795,10 @@ impl Default for Config {
             desktop_clock: true,
             desktop_clock_size: ClockSize::Medium,
             desktop_clock_place: None,
+            lock_clock: true,
+            lock_clock_style: LockClockStyle::Glass,
+            lock_clock_placement: LockClockPlacement::Center,
+            lock_clock_size: ClockSize::Medium,
         }
     }
 }
@@ -1114,6 +1160,27 @@ mod tests {
         assert_eq!(mended.display, None);
         assert_eq!((mended.x.from, mended.x.gap), (ClockEdge::Start, 20_000));
         assert_eq!(mended.y, ClockGap::default());
+        Ok(())
+    }
+
+    #[test]
+    fn a_config_from_before_the_lock_clock_should_show_it_in_the_middle()
+    -> Result<(), serde_json::Error> {
+        let older: Config = serde_json::from_str("{}")?;
+        assert!(older.lock_clock);
+        assert_eq!(older.lock_clock_style, LockClockStyle::Glass);
+        assert_eq!(older.lock_clock_placement, LockClockPlacement::Center);
+        assert_eq!(older.lock_clock_size, ClockSize::Medium);
+        let chosen: Config = serde_json::from_str(
+            r#"{"lockClock":false,"lockClockPlacement":"bottomLeft","lockClockStyle":"neon"}"#,
+        )?;
+        assert!(!chosen.lock_clock);
+        assert_eq!(chosen.lock_clock_style, LockClockStyle::Neon);
+        assert_eq!(chosen.lock_clock_placement, LockClockPlacement::BottomLeft);
+        let unknown: Config =
+            serde_json::from_str(r#"{"lockClockPlacement":"ceiling","lockClockStyle":"cheese"}"#)?;
+        assert_eq!(unknown.lock_clock_style, LockClockStyle::Glass);
+        assert_eq!(unknown.lock_clock_placement, LockClockPlacement::Center);
         Ok(())
     }
 

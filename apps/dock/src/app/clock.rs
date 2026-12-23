@@ -2,7 +2,9 @@
 //! moves with what is on screen, and what the mouse does to it. The window
 //! and the drawing are in `crate::clock`.
 use super::{
-    App, MAIN_WINDOW, MenuItem, MenuRequest, MenuTarget, Outside, lifecycle::main_window, millis,
+    App, MenuItem, MenuRequest, MenuTarget, Outside,
+    desktop::{post, set_timer, stop_timer},
+    millis,
     preferences::save_settings,
 };
 use crate::{
@@ -18,34 +20,21 @@ use chrono::Timelike;
 use muelle_config::{ClockPlace, ClockSize};
 use muelle_core::clock::until_next_minute;
 use muelle_shell::{
-    desktop_layer::{self, Keeper},
-    pins,
+    desktop_layer, pins,
     system::{self, Monitor, displays},
     tracker,
 };
-use std::{sync::atomic::Ordering, time::Duration};
+use std::time::Duration;
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, POINT, WPARAM},
-    UI::WindowsAndMessaging::{
-        GetSystemMetrics, KillTimer, PostMessageW, SM_CXDRAG, SetTimer, WM_APP,
-    },
+    Foundation::{HWND, POINT},
+    UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXDRAG, WM_APP},
 };
 
 /// The mouse on the clock: a [`Touch`], and where.
 pub(super) const TOUCHED: u32 = WM_APP + 120;
-/// The order of the windows on screen changed.
-pub(super) const REORDERED: u32 = WM_APP + 121;
-/// Look at what is around the clock, once a change has settled.
-pub(super) const CHECK_TIMER: usize = 30;
 /// Move the hands, or put them back in time.
 pub(super) const HANDS_TIMER: usize = 31;
-/// Find its place again: the work area changed.
-pub(super) const PLACE_TIMER: usize = 32;
 
-/// Closing an app brings the desktop to the front for a moment before the
-/// next app: long enough not to see it.
-const CHECK_DELAY_MS: u32 = 120;
-const PLACE_DELAY_MS: u32 = 300;
 /// How often the compositor's hands are compared with Windows' time.
 const RESYNC: Duration = Duration::from_secs(10 * 60);
 
@@ -61,13 +50,18 @@ const DATE_SETTINGS: &str = "ms-settings:dateandtime";
 
 #[derive(Default)]
 pub(super) struct State {
-    /// Dropped before the windows it holds.
-    keeper: Option<Keeper>,
     view: Option<DesktopClock>,
     grip: Option<Grip>,
-    locked: bool,
-    /// The check timer is running.
-    checking: bool,
+}
+
+impl State {
+    /// From top to bottom.
+    pub(super) fn windows(&self) -> Vec<isize> {
+        self.view
+            .as_ref()
+            .map(|clock| clock.windows().to_vec())
+            .unwrap_or_default()
+    }
 }
 
 /// A press on the clock.
@@ -87,35 +81,7 @@ struct Home {
 
 /// Forwards the mouse from the clock's window to the dock.
 pub(crate) fn signal(touch: usize, at: u32) {
-    // SAFETY: A scalar notification to our own window.
-    unsafe {
-        let _ = PostMessageW(
-            Some(HWND(MAIN_WINDOW.load(Ordering::Relaxed) as *mut _)),
-            TOUCHED,
-            WPARAM(touch),
-            LPARAM(at as i32 as isize),
-        );
-    }
-}
-
-fn set_timer(timer: usize, delay_ms: u32) {
-    // SAFETY: A timer on our own window; setting it again starts it over.
-    unsafe {
-        SetTimer(Some(main_window()), timer, delay_ms, None);
-    }
-}
-
-fn stop_timer(timer: usize) {
-    // SAFETY: Our own timer.
-    unsafe {
-        let _ = KillTimer(Some(main_window()), timer);
-    }
-}
-
-/// Called while the dock may be busy: the work area often changes because of
-/// the dock itself.
-pub(super) fn work_area_changed() {
-    set_timer(PLACE_TIMER, PLACE_DELAY_MS);
+    post(TOUCHED, touch, at);
 }
 
 /// Seconds since midnight.
@@ -162,14 +128,9 @@ impl App {
         }
     }
 
-    fn remove_clock(&mut self) {
-        self.clock = State {
-            locked: self.clock.locked,
-            ..State::default()
-        };
-        for timer in [CHECK_TIMER, HANDS_TIMER, PLACE_TIMER] {
-            stop_timer(timer);
-        }
+    pub(super) fn remove_clock(&mut self) {
+        self.clock = State::default();
+        stop_timer(HANDS_TIMER);
     }
 
     fn put_clock(&mut self) -> Result<()> {
@@ -185,21 +146,11 @@ impl App {
             self.fit_clock(&home, false)?;
         } else {
             let clock = DesktopClock::new(&self.gfx, home.key, home.at)?;
-            let windows = clock.windows();
             self.clock.view = Some(clock);
             // Before it shows, so that it does not start by fading.
             self.look_around(false)?;
-            let keeper = Keeper::start(windows, main_window().0 as isize, REORDERED);
-            match keeper {
-                Ok(keeper) => self.clock.keeper = Some(keeper),
-                Err(error) => {
-                    self.remove_clock();
-                    return Err(error.into());
-                }
-            }
             self.time_hands();
         }
-        self.clock_surroundings_changed();
         Ok(())
     }
 
@@ -239,34 +190,12 @@ impl App {
         }
     }
 
-    /// Something the clock depends on may have changed: another window in
-    /// front, moved, opened or closed.
-    pub(super) fn clock_surroundings_changed(&mut self) {
-        // Not started over: a program that keeps itself on top all the time
-        // would put it off for ever.
-        if self.clock.view.is_some() && !self.clock.checking {
-            self.clock.checking = true;
-            set_timer(CHECK_TIMER, CHECK_DELAY_MS);
-        }
-    }
-
-    pub(super) fn check_clock(&mut self) -> Result<()> {
-        stop_timer(CHECK_TIMER);
-        self.clock.checking = false;
-        self.look_around(true)
-    }
-
     /// Gives the clock the pace and the colour that suit what is on screen.
-    fn look_around(&mut self, animate: bool) -> Result<()> {
-        let Some(clock) = &mut self.clock.view else {
+    pub(super) fn look_around(&mut self, animate: bool) -> Result<()> {
+        let Some(clock) = &self.clock.view else {
             return Ok(());
         };
-        let open = || {
-            self.windows
-                .iter()
-                .map(|window| window.hwnd)
-                .filter(|hwnd| tracker::is_on_screen(*hwnd))
-        };
+        let open = || self.windows_on_screen();
         let foreground = tracker::foreground_window();
         let front = if tracker::is_wallpaper(HWND(foreground as *mut _)) {
             Front::Desktop
@@ -277,7 +206,7 @@ impl App {
         };
         let [_, visual] = clock.windows();
         let around = Surroundings {
-            hidden: self.clock.locked || !desktop_layer::shows(visual, clock.card(), open()),
+            hidden: self.desktop.locked || !desktop_layer::shows(visual, clock.card(), open()),
             fullscreen: system::monitor_rects()
                 .into_iter()
                 .any(tracker::foreground_is_fullscreen),
@@ -286,7 +215,9 @@ impl App {
         };
         let quiet = is_quiet(front, open().next().is_some(), clock.is_quiet());
         let pace = around.pace();
-        if pace != clock.pace() {
+        if let Some(clock) = &mut self.clock.view
+            && pace != clock.pace()
+        {
             clock.set_pace(&self.gfx, pace, time_of_day())?;
             self.time_hands();
         }
@@ -303,7 +234,7 @@ impl App {
     /// Next look at the hands, by how they move. A hidden clock looks once a
     /// minute whether it still is, in case Windows did not say.
     fn time_hands(&self) {
-        let Some(clock) = self.clock.view.as_ref().filter(|_| !self.clock.locked) else {
+        let Some(clock) = self.clock.view.as_ref().filter(|_| !self.desktop.locked) else {
             stop_timer(HANDS_TIMER);
             return;
         };
@@ -326,19 +257,6 @@ impl App {
         }
         self.time_hands();
         Ok(())
-    }
-
-    pub(super) fn clock_locked(&mut self, locked: bool) -> Result<()> {
-        self.clock.locked = locked;
-        self.move_hands()
-    }
-
-    /// Explorer started over, with a new desktop.
-    pub(super) fn settle_clock(&mut self) {
-        if let Some(keeper) = &self.clock.keeper {
-            keeper.settle();
-        }
-        self.clock_surroundings_changed();
     }
 
     pub(super) fn refresh_clock_backdrop(&self) -> Result<()> {
@@ -432,7 +350,7 @@ impl App {
         if let Some(clock) = &self.clock.view {
             clock.lift(&self.gfx, false)?;
         }
-        self.clock_surroundings_changed();
+        self.desktop_changed();
         Ok(())
     }
 
@@ -472,14 +390,14 @@ impl App {
             REMOVE => {
                 save_choice("desktopClock", serde_json::Value::Bool(false))?;
                 self.config.desktop_clock = false;
-                self.sync_clock();
+                self.sync_desktop();
                 return Ok(None);
             }
             _ => return Ok(None),
         };
         save_choice("desktopClockSize", serde_json::to_value(size)?)?;
         self.config.desktop_clock_size = size;
-        self.sync_clock();
+        self.sync_desktop();
         Ok(None)
     }
 }

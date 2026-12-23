@@ -36,6 +36,7 @@ const base = {
   menuBarIslandStyle: "notch", checkUpdates: false, appearance: "auto",
   pinned: [], recent: [], shortcutsFolder: null,
 };
+const clockStyles = ["glass", "neon", "flip", "stars", "tide", "horizon", "bricks"];
 const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 function* elements(node) {
   if (Array.isArray(node)) { for (const child of node) yield* elements(child); }
@@ -186,7 +187,7 @@ test("a pending desktop preview cannot overwrite a new wallpaper chosen in Setti
 });
 
 test("each section renders only its own controls, in every language and visibility state", () => {
-  const markers = { appearance: "themeHint", dock: "size", windows: "genie", menubar: "menuBarShow", system: "autostart" };
+  const markers = { appearance: "themeHint", dock: "dockHidingMode", windows: "genie", menubar: "menuBarShow", clock: "lockClockHint", system: "autostart" };
   for (const language of Object.keys(texts)) for (const menuBar of [true, false]) {
     for (const section of Object.keys(markers)) {
       const view = fixture(section, { language, menuBar });
@@ -202,17 +203,70 @@ test("each section renders only its own controls, in every language and visibili
   }
 });
 
-test("the desktop clock is on unless switched off, in Appearance alone", async () => {
-  const clock = (view, language) => [...elements(view.body())]
-    .filter((node) => "checked" in node.props && node.props.label === texts[language].desktopClock);
+test("both clocks are on unless switched off, in their own section alone", () => {
+  const toggles = (view, label) => [...elements(view.body())]
+    .filter((node) => "checked" in node.props && node.props.label === label);
   for (const language of Object.keys(texts)) for (const saved of [undefined, true, false]) {
-    for (const section of ["dock", "windows", "menubar", "system"]) {
-      assert.equal(clock(fixture(section, { language, desktopClock: saved }), language).length, 0);
+    for (const key of ["lockClock", "desktopClock"]) {
+      const config = { language, [key]: saved };
+      for (const section of ["appearance", "dock", "windows", "menubar", "system"]) {
+        assert.equal(toggles(fixture(section, config), texts[language][key]).length, 0);
+      }
+      const [toggle, ...others] = toggles(fixture("clock", config), texts[language][key]);
+      assert.equal(others.length, 0);
+      assert.equal(toggle.props.checked, saved ?? true, "a config from before the clocks means on");
     }
-    const view = fixture("appearance", { language, desktopClock: saved });
-    const [toggle, ...others] = clock(view, language);
-    assert.equal(others.length, 0);
-    assert.equal(toggle.props.checked, saved ?? true, "a config from before the clock means on");
+  }
+});
+
+test("the lock-screen clock starts as glass in the middle, and saves each choice alone", async () => {
+  const view = fixture("clock");
+  const cleanup = await view.mount();
+  try {
+    const choice = (label) => [...elements(view.body())].find((node) => node.props.label === label && node.props.options);
+    const style = choice(texts.en.lockClockStyle);
+    assert.equal(style.props.value, "glass");
+    assert.deepEqual(style.props.options.map((option) => option.value), clockStyles);
+    const placement = choice(texts.en.lockClockPlacement);
+    assert.equal(placement.props.value, "center");
+    assert.deepEqual(placement.props.options.map((option) => option.value), ["top", "center", "bottomLeft", "bottomRight"]);
+    assert.equal(choice(texts.en.lockClockSize).props.value, "medium");
+    view.change(texts.en.lockClockStyle, "tide");
+    view.change(texts.en.lockClockPlacement, "bottomLeft");
+    view.change(texts.en.lockClockSize, "large");
+    view.change(texts.en.lockClock, false);
+    for (const { delay } of [...view.timers.values()]) view.fire(delay);
+    await settle();
+    assert.deepEqual(Object.assign({}, ...view.calls),
+      { lockClockStyle: "tide", lockClockPlacement: "bottomLeft", lockClockSize: "large", lockClock: false });
+  } finally { cleanup(); }
+});
+
+test("the gallery draws every style of the lock-screen clock, and the chosen one in each place", () => {
+  for (const chosen of clockStyles) {
+    const html = renderToStaticMarkup(fixture("clock", { lockClockStyle: chosen }).body());
+    for (const style of clockStyles) {
+      const drawn = html.split(`data-style="${style}"`).length - 1;
+      assert.equal(drawn, style === chosen ? 5 : 1, `${chosen}: ${style}`);
+      const [picture] = html.match(new RegExp(`[^"]*/clock/${style}\\.png`));
+      assert.ok(readFileSync(new URL(picture)).length > 1000);
+    }
+  }
+});
+
+test("each place of the lock-screen clock is drawn over the wallpaper, in every language", () => {
+  for (const language of Object.keys(texts)) {
+    const html = renderToStaticMarkup(fixture("clock", { language }).body());
+    for (const place of ["top", "center", "bottomLeft", "bottomRight"]) {
+      // The gallery of styles has one of each in the middle.
+      const drawn = place === "center" ? 1 + clockStyles.length : 1;
+      assert.equal(html.split(`data-placement="${place}"`).length - 1, drawn, `${language}: ${place}`);
+    }
+    for (const style of clockStyles) {
+      const name = `lockClock${style[0].toUpperCase()}${style.slice(1)}`;
+      assert.ok(html.includes(texts[language][name]) && html.includes(texts[language][`${name}Hint`]), `${language}: ${style}`);
+    }
+    assert.doesNotMatch(html, /undefined|Invalid Date/);
   }
 });
 
@@ -221,7 +275,7 @@ const wallpaperButtons = (view) => [...elements(view.body())].filter((node) => n
 test("the gallery bundles only offline previews and appears only inside Appearance", () => {
   for (const language of Object.keys(texts)) {
     assert.equal(texts[language].wallpaperNames.length, wallpaperCount);
-    for (const section of ["appearance", "dock", "windows", "menubar", "system"]) {
+    for (const section of ["appearance", "dock", "windows", "menubar", "clock", "system"]) {
       const view = fixture(section, { language });
       const html = renderToStaticMarkup(view.body());
       assert.equal((html.match(/class="wallpaper-choice"/g) ?? []).length, section === "appearance" ? wallpaperCount : 0);

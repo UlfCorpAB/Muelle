@@ -1,0 +1,577 @@
+//! The lock-screen clock: the date and the time in large numerals that stay
+//! in their place on the desktop, in one of several styles. This is its window and what moves in it;
+//! the artwork is in `crate::gfx::lock_clock`, and its life in the dock in
+//! `crate::app::lock_clock`.
+//!
+//! The window lets every click through to the desktop. It is as wide as the
+//! widest time, so that it never moves while the time changes: Windows moves
+//! a window a frame before what changed inside of it shows.
+use std::time::Duration;
+
+use anyhow::Result;
+use chrono::Timelike;
+use muelle_config::LockClockStyle;
+use windows::{
+    UI::Composition::{
+        CompositionClip, CompositionSurfaceBrush, ContainerVisual, Desktop::DesktopWindowTarget,
+        SpriteVisual,
+    },
+    Win32::{
+        Foundation::{HWND, RECT},
+        System::WinRT::Composition::ICompositorDesktopInterop,
+        UI::WindowsAndMessaging::{WS_EX_LAYERED, WS_EX_TRANSPARENT},
+    },
+    core::{Interface, h},
+};
+use windows_numerics::{Vector2, Vector3};
+
+use crate::{
+    clock::{create_window, destroy, fade, move_window, settling},
+    gfx::{
+        Gfx,
+        lock_clock::{Piece, date_over_middle, line_up, lock_room, measures},
+    },
+};
+
+pub mod placement;
+use placement::{Align, Spot};
+
+/// Saturation of the wallpaper in the glass, in percent.
+const VIBRANCY: u8 = 135;
+/// How long each half of a card takes to turn over.
+const FLIP: Duration = Duration::from_millis(230);
+/// A tube of light coming on, and a brick falling into place.
+const FLICKER: Duration = Duration::from_millis(560);
+const DROP: Duration = Duration::from_millis(520);
+
+/// What the clock says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reading {
+    pub time: String,
+    pub date: String,
+    /// Since midnight, for the styles that show how far the day is.
+    pub minute: u16,
+}
+
+impl Reading {
+    pub fn now() -> Self {
+        let now = chrono::Local::now().time();
+        Self {
+            time: muelle_shell::system::time_digits(),
+            date: muelle_shell::system::short_date(),
+            minute: (now.num_seconds_from_midnight() / 60) as u16,
+        }
+    }
+}
+
+/// A digit or the colon, in its place.
+struct Sign {
+    piece: Piece,
+    /// Of its drawing, in the window.
+    x: f32,
+    shadow: ContainerVisual,
+    body: ContainerVisual,
+    /// The top of the body, and what is on it.
+    face: SpriteVisual,
+    art: CompositionSurfaceBrush,
+}
+
+/// A card that is turning over: its face, which shows the upper half
+/// meanwhile, and the other halves on top of it and below.
+struct Turning {
+    body: ContainerVisual,
+    face: SpriteVisual,
+    halves: [SpriteVisual; 3],
+}
+
+pub struct LockClock {
+    window: HWND,
+    _target: DesktopWindowTarget,
+    root: ContainerVisual,
+    /// Behind the time, for the style that has one.
+    skies: ContainerVisual,
+    /// Under every sign: none throws its shadow on the next one.
+    shadows: ContainerVisual,
+    bodies: ContainerVisual,
+    dates: ContainerVisual,
+    signs: Vec<Sign>,
+    date: Option<ContainerVisual>,
+    /// Faded out, or about to be.
+    leaving: Vec<(ContainerVisual, ContainerVisual)>,
+    turning: Vec<Turning>,
+    spot: Spot,
+    glass: bool,
+    reading: Reading,
+}
+
+impl LockClock {
+    /// A clock without a time, hidden until `desktop_layer::Keeper` shows its
+    /// window.
+    pub fn new(gfx: &Gfx, spot: Spot, glass: bool) -> Result<Self> {
+        let window = create_window(WS_EX_LAYERED | WS_EX_TRANSPARENT, spot.window)?;
+        muelle_shell::system::enable_backdrop(window.0 as isize);
+        let make = || -> Result<_> {
+            let c = &gfx.compositor;
+            // SAFETY: Our own live window, on its owning thread.
+            let target = unsafe {
+                c.cast::<ICompositorDesktopInterop>()?
+                    .CreateDesktopWindowTarget(window, true)?
+            };
+            let root = c.CreateContainerVisual()?;
+            let layer = || -> Result<ContainerVisual> {
+                let layer = c.CreateContainerVisual()?;
+                root.Children()?.InsertAtTop(&layer)?;
+                Ok(layer)
+            };
+            let layers = (layer()?, layer()?, layer()?, layer()?);
+            target.SetRoot(&root)?;
+            Ok((target, root, layers))
+        };
+        match make() {
+            Ok((target, root, (skies, shadows, bodies, dates))) => Ok(Self {
+                window,
+                _target: target,
+                root,
+                skies,
+                shadows,
+                bodies,
+                dates,
+                signs: Vec::new(),
+                date: None,
+                leaving: Vec::new(),
+                turning: Vec::new(),
+                spot,
+                glass,
+                reading: Reading::default(),
+            }),
+            Err(error) => {
+                destroy(window);
+                Err(error)
+            }
+        }
+    }
+
+    pub fn window(&self) -> isize {
+        self.window.0 as isize
+    }
+
+    pub fn reading(&self) -> &Reading {
+        &self.reading
+    }
+
+    /// Where its numerals and its date are on screen.
+    pub fn card(&self) -> RECT {
+        let height = self.spot.height as f32;
+        let style = self.spot.style;
+        let (left, width) = self.extent(line_up(style, &self.reading.time).1);
+        let left = self.spot.window.left + left as i32;
+        let numerals = self.spot.window.top + self.spot.top;
+        RECT {
+            left,
+            top: numerals - (height * measures(style).over) as i32,
+            right: left + width as i32,
+            bottom: numerals + self.spot.height,
+        }
+    }
+
+    /// Where numerals `width` times as wide as they are tall start in the
+    /// window, and their width there.
+    fn extent(&self, width: f32) -> (f32, f32) {
+        let width = width * self.spot.height as f32;
+        (self.start(width), width)
+    }
+
+    fn room(&self) -> f32 {
+        lock_room(self.spot.style, self.spot.height as f32)
+    }
+
+    /// Where something `width` pixels wide starts in the window.
+    fn start(&self, width: f32) -> f32 {
+        let room = self.room();
+        let whole = (self.spot.window.right - self.spot.window.left) as f32;
+        match self.spot.align {
+            Align::Left => room,
+            Align::Middle => ((whole - width) / 2.0).round(),
+            Align::Right => (whole - room - width).round(),
+        }
+    }
+
+    /// Moves it, and draws it again if it is another size, or of another style
+    /// or material. As in `tell`, says whether something is still fading out.
+    pub fn arrange(&mut self, gfx: &Gfx, spot: Spot, glass: bool, animate: bool) -> Result<bool> {
+        if spot == self.spot && glass == self.glass {
+            return Ok(false);
+        }
+        // A style that was just chosen shows how it comes in.
+        let animate = animate && spot.style != self.spot.style;
+        let redraw = glass != self.glass
+            || (spot.height, spot.align, spot.style)
+                != (self.spot.height, self.spot.align, self.spot.style);
+        if spot.window != self.spot.window {
+            move_window(self.window, spot.window);
+        }
+        (self.spot, self.glass) = (spot, glass);
+        if redraw {
+            let reading = std::mem::take(&mut self.reading);
+            for layer in [&self.skies, &self.shadows, &self.bodies, &self.dates] {
+                layer.Children()?.RemoveAll()?;
+            }
+            self.signs.clear();
+            self.leaving.clear();
+            self.turning.clear();
+            self.date = None;
+            return self.tell(gfx, reading, animate);
+        }
+        Ok(false)
+    }
+
+    /// Shows a time and a date. Only what changed is drawn, and fades in if
+    /// `animate`; see [`Self::forget_faded`]. Returns whether something is
+    /// fading out.
+    pub fn tell(&mut self, gfx: &Gfx, reading: Reading, animate: bool) -> Result<bool> {
+        if reading == self.reading {
+            return Ok(false);
+        }
+        self.forget_faded()?;
+        let style = self.spot.style;
+        let wide = |time: &str| line_up(style, time).1;
+        let wider = wide(&reading.time) != wide(&self.reading.time);
+        if (&reading.time, reading.minute) != (&self.reading.time, self.reading.minute) {
+            self.tell_time(gfx, &reading, animate)?;
+            self.tell_sky(gfx, &reading)?;
+        }
+        if reading.date != self.reading.date || wider && date_over_middle(style) {
+            self.tell_date(gfx, &reading, animate)?;
+        }
+        self.reading = reading;
+        if !animate {
+            self.forget_faded()?;
+        }
+        Ok(!self.leaving.is_empty() || !self.turning.is_empty())
+    }
+
+    fn tell_time(&mut self, gfx: &Gfx, reading: &Reading, animate: bool) -> Result<()> {
+        let height = self.spot.height as f32;
+        let room = self.room();
+        let style = self.spot.style;
+        let (places, width) = line_up(style, &reading.time);
+        let (left, _) = self.extent(width);
+        // From the right: at ten o'clock the minutes are still the minutes.
+        let mut before: Vec<Sign> = std::mem::take(&mut self.signs);
+        let mut signs = Vec::with_capacity(places.len());
+        for (place, (sign, start)) in places.into_iter().rev().enumerate() {
+            let x = (left + start * height).round() - room;
+            let piece = Piece {
+                sign,
+                place,
+                minute: reading.minute,
+            };
+            let old = before.pop();
+            signs.push(match old {
+                Some(mut same) if same.piece.looks_like(piece, style) => {
+                    if same.x != x {
+                        for part in [&same.shadow, &same.body] {
+                            slide(gfx, part, Vector3::new(x, self.top(), 0.0), animate)?;
+                        }
+                        same.x = x;
+                    }
+                    same
+                }
+                Some(old) if old.piece.sign == sign => {
+                    // A little more water: nothing to make a show of.
+                    let new = self.draw_sign(gfx, piece, x)?;
+                    for part in [old.shadow, old.body] {
+                        take_out(&part)?;
+                    }
+                    new
+                }
+                old => {
+                    let new = self.draw_sign(gfx, piece, x)?;
+                    if animate {
+                        self.enter(gfx, &new, old)?;
+                    } else if let Some(old) = old {
+                        self.leaving.push((old.shadow, old.body));
+                    }
+                    new
+                }
+            });
+        }
+        for old in before {
+            self.leave(gfx, old, animate)?;
+        }
+        signs.reverse();
+        self.signs = signs;
+        Ok(())
+    }
+
+    /// Of the signs' drawings, in the window.
+    fn top(&self) -> f32 {
+        self.spot.top as f32 - self.room()
+    }
+
+    fn draw_sign(&self, gfx: &Gfx, piece: Piece, x: f32) -> Result<Sign> {
+        let c = &gfx.compositor;
+        let style = self.spot.style;
+        let height = self.spot.height as f32;
+        let mut art = gfx.lock_sign(style, piece, height, self.glass)?;
+        let size = Vector2::new(art.width, art.height);
+        let body = c.CreateContainerVisual()?;
+        body.SetSize(size)?;
+        if let Some(mask) = &art.glass {
+            match gfx.shaped_backdrop(VIBRANCY, mask) {
+                Some(brush) => {
+                    let glass = c.CreateSpriteVisual()?;
+                    glass.SetSize(size)?;
+                    glass.SetBrush(&brush)?;
+                    body.Children()?.InsertAtTop(&glass)?;
+                }
+                None => art = gfx.lock_sign(style, piece, height, false)?,
+            }
+        }
+        let face = picture(gfx, &art.light, size)?;
+        body.Children()?.InsertAtTop(&face)?;
+        let shadow: ContainerVisual = picture(gfx, &art.shadow, size)?.cast()?;
+        for (part, layer) in [(&shadow, &self.shadows), (&body, &self.bodies)] {
+            part.SetOffset(Vector3::new(x, self.top(), 0.0))?;
+            layer.Children()?.InsertAtTop(part)?;
+        }
+        Ok(Sign {
+            piece,
+            x,
+            shadow,
+            body,
+            face,
+            art: art.light,
+        })
+    }
+
+    /// Brings a sign in, in the way of its style, for the one that was there.
+    fn enter(&mut self, gfx: &Gfx, new: &Sign, old: Option<Sign>) -> Result<()> {
+        let digits = old
+            .as_ref()
+            .is_some_and(|old| old.piece.sign.is_ascii_digit() && new.piece.sign.is_ascii_digit());
+        if self.spot.style == LockClockStyle::Flip
+            && digits
+            && let Some(old) = old
+        {
+            return self.turn_over(gfx, new, old);
+        }
+        for part in [&new.shadow, &new.body] {
+            part.SetOpacity(0.0)?;
+            if self.spot.style == LockClockStyle::Neon {
+                flicker(gfx, part)?;
+            } else {
+                fade(gfx, part, 1.0)?;
+            }
+        }
+        if self.spot.style == LockClockStyle::Bricks {
+            for part in [&new.shadow, &new.body] {
+                let to = Vector3::new(new.x, self.top(), 0.0);
+                fall(gfx, part, to, self.spot.height as f32)?;
+            }
+        }
+        match old {
+            Some(old) => self.leave(gfx, old, true),
+            None => Ok(()),
+        }
+    }
+
+    fn leave(&mut self, gfx: &Gfx, old: Sign, animate: bool) -> Result<()> {
+        if animate {
+            fade(gfx, &old.shadow, 0.0)?;
+            fade(gfx, &old.body, 0.0)?;
+        }
+        self.leaving.push((old.shadow, old.body));
+        Ok(())
+    }
+
+    /// The upper half of the old card falls over the lower one, with the
+    /// lower half of the new card on its back.
+    fn turn_over(&mut self, gfx: &Gfx, new: &Sign, old: Sign) -> Result<()> {
+        let c = &gfx.compositor;
+        let size = new.face.Size()?;
+        let half = size.Y / 2.0;
+        let upper: CompositionClip = c.CreateInsetClipWithInsets(0.0, 0.0, 0.0, half)?.cast()?;
+        let lower: CompositionClip = c.CreateInsetClipWithInsets(0.0, half, 0.0, 0.0)?.cast()?;
+        let part = |brush: &CompositionSurfaceBrush, clip: &CompositionClip| -> Result<_> {
+            let part = picture(gfx, brush, size)?;
+            part.SetClip(clip)?;
+            part.SetCenterPoint(Vector3::new(size.X / 2.0, half, 0.0))?;
+            new.body.Children()?.InsertAtTop(&part)?;
+            Ok(part)
+        };
+        new.face.SetClip(&upper)?;
+        let resting = part(&old.art, &lower)?;
+        let falling = part(&old.art, &upper)?;
+        let landing = part(&new.art, &lower)?;
+        landing.SetScale(Vector3::new(1.0, 0.0, 1.0))?;
+        let turn = |part: &SpriteVisual, to: f32, wait: Duration, bend: [Vector2; 2]| {
+            let turn = c.CreateVector3KeyFrameAnimation()?;
+            let easing = c.CreateCubicBezierEasingFunction(bend[0], bend[1])?;
+            turn.InsertKeyFrameWithEasingFunction(1.0, Vector3::new(1.0, to, 1.0), &easing)?;
+            turn.SetDuration(FLIP.into())?;
+            turn.SetDelayTime(wait.into())?;
+            part.StartAnimation(h!("Scale"), &turn)
+        };
+        // Faster and faster down to the middle, and slower from there on.
+        let falls = [Vector2::new(0.55, 0.0), Vector2::new(0.9, 0.55)];
+        let lands = [Vector2::new(0.1, 0.45), Vector2::new(0.45, 1.0)];
+        turn(&falling, 0.0, Duration::ZERO, falls)?;
+        turn(&landing, 1.0, FLIP, lands)?;
+        for part in [&old.shadow, &old.body] {
+            take_out(part)?;
+        }
+        self.turning.push(Turning {
+            body: new.body.clone(),
+            face: new.face.clone(),
+            halves: [resting, falling, landing],
+        });
+        Ok(())
+    }
+
+    /// Where the sun or the moon is. It moves too little in a minute to be
+    /// animated.
+    fn tell_sky(&mut self, gfx: &Gfx, reading: &Reading) -> Result<()> {
+        let height = self.spot.height as f32;
+        let (left, width) = self.extent(line_up(self.spot.style, &reading.time).1);
+        let sky = gfx.lock_sky(self.spot.style, reading.minute, width, height)?;
+        self.skies.Children()?.RemoveAll()?;
+        if let Some(sky) = sky {
+            let sprite = picture(gfx, &sky.brush, Vector2::new(sky.width, sky.height))?;
+            sprite.SetOffset(Vector3::new(
+                left.round() - sky.room,
+                (self.spot.top as f32 - sky.over).round(),
+                0.0,
+            ))?;
+            self.skies.Children()?.InsertAtTop(&sprite)?;
+        }
+        Ok(())
+    }
+
+    fn tell_date(&mut self, gfx: &Gfx, reading: &Reading, animate: bool) -> Result<()> {
+        let height = self.spot.height as f32;
+        let style = self.spot.style;
+        let art = gfx.lock_date(style, &reading.date, height)?;
+        let sprite = picture(gfx, &art.brush, Vector2::new(art.width, art.height))?;
+        let width = art.width - art.room * 2.0;
+        let left = if date_over_middle(style) {
+            let (left, numerals) = self.extent(line_up(style, &reading.time).1);
+            (left + (numerals - width) / 2.0).round()
+        } else {
+            self.start(width)
+        };
+        let baseline = self.spot.top as f32 - height * measures(style).gap;
+        sprite.SetOffset(Vector3::new(
+            left - art.room,
+            (baseline - art.baseline).round(),
+            0.0,
+        ))?;
+        self.dates.Children()?.InsertAtTop(&sprite)?;
+        let new: ContainerVisual = sprite.cast()?;
+        if let Some(old) = self.date.replace(new.clone()) {
+            if animate {
+                fade(gfx, &old, 0.0)?;
+            }
+            self.leaving.push((old.clone(), old));
+        }
+        if animate {
+            new.SetOpacity(0.0)?;
+            fade(gfx, &new, 1.0)?;
+        }
+        Ok(())
+    }
+
+    /// Lets go of what has faded out, and of the halves of the cards that
+    /// have turned over.
+    pub fn forget_faded(&mut self) -> Result<()> {
+        for (shadow, body) in self.leaving.drain(..) {
+            for part in [shadow, body] {
+                take_out(&part)?;
+            }
+        }
+        for card in self.turning.drain(..) {
+            card.face.SetClip(None::<&CompositionClip>)?;
+            for half in card.halves {
+                card.body.Children()?.Remove(&half)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The wallpaper changed: the glass takes a new sample of it.
+    pub fn refresh_backdrops(&self, gfx: &Gfx) -> Result<()> {
+        gfx.refresh_backdrops(&self.root)?;
+        Ok(())
+    }
+}
+
+impl Drop for LockClock {
+    fn drop(&mut self) {
+        destroy(self.window);
+    }
+}
+
+fn picture(gfx: &Gfx, brush: &CompositionSurfaceBrush, size: Vector2) -> Result<SpriteVisual> {
+    let sprite = gfx.compositor.CreateSpriteVisual()?;
+    sprite.SetSize(size)?;
+    sprite.SetBrush(brush)?;
+    Ok(sprite)
+}
+
+fn take_out(part: &ContainerVisual) -> Result<()> {
+    if let Ok(parent) = part.Parent() {
+        parent.Children()?.Remove(part)?;
+    }
+    Ok(())
+}
+
+/// As a tube of light comes on: not at the first try.
+fn flicker(gfx: &Gfx, visual: &ContainerVisual) -> Result<()> {
+    let flicker = gfx.compositor.CreateScalarKeyFrameAnimation()?;
+    for (at, light) in [
+        (0.0, 0.0),
+        (0.10, 0.85),
+        (0.18, 0.10),
+        (0.34, 0.15),
+        (0.40, 0.95),
+        (0.50, 0.35),
+        (0.62, 1.0),
+        (1.0, 1.0),
+    ] {
+        flicker.InsertKeyFrame(at, light)?;
+    }
+    flicker.SetDuration(FLICKER.into())?;
+    visual.StartAnimation(h!("Opacity"), &flicker)?;
+    Ok(())
+}
+
+/// Down to `to` from a little over it, with a small bounce.
+fn fall(gfx: &Gfx, visual: &ContainerVisual, to: Vector3, height: f32) -> Result<()> {
+    let c = &gfx.compositor;
+    let falls =
+        c.CreateCubicBezierEasingFunction(Vector2::new(0.5, 0.0), Vector2::new(0.9, 0.6))?;
+    let bounces =
+        c.CreateCubicBezierEasingFunction(Vector2::new(0.2, 0.7), Vector2::new(0.6, 1.0))?;
+    let over = |part: f32| Vector3::new(to.X, to.Y - height * part, to.Z);
+    let fall = c.CreateVector3KeyFrameAnimation()?;
+    fall.InsertKeyFrame(0.0, over(0.30))?;
+    fall.InsertKeyFrameWithEasingFunction(0.55, to, &falls)?;
+    fall.InsertKeyFrameWithEasingFunction(0.75, over(0.028), &bounces)?;
+    fall.InsertKeyFrameWithEasingFunction(1.0, to, &falls)?;
+    fall.SetDuration(DROP.into())?;
+    visual.StartAnimation(h!("Offset"), &fall)?;
+    Ok(())
+}
+
+fn slide(gfx: &Gfx, visual: &ContainerVisual, to: Vector3, animate: bool) -> Result<()> {
+    if !animate {
+        visual.StopAnimation(h!("Offset"))?;
+        visual.SetOffset(to)?;
+        return Ok(());
+    }
+    let slide = gfx.compositor.CreateVector3KeyFrameAnimation()?;
+    slide.InsertKeyFrameWithEasingFunction(1.0, to, &settling(gfx)?)?;
+    slide.SetDuration(crate::clock::FADE.into())?;
+    visual.StartAnimation(h!("Offset"), &slide)?;
+    Ok(())
+}

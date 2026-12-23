@@ -551,6 +551,9 @@ impl App {
         if matches!(&target, MenuTarget::Weather) {
             return self.weather_command(command);
         }
+        if matches!(&target, MenuTarget::Clock) {
+            return self.clock_command(command);
+        }
         if let MenuTarget::Preview { hwnd, at } = target {
             // Resolve against the current tracker snapshot: the window may
             // have closed while the menu was open.

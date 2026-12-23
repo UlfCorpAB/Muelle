@@ -524,6 +524,11 @@ export function App() {
                   />
                 </SubRow>
               </Card>
+              <Card>
+                <Row icon={<SettingIcon name="clock" />} label={t.desktopClock} hint={t.desktopClockHint}>
+                  <Toggle label={t.desktopClock} checked={config.desktopClock ?? true} onChange={(desktopClock) => update({ desktopClock })} />
+                </Row>
+              </Card>
               <WallpaperGallery texts={t} onApplied={(image) => {
                 wallpaperRevision.current += 1;
                 setWallpaper(image);

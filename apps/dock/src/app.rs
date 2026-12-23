@@ -16,7 +16,9 @@
 
 mod activation;
 mod assets;
+mod clock;
 mod companion;
+pub(crate) use clock::signal as clock_signal;
 pub(crate) use companion::companion_poke;
 mod displays;
 mod drag;
@@ -540,6 +542,7 @@ impl PreviewOrder {
 
 enum MenuTarget {
     Weather,
+    Clock,
     Entry {
         id: String,
         role: Role,
@@ -874,6 +877,7 @@ pub(crate) struct App {
     mascot: Option<mascot::Mascot>,
     companion: companion::State,
     weather: weather::State,
+    clock: clock::State,
     /// Charging and energy saver at the last power change.
     power_seen: Option<(Option<bool>, bool)>,
     /// When the charger act last played.

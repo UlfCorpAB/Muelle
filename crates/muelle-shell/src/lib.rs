@@ -5,6 +5,7 @@ pub mod audio_outputs;
 pub mod autostart;
 pub mod browser_profiles;
 pub mod custom_icons;
+pub mod desktop_layer;
 pub mod dock_link;
 pub mod end_task;
 pub mod files;

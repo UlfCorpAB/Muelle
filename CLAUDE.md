@@ -339,6 +339,26 @@ cd apps\settings; pnpm test; pnpm build
       from following the dock's ends: Windows moves a window a frame before it shows what
       changed inside, so the dock jumped sideways for a frame when the drawer had shut.
 
+22. **Clock widget on the desktop** (approved 2026-12-23, as a widget): a round-cornered analogue
+    clock above the wallpaper and icons and below every app. `apps/dock/src/clock.rs` (windows,
+    fades, hands), `clock/placement.rs` (grid and corners), `gfx/clock.rs` (artwork),
+    `app/clock.rs` (life cycle, drag, menu); angles in `crates/muelle-core/src/clock.rs`.
+    - Two windows: a click-through one over every display draws (the clock moves inside it, in
+      step with the compositor), and an invisible one of the card's shape takes the mouse.
+    - `crates/muelle-shell/src/desktop_layer.rs`: `Keeper`, on a thread of its own, puts them right
+      above the window with the desktop's icons (`WorkerW` or `Progman`, looked up every time)
+      whenever the order changes. Win+D raises that window over everything, so the clock is away
+      for 0.3-0.5 s. Owned by `Progman` it stays buried; owned by the icon window it would tie the
+      dock's input to Explorer's (`spikes/src/bin/spike_desktop_layer.rs`).
+    - The hands turn on the compositor (no measurable CPU). `Pace`: `Sweep`; `Minutes` without the
+      second hand in energy saver, full screen or with animations off; `Rest` while covered.
+    - Quiet (grey glass) while an app is in use. Click: Windows' Clock app, or Date & time settings
+      without it. Sizes only in its right-click menu.
+    - Config: `desktopClock` (on), `desktopClockSize`, `desktopClockPlace` (the dock's own). Muelle
+      0.1.28-ulf.18 and older drop them when they save.
+    - Never tried: Explorer restart, wallpaper or display changes, full screen, energy saver,
+      Windows 10.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

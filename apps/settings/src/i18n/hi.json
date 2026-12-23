@@ -209,6 +209,8 @@
   "dockHidingVisibleHint": "डॉक दिखता रहता है।",
   "dockHidingAutomaticHint": "पॉइंटर इसके किनारे पर रोकने पर दिखता है।",
   "dockHidingIntelligentHint": "सक्रिय विंडो के ढकने पर छिपता है।",
+  "desktopClock": "डेस्कटॉप पर घड़ी",
+  "desktopClockHint": "यह आपकी विंडो के पीछे रहती है। इसे कहीं भी खींचें, और इसे छोटा या बड़ा करने के लिए इस पर राइट-क्लिक करें।",
   "wallpaperGalleryTitle": "वॉलपेपर",
   "wallpaperApplyLabel": "{name} को वॉलपेपर बनाएँ",
   "wallpaperApplying": "वॉलपेपर तैयार हो रहा है…",

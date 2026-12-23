@@ -46,6 +46,8 @@ export interface Config {
   showMinimized: boolean;
   showOtherWorkspaces: boolean;
   jumpLists: boolean;
+  /** An analogue clock on the desktop, behind the windows. */
+  desktopClock?: boolean;
   menuBar: boolean;
   menuBarAutoHide: boolean;
   menuBarSmartHide?: boolean;

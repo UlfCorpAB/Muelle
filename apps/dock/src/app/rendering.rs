@@ -187,7 +187,7 @@ impl App {
         if let Some(popup) = &self.weather.popup {
             popup.refresh_backdrops(&self.gfx)?;
         }
-        Ok(())
+        self.refresh_clock_backdrop()
     }
 
     /// Recalculates sizes, positions, and scene for the current state. Does

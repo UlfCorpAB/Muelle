@@ -2,6 +2,7 @@
 
 pub mod attention;
 pub mod bounce;
+pub mod clock;
 pub mod frame;
 pub mod genie;
 pub mod layout;

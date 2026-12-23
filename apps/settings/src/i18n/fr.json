@@ -209,6 +209,8 @@
   "dockHidingVisibleHint": "Le Dock reste visible.",
   "dockHidingAutomaticHint": "Apparaît quand le pointeur reste sur son bord.",
   "dockHidingIntelligentHint": "Se masque si la fenêtre active le recouvre.",
+  "desktopClock": "Horloge sur le bureau",
+  "desktopClockHint": "Elle reste derrière vos fenêtres. Faites-la glisser où vous voulez, et cliquez dessus avec le bouton droit pour changer sa taille.",
   "wallpaperGalleryTitle": "Fonds d’écran",
   "wallpaperApplyLabel": "Utiliser {name} comme fond",
   "wallpaperApplying": "Préparation du fond…",

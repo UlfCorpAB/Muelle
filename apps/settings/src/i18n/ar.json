@@ -209,6 +209,8 @@
   "dockHidingVisibleHint": "يبقى Dock ظاهرًا.",
   "dockHidingAutomaticHint": "يظهر عند إبقاء المؤشر عند حافته.",
   "dockHidingIntelligentHint": "يختفي إذا غطّته النافذة النشطة.",
+  "desktopClock": "ساعة على سطح المكتب",
+  "desktopClockHint": "تبقى خلف نوافذك. اسحبها إلى أي مكان، وانقر عليها بزر الفأرة الأيمن لتغيير حجمها.",
   "wallpaperGalleryTitle": "خلفيات الشاشة",
   "wallpaperApplyLabel": "استخدام {name} كخلفية",
   "wallpaperApplying": "جارٍ تجهيز الخلفية…",

@@ -116,6 +116,9 @@ pub(super) fn save_dock_config(
         saved.recent = roster.recent().to_vec();
         saved.taskbar_pins.clone_from(&config.taskbar_pins);
         saved.custom_icons.clone_from(&config.custom_icons);
+        saved
+            .desktop_clock_place
+            .clone_from(&config.desktop_clock_place);
         if toggle_hide {
             saved.auto_hide = !saved.hides_automatically();
             saved.smart_hide = false;
@@ -160,14 +163,16 @@ impl App {
         let Ok(Some(saved)) = muelle_config::load(&muelle_config::default_path()) else {
             return Ok(());
         };
-        // Pinned and recent apps, and the icons chosen for apps, belong to
-        // the dock; the settings app only changes the rest.
+        // Pinned and recent apps, the icons chosen for apps and the desktop
+        // clock's place belong to the dock; the settings app only changes the
+        // rest.
         let config = Config {
             pinned: self.config.pinned.clone(),
             groups: self.config.groups.clone(),
             recent: self.config.recent.clone(),
             taskbar_pins: self.config.taskbar_pins.clone(),
             custom_icons: self.config.custom_icons.clone(),
+            desktop_clock_place: self.config.desktop_clock_place.clone(),
             ..saved
         };
         if config == self.config {
@@ -218,6 +223,7 @@ impl App {
         }
         self.sync_thumbnails();
         self.apply_menu_bar_setting();
+        self.sync_clock();
         self.update_menu_bar_app()?;
         self.calm_windows();
         self.refresh()?;
@@ -473,6 +479,32 @@ mod dock_preferences_tests {
             );
             std::fs::remove_file(path)?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_dropped_clock_should_save_its_place_and_nothing_settings_chose() -> Result<()> {
+        use muelle_config::{ClockPlace, ClockSize};
+        let path =
+            std::env::temp_dir().join(format!("muelle-clock-place-{}.json", std::process::id()));
+        // Chosen in Settings since the dock last read the file.
+        let chosen = Config {
+            desktop_clock_size: ClockSize::Large,
+            ..Config::default()
+        };
+        muelle_config::save(&path, &chosen)?;
+        let place = Some(ClockPlace {
+            display: Some("monitor-b".into()),
+            ..ClockPlace::default()
+        });
+        let dock = Config {
+            desktop_clock_place: place.clone(),
+            ..Config::default()
+        };
+        let saved = save_dock_config(&path, &Roster::default(), &dock, false)?;
+        std::fs::remove_file(path)?;
+        assert_eq!(saved.desktop_clock_place, place);
+        assert_eq!(saved.desktop_clock_size, ClockSize::Large);
         Ok(())
     }
 

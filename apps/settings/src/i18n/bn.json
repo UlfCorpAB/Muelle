@@ -209,6 +209,8 @@
   "dockHidingVisibleHint": "ডক দৃশ্যমান থাকে।",
   "dockHidingAutomaticHint": "কিনারায় পয়েন্টার রাখলে দেখা যায়।",
   "dockHidingIntelligentHint": "সক্রিয় উইন্ডো ঢেকে দিলে লুকায়।",
+  "desktopClock": "ডেস্কটপে ঘড়ি",
+  "desktopClockHint": "এটি আপনার উইন্ডোগুলোর পেছনে থাকে। যেকোনো জায়গায় টেনে নিন, আর ছোট বা বড় করতে এতে রাইট-ক্লিক করুন।",
   "wallpaperGalleryTitle": "ওয়ালপেপার",
   "wallpaperApplyLabel": "{name} ওয়ালপেপার হিসেবে ব্যবহার করুন",
   "wallpaperApplying": "ওয়ালপেপার প্রস্তুত হচ্ছে…",

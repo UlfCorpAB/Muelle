@@ -202,6 +202,20 @@ test("each section renders only its own controls, in every language and visibili
   }
 });
 
+test("the desktop clock is on unless switched off, in Appearance alone", async () => {
+  const clock = (view, language) => [...elements(view.body())]
+    .filter((node) => "checked" in node.props && node.props.label === texts[language].desktopClock);
+  for (const language of Object.keys(texts)) for (const saved of [undefined, true, false]) {
+    for (const section of ["dock", "windows", "menubar", "system"]) {
+      assert.equal(clock(fixture(section, { language, desktopClock: saved }), language).length, 0);
+    }
+    const view = fixture("appearance", { language, desktopClock: saved });
+    const [toggle, ...others] = clock(view, language);
+    assert.equal(others.length, 0);
+    assert.equal(toggle.props.checked, saved ?? true, "a config from before the clock means on");
+  }
+});
+
 const wallpaperButtons = (view) => [...elements(view.body())].filter((node) => node.type === "button" && "data-wallpaper-id" in node.props);
 
 test("the gallery bundles only offline previews and appears only inside Appearance", () => {

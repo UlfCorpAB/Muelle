@@ -196,6 +196,13 @@ pub struct Config {
     /// picture Muelle keeps in `%LOCALAPPDATA%\Muelle\custom-icons`. The
     /// dock owns it, so updating or reinstalling the app does not undo it.
     pub custom_icons: BTreeMap<String, String>,
+    /// An analogue clock on the desktop, like a macOS widget: above the
+    /// wallpaper and its icons, below every window.
+    pub desktop_clock: bool,
+    pub desktop_clock_size: ClockSize,
+    /// Where the user left the clock; `None` is the top right corner of the
+    /// primary display. The dock owns it, like `custom_icons`.
+    pub desktop_clock_place: Option<ClockPlace>,
     // Retired switches, whose saved values are ignored: the attention
     // indicator follows Windows' own "Show badges on taskbar apps"; icons
     // always bounce for attention; window previews always have a close
@@ -252,6 +259,67 @@ pub enum GenieSpeed {
     #[default]
     #[serde(other)]
     Fast,
+}
+
+/// How big the desktop clock is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClockSize {
+    Small,
+    Large,
+    /// Also what an unknown value from a newer version reads as (serde needs
+    /// the fallback variant last).
+    #[default]
+    #[serde(other)]
+    Medium,
+}
+
+impl ClockSize {
+    /// Side of the clock, in logical pixels.
+    #[must_use]
+    pub const fn side(self) -> u32 {
+        match self {
+            Self::Small => 120,
+            Self::Medium => 160,
+            Self::Large => 240,
+        }
+    }
+}
+
+/// Where the desktop clock is: on which display, and how far from the edges
+/// of its work area that are nearest. So it keeps its corner when the
+/// resolution, the scale or the clock's own size changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct ClockPlace {
+    /// Display interface identity, as `Config::dock_monitor`; the primary
+    /// display while it is missing or not connected.
+    pub display: Option<String>,
+    pub x: ClockGap,
+    pub y: ClockGap,
+}
+
+/// A distance along one axis, in logical pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(rename_all = "camelCase")]
+pub struct ClockGap {
+    pub from: ClockEdge,
+    /// Not used when centred.
+    pub gap: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClockEdge {
+    /// The right or bottom edge.
+    End,
+    Center,
+    /// The left or top edge.
+    #[default]
+    #[serde(other)]
+    Start,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,6 +480,12 @@ pub const DOCK_EDGE_GAP_RANGE: (u32, u32) = (0, 32);
 pub const DEFAULT_DOCK_CORNER_RADIUS: u32 = 60;
 pub const MAX_DOCK_CORNER_RADIUS: u32 = 100;
 pub const MAX_MAGNIFIED_SIZE: u32 = 160;
+/// Wider than any display, so only a broken file is changed.
+const MAX_CLOCK_GAP: u32 = 20_000;
+
+fn valid_display(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -545,9 +619,13 @@ impl Config {
         self.dock_edge_gap = self
             .dock_edge_gap
             .clamp(DOCK_EDGE_GAP_RANGE.0, DOCK_EDGE_GAP_RANGE.1);
-        self.dock_monitor = self.dock_monitor.filter(|id| {
-            !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control)
-        });
+        self.dock_monitor = self.dock_monitor.filter(|id| valid_display(id));
+        if let Some(place) = &mut self.desktop_clock_place {
+            place.display = place.display.take().filter(|id| valid_display(id));
+            for gap in [&mut place.x.gap, &mut place.y.gap] {
+                *gap = (*gap).min(MAX_CLOCK_GAP);
+            }
+        }
         self.magnified_size = self
             .magnified_size
             .clamp(self.icon_size, MAX_MAGNIFIED_SIZE);
@@ -672,6 +750,9 @@ impl Default for Config {
             menu_bar_appearance: None,
             shortcuts_folder: None,
             custom_icons: BTreeMap::new(),
+            desktop_clock: true,
+            desktop_clock_size: ClockSize::Medium,
+            desktop_clock_place: None,
         }
     }
 }
@@ -744,7 +825,13 @@ pub fn update_preferences(
                 if fields.contains_key(&key)
                     && !matches!(
                         key.as_str(),
-                        "version" | "pinned" | "groups" | "recent" | "taskbarPins" | "customIcons"
+                        "version"
+                            | "pinned"
+                            | "groups"
+                            | "recent"
+                            | "taskbarPins"
+                            | "customIcons"
+                            | "desktopClockPlace"
                     )
                 {
                     fields.insert(key, value);
@@ -980,6 +1067,79 @@ mod tests {
         let enabled: Config = serde_json::from_str(r#"{"smartHide":true,"autoHide":false}"#)?;
         let restored: Config = serde_json::from_str(&serde_json::to_string(&enabled)?)?;
         assert!(restored.smart_hide && restored.hides_automatically());
+        Ok(())
+    }
+
+    #[test]
+    fn a_config_from_before_the_desktop_clock_should_show_it_in_its_corner()
+    -> Result<(), serde_json::Error> {
+        let older: Config = serde_json::from_str(r#"{"iconSize":64}"#)?;
+        assert!(older.desktop_clock);
+        assert_eq!(older.desktop_clock_size, ClockSize::Medium);
+        assert_eq!(older.desktop_clock_place, None);
+        let newer: Config =
+            serde_json::from_str(r#"{"desktopClock":false,"desktopClockSize":"huge"}"#)?;
+        assert!(!newer.desktop_clock);
+        assert_eq!(newer.desktop_clock_size, ClockSize::Medium);
+        Ok(())
+    }
+
+    #[test]
+    fn a_place_for_the_desktop_clock_should_survive_saving_and_mend_what_is_broken()
+    -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(
+            r#"{"desktopClockSize":"large","desktopClockPlace":
+                {"display":"monitor-b","x":{"from":"end","gap":60},"y":{"from":"center"}}}"#,
+        )?;
+        let place = ClockPlace {
+            display: Some("monitor-b".into()),
+            x: ClockGap {
+                from: ClockEdge::End,
+                gap: 60,
+            },
+            y: ClockGap {
+                from: ClockEdge::Center,
+                gap: 0,
+            },
+        };
+        assert_eq!(config.desktop_clock_place.as_ref(), Some(&place));
+        let restored: Config = serde_json::from_str(&serde_json::to_string(&config)?)?;
+        assert_eq!(restored.sanitized(), config.sanitized());
+
+        let broken: Config = serde_json::from_str(
+            r#"{"desktopClockPlace":
+                {"display":"  ","x":{"from":"middle","gap":4000000000}}}"#,
+        )?;
+        let mended = broken.sanitized().desktop_clock_place.unwrap_or_default();
+        assert_eq!(mended.display, None);
+        assert_eq!((mended.x.from, mended.x.gap), (ClockEdge::Start, 20_000));
+        assert_eq!(mended.y, ClockGap::default());
+        Ok(())
+    }
+
+    #[test]
+    fn settings_should_switch_the_desktop_clock_but_never_move_it() -> Result<(), ConfigError> {
+        let path = scratch("clock-place");
+        let place = ClockPlace {
+            display: Some("monitor-b".into()),
+            ..ClockPlace::default()
+        };
+        save(
+            &path,
+            &Config {
+                desktop_clock_place: Some(place.clone()),
+                ..Config::default()
+            },
+        )?;
+        let patch = serde_json::Map::from_iter([
+            ("desktopClock".to_owned(), serde_json::json!(false)),
+            ("desktopClockSize".to_owned(), serde_json::json!("small")),
+            ("desktopClockPlace".to_owned(), serde_json::Value::Null),
+        ]);
+        let saved = update_preferences(&path, patch)?;
+        assert!(!saved.desktop_clock);
+        assert_eq!(saved.desktop_clock_size, ClockSize::Small);
+        assert_eq!(saved.desktop_clock_place, Some(place));
         Ok(())
     }
 

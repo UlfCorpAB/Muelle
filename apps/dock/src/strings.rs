@@ -67,6 +67,11 @@ pub struct Strings {
     /// In the dock's menu, instead of the Show Desktop button's drawer when
     /// no app is open on another display.
     pub nothing_elsewhere: &'static str,
+    /// In the desktop clock's menu: its sizes, and taking it away.
+    pub clock_small: &'static str,
+    pub clock_medium: &'static str,
+    pub clock_large: &'static str,
+    pub clock_remove: &'static str,
     /// The icon dialog's file types: pictures and icon files, and every file.
     pub icon_pictures: &'static str,
     pub all_files: &'static str,

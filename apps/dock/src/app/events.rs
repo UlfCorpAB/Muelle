@@ -698,7 +698,7 @@ pub(super) unsafe extern "system" fn wndproc(
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe { SetTimer(Some(hwnd), BIN_TIMER, BIN_DELAY_MS, None) };
         }
-        WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA => {}
+        WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA => super::clock::work_area_changed(),
         WM_SETTINGCHANGE if w.0 == SPI_SETDESKWALLPAPER.0 as usize => {
             // FindWindow can return either dock HWND. Both must accept Settings'
             // notification; broadcast duplicates share one queued brush update.
@@ -813,6 +813,29 @@ pub(super) unsafe extern "system" fn wndproc(
         WM_TIMER if w.0 == super::weather::TIMER => {
             with_app("actualización del clima", App::weather_tick)
         }
+        super::clock::TOUCHED => with_app_then("reloj del escritorio", |app| {
+            app.clock_touched(w.0, crate::clock::point(l))
+        }),
+        super::clock::REORDERED => with_app("orden de las ventanas", |app| {
+            app.clock_surroundings_changed();
+            Ok(())
+        }),
+        WM_TIMER if w.0 == super::clock::CHECK_TIMER => {
+            with_app("alrededor del reloj", App::check_clock);
+        }
+        WM_TIMER if w.0 == super::clock::HANDS_TIMER => {
+            with_app("hora del reloj", App::move_hands);
+        }
+        WM_TIMER if w.0 == super::clock::PLACE_TIMER => {
+            // SAFETY: `hwnd` is this live window on its owning UI thread.
+            unsafe {
+                let _ = KillTimer(Some(hwnd), w.0);
+            }
+            with_app("sitio del reloj", |app| {
+                app.sync_clock();
+                Ok(())
+            });
+        }
         WM_TIMER if w.0 == super::COMPANION_TIMER => {
             with_app("mascota en reposo", App::companion_tick)
         }
@@ -830,7 +853,7 @@ pub(super) unsafe extern "system" fn wndproc(
             with_app("pausar mascota", |app| {
                 app.companion_locked(true);
                 app.weather_locked(true);
-                Ok(())
+                app.clock_locked(true)
             });
         }
         WM_WTSSESSION_CHANGE if w.0 == WTS_SESSION_UNLOCK as usize => {
@@ -839,7 +862,7 @@ pub(super) unsafe extern "system" fn wndproc(
                 app.weather_locked(false);
                 app.weather_resumed()?;
                 app.arm_welcome();
-                Ok(())
+                app.clock_locked(false)
             });
         }
         edge_watch::CHANGED => with_app("borde de pantalla", App::edge_changed),
@@ -886,6 +909,7 @@ pub(super) unsafe extern "system" fn wndproc(
                     } else {
                         app.refresh()?;
                     }
+                    app.sync_clock();
                     app.update_fullscreen()?;
                     app.power_moment();
                     Ok(())
@@ -902,7 +926,11 @@ pub(super) unsafe extern "system" fn wndproc(
         TASKBAR_TAKEN => with_app("reserva de espacio", |app| {
             app.taskbar_taken(w.0 != 0, l.0 != 0)
         }),
-        0x001E => with_app("horario del clima", App::weather_resumed), // WM_TIMECHANGE
+        // WM_TIMECHANGE
+        0x001E => with_app("cambio de hora", |app| {
+            app.weather_resumed()?;
+            app.move_hands()
+        }),
         WM_POWERBROADCAST if w.0 == 4 => {
             // PBT_APMSUSPEND
             with_app("suspender clima", |app| {
@@ -920,7 +948,7 @@ pub(super) unsafe extern "system" fn wndproc(
                 app.sync_companion();
                 app.moments.rested();
                 app.arm_welcome();
-                Ok(())
+                app.move_hands()
             });
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe { SetTimer(Some(hwnd), TASKBAR_TIMER, TASKBAR_DELAY_MS, None) };
@@ -949,6 +977,7 @@ pub(super) unsafe extern "system" fn wndproc(
             crate::overlays::reclaim();
             with_app("Explorer reiniciado", |app| {
                 app.taskbar_attempts = 0;
+                app.settle_clock();
                 Ok(())
             });
             // SAFETY: `hwnd` is this live window on its owning UI thread.

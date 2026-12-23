@@ -861,6 +861,16 @@ pub fn task_switcher_state() -> Option<bool> {
     }
 }
 
+/// Whether a window has a place on the screen, though others may cover it:
+/// not minimized, closed or on another virtual desktop.
+#[must_use]
+pub fn is_on_screen(hwnd: isize) -> bool {
+    let window = HWND(hwnd as *mut _);
+    // SAFETY: Read-only queries; a window that is gone reads as hidden.
+    let open = unsafe { IsWindowVisible(window).as_bool() && !IsIconic(window).as_bool() };
+    open && !is_cloaked(window)
+}
+
 /// Hidden by the system although "visible": on another virtual desktop, or
 /// a suspended Store app.
 pub(crate) fn is_cloaked(hwnd: HWND) -> bool {

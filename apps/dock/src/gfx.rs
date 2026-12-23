@@ -3,6 +3,8 @@
 
 #[path = "gfx/backdrop.rs"]
 mod backdrop;
+#[path = "gfx/clock.rs"]
+pub mod clock;
 #[path = "gfx/vibrancy.rs"]
 mod vibrancy;
 #[path = "gfx/weather.rs"]

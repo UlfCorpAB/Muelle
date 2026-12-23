@@ -627,6 +627,24 @@ fn paint_light(dc: &ID2D1DeviceContext, sign: &Sign, glass: bool) -> Result<()> 
     Ok(())
 }
 
+/// For tests that draw.
+#[cfg(test)]
+pub fn private_gfx() -> Result<(windows::System::DispatcherQueueController, Gfx)> {
+    use windows::Win32::System::WinRT::{
+        CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
+        DispatcherQueueOptions,
+    };
+    // SAFETY: A private dispatcher on this test thread.
+    let queue = unsafe {
+        CreateDispatcherQueueController(DispatcherQueueOptions {
+            dwSize: size_of::<DispatcherQueueOptions>() as u32,
+            threadType: DQTYPE_THREAD_CURRENT,
+            apartmentType: DQTAT_COM_STA,
+        })?
+    };
+    Ok((queue, Gfx::new()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -827,22 +845,6 @@ mod tests {
                 Ok(pixels)
             }
         }
-    }
-
-    fn private_gfx() -> Result<(windows::System::DispatcherQueueController, Gfx)> {
-        use windows::Win32::System::WinRT::{
-            CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
-            DispatcherQueueOptions,
-        };
-        // SAFETY: A private dispatcher on this test thread.
-        let queue = unsafe {
-            CreateDispatcherQueueController(DispatcherQueueOptions {
-                dwSize: size_of::<DispatcherQueueOptions>() as u32,
-                threadType: DQTYPE_THREAD_CURRENT,
-                apartmentType: DQTAT_COM_STA,
-            })?
-        };
-        Ok((queue, Gfx::new()?))
     }
 
     fn style_named(name: &str) -> Result<LockClockStyle> {

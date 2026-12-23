@@ -378,7 +378,9 @@ cd apps\settings; pnpm test; pnpm build
       its `Measures`, `paint_under`/`paint_over`/`date_ink`, then `scripts/Export-ClockStyles.ps1`
       (the dock's code draws the pictures of the gallery in Settings: run it after any change of
       looks), `LOCK_CLOCKS` in `visuals.tsx`, the gallery in `App.tsx`, and names in eight languages.
-    - To look at one over a picture: the ignored test `preview_lock_clock`.
+    - To look at one over a picture: the ignored test `preview_lock_clock`. To see a digit change:
+      `native_lock_clock_changes_in_every_style` does it in a real window past the edge of the
+      displays, and writes the frames (BGRA) to `MUELLE_LOCK_FRAMES`.
     - Config: `lockClock` (on), `lockClockStyle` (`glass`), `lockClockPlacement` (`center`),
       `lockClockSize` (`medium`).
     - Never tried: Explorer restart, wallpaper or display changes, full screen, energy saver,

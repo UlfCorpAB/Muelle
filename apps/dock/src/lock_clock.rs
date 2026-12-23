@@ -1,7 +1,7 @@
 //! The lock-screen clock: the date and the time in large numerals that stay
-//! in their place on the desktop, in one of several styles. This is its window and what moves in it;
-//! the artwork is in `crate::gfx::lock_clock`, and its life in the dock in
-//! `crate::app::lock_clock`.
+//! in their place on the desktop, in one of several styles. This is its
+//! window and what moves in it; the artwork is in `crate::gfx::lock_clock`,
+//! and its life in the dock in `crate::app::lock_clock`.
 //!
 //! The window lets every click through to the desktop. It is as wide as the
 //! widest time, so that it never moves while the time changes: Windows moves
@@ -574,4 +574,155 @@ fn slide(gfx: &Gfx, visual: &ContainerVisual, to: Vector3, animate: bool) -> Res
     slide.SetDuration(crate::clock::FADE.into())?;
     visual.StartAnimation(h!("Offset"), &slide)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gfx::lock_clock::private_gfx;
+    use muelle_config::{ClockSize, LockClockPlacement};
+    use std::time::Instant;
+    use windows::Win32::{
+        Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
+            DIB_RGB_COLORS, DeleteDC, DeleteObject, HDC, SelectObject,
+        },
+        UI::WindowsAndMessaging::{
+            DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, ShowWindow,
+        },
+    };
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn PrintWindow(window: HWND, to: HDC, flags: u32) -> i32;
+    }
+
+    /// Lets the compositor work for a while.
+    fn pump(wait: Duration) {
+        let until = Instant::now() + wait;
+        while Instant::now() < until {
+            // SAFETY: The messages of this test's own thread.
+            unsafe {
+                let mut message = MSG::default();
+                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&message);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The pixels (BGRA) of a window, wherever it is.
+    fn picture_of(window: HWND, width: i32, height: i32) -> Result<Vec<u8>> {
+        const PW_RENDERFULLCONTENT: u32 = 2;
+        let size = (width * height * 4) as usize;
+        // SAFETY: A bitmap of our own, read before it is deleted.
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let mut bits = std::ptr::null_mut();
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+            let old = SelectObject(dc, bitmap.into());
+            let drawn = PrintWindow(window, dc, PW_RENDERFULLCONTENT) != 0;
+            let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), size).to_vec();
+            SelectObject(dc, old);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+            anyhow::ensure!(drawn, "the window could not be read");
+            Ok(pixels)
+        }
+    }
+
+    /// Changes a digit in every style, in a real window past the edge of the
+    /// displays. `MUELLE_LOCK_FRAMES`: a folder for what it looked like.
+    #[test]
+    #[ignore = "shows a window past the edge of the displays"]
+    fn native_lock_clock_changes_in_every_style() -> Result<()> {
+        let folder = std::env::var_os("MUELLE_LOCK_FRAMES").map(std::path::PathBuf::from);
+        let (_queue, gfx) = private_gfx()?;
+        let monitor = muelle_shell::system::Monitor {
+            screen: RECT {
+                left: 20_000,
+                top: 0,
+                right: 21_920,
+                bottom: 1080,
+            },
+            work_left: 20_000,
+            work_top: 34,
+            work_right: 21_920,
+            work_bottom: 1010,
+            scale: 1.0,
+        };
+        let spot = |style| {
+            placement::spot(
+                style,
+                LockClockPlacement::Center,
+                ClockSize::Medium,
+                &monitor,
+            )
+        };
+        let reading = |time: &str, minute| Reading {
+            time: time.into(),
+            date: "Thu Apr 23".into(),
+            minute,
+        };
+        let mut clock = LockClock::new(&gfx, spot(LockClockStyle::Glass), true)?;
+        // SAFETY: Our own window.
+        unsafe {
+            let _ = ShowWindow(clock.window, SW_SHOWNOACTIVATE);
+        }
+        for (name, style) in [
+            ("glass", LockClockStyle::Glass),
+            ("neon", LockClockStyle::Neon),
+            ("flip", LockClockStyle::Flip),
+            ("stars", LockClockStyle::Stars),
+            ("tide", LockClockStyle::Tide),
+            ("horizon", LockClockStyle::Horizon),
+            ("bricks", LockClockStyle::Bricks),
+        ] {
+            let spot = spot(style);
+            let (width, height) = (
+                spot.window.right - spot.window.left,
+                spot.window.bottom - spot.window.top,
+            );
+            clock.arrange(&gfx, spot, true, false)?;
+            clock.tell(&gfx, reading("12:21", 741), false)?;
+            assert_eq!(clock.signs.len(), 5, "{name}");
+            pump(Duration::from_millis(250));
+            let keep = |clock: &LockClock, frame: &str| -> Result<Vec<u8>> {
+                let pixels = picture_of(clock.window, width, height)?;
+                if let Some(folder) = &folder {
+                    let file = format!("{name}_{frame}_{width}x{height}.bgra");
+                    std::fs::write(folder.join(file), &pixels)?;
+                }
+                Ok(pixels)
+            };
+            let before = keep(&clock, "before")?;
+            assert!(clock.tell(&gfx, reading("12:22", 742), true)?, "{name}");
+            let started = Instant::now();
+            for frame in 1..=10 {
+                pump((started + Duration::from_millis(frame * 50)).duration_since(Instant::now()));
+                keep(&clock, &format!("{:03}", frame * 50))?;
+            }
+            pump(Duration::from_millis(100));
+            clock.forget_faded()?;
+            pump(Duration::from_millis(100));
+            let after = keep(&clock, "after")?;
+            assert!(clock.leaving.is_empty() && clock.turning.is_empty());
+            assert_ne!(before, after, "{name}: the new time should show");
+            assert!(before.iter().any(|&byte| byte != 0), "{name}: blank");
+        }
+        Ok(())
+    }
 }

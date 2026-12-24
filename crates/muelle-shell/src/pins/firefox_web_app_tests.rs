@@ -81,3 +81,70 @@ fn only_a_taskbar_tab_with_its_id_makes_a_web_app() {
         r"C:\Program Files\Mozilla Firefox\private_browsing.exe"
     ));
 }
+
+#[test]
+fn a_program_is_never_opened_through_another_apps_shortcut()
+-> Result<(), Box<dyn std::error::Error>> {
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+    }
+    let _apartment = Apartment;
+    let unique = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let folder = env::temp_dir().join(format!("muelle-launch-{}-{unique}", std::process::id()));
+    fs::create_dir(&folder)?;
+    let folder = Folder(folder);
+    // Never run.
+    let host = folder.0.join("firefox.exe");
+    fs::write(&host, [])?;
+    let save = |name: &str, arguments: &str, app: Option<&str>| {
+        let path = folder.0.join(name);
+        // SAFETY: Writes a shortcut in the test's own folder.
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            link.SetPath(&HSTRING::from(host.as_os_str()))?;
+            link.SetArguments(&HSTRING::from(arguments))?;
+            if let Some(app) = app {
+                let store: IPropertyStore = link.cast()?;
+                store.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(app))?;
+                store.Commit()?;
+            }
+            link.cast::<IPersistFile>()?
+                .Save(&HSTRING::from(path.as_os_str()), true)?;
+        }
+        Ok::<_, windows::core::Error>(path)
+    };
+    let find =
+        |id: &str, needs_arguments| shortcut_in([Some(folder.0.clone())], id, needs_arguments);
+    // File Explorer stands in for the web app: Windows lists it everywhere,
+    // and it is not Firefox.
+    let web_app = save(
+        "a web app.lnk",
+        "-taskbar-tab abc -new-window https://x.test",
+        Some("Microsoft.Windows.Explorer"),
+    )?;
+    let id = normalize_id(&link_target(&web_app).ok_or("missing shortcut target")?);
+    assert_eq!(find(&id, true), None);
+    assert_eq!(find(&id, false), None);
+    // The program's own shortcut still brings its arguments.
+    let own = save("own.lnk", "-P Work", None)?;
+    let own = Some(own.to_string_lossy().into_owned());
+    assert_eq!(find(&id, true), own);
+    assert_eq!(find(&id, false), own);
+    Ok(())
+}
+
+/// What a program on this computer is opened with:
+/// `MUELLE_LAUNCH="c:\\path\\app.exe" cargo test -p muelle-shell -- --ignored
+/// --nocapture native_launch_target`
+#[test]
+#[ignore = "reads this computer's shortcuts"]
+fn native_launch_target() -> Result<(), Box<dyn std::error::Error>> {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+    }
+    let _apartment = Apartment;
+    let id = normalize_id(&env::var("MUELLE_LAUNCH")?);
+    println!("{id} -> {:?}", launch_target(&id));
+    Ok(())
+}

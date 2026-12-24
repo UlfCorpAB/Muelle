@@ -366,15 +366,7 @@ pub fn shortcut_id(link: &Path) -> Option<String> {
     {
         return Some(id);
     }
-    // A web app's shortcut opens a launcher (`msedge_proxy.exe`), but the
-    // app's windows carry its own identity: pinned by it, they gather under
-    // the pin, as on the taskbar.
-    if let Some(app) = aumid
-        .filter(|app| {
-            crate::browser_profiles::web_app_arguments(&arguments) || is_separate_app(app, &target)
-        })
-        .filter(|app| app_exists(&format!("{APPS_FOLDER}{app}")))
-    {
+    if let Some(app) = separate_app(link, &target, &arguments) {
         return Some(format!("{APPS_FOLDER}{app}"));
     }
     Some(if is_program(&target) {
@@ -382,6 +374,18 @@ pub fn shortcut_id(link: &Path) -> Option<String> {
     } else {
         normalize_id(&link.to_string_lossy())
     })
+}
+
+/// The app of its own that `link` opens through the program `target`, if any.
+/// A web app's shortcut opens a launcher (`msedge_proxy.exe`) or the browser
+/// itself, but the app's windows carry its own identity: pinned by it, they
+/// gather under the pin, as on the taskbar.
+fn separate_app(link: &Path, target: &str, arguments: &str) -> Option<String> {
+    link_app_id(link)
+        .filter(|app| {
+            crate::browser_profiles::web_app_arguments(arguments) || is_separate_app(app, target)
+        })
+        .filter(|app| app_exists(&format!("{APPS_FOLDER}{app}")))
 }
 
 /// `true` when Windows lists `app_id` as an app of its own rather than as a
@@ -515,19 +519,7 @@ pub fn launch_target(id: &str) -> Option<String> {
     {
         return None;
     }
-    [kept_folder(), taskbar_folder()]
-        .into_iter()
-        .flatten()
-        .filter_map(|folder| fs::read_dir(folder).ok())
-        .flatten()
-        .filter_map(|entry| Some(entry.ok()?.path()))
-        .filter(|link| crate::tracker::is_shortcut(&link.to_string_lossy()))
-        .find(|link| {
-            read_link(link).is_some_and(|(target, arguments)| {
-                !arguments.is_empty() && target.is_some_and(|target| normalize_id(&target) == id)
-            })
-        })
-        .map(|link| link.to_string_lossy().into_owned())
+    shortcut_in([kept_folder(), taskbar_folder()], id, true)
 }
 
 /// Any shortcut, kept by Muelle or pinned to the Windows taskbar, that opens
@@ -543,7 +535,18 @@ pub fn shortcut_for_program(id: &str) -> Option<String> {
     {
         return None;
     }
-    [kept_folder(), taskbar_folder()]
+    shortcut_in([kept_folder(), taskbar_folder()], id, false)
+}
+
+/// The first shortcut in `folders` that opens the program `id`; with
+/// `needs_arguments`, only one that carries some. A web app's shortcut opens
+/// the browser's program too, but it is another app: never the browser's.
+fn shortcut_in(
+    folders: impl IntoIterator<Item = Option<PathBuf>>,
+    id: &str,
+    needs_arguments: bool,
+) -> Option<String> {
+    folders
         .into_iter()
         .flatten()
         .filter_map(|folder| fs::read_dir(folder).ok())
@@ -551,9 +554,13 @@ pub fn shortcut_for_program(id: &str) -> Option<String> {
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|link| crate::tracker::is_shortcut(&link.to_string_lossy()))
         .find(|link| {
-            read_link(link)
-                .and_then(|(target, _)| target)
-                .is_some_and(|target| normalize_id(&target) == id)
+            read_link(link).is_some_and(|(target, arguments)| {
+                (!needs_arguments || !arguments.is_empty())
+                    && target.is_some_and(|target| {
+                        normalize_id(&target) == id
+                            && separate_app(link, &target, &arguments).is_none()
+                    })
+            })
         })
         .map(|link| link.to_string_lossy().into_owned())
 }

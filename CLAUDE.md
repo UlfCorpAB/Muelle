@@ -423,6 +423,13 @@ cd apps\settings; pnpm test; pnpm build
     `adopt_main_programs` (`app/preferences.rs`) moves old pins, recents, groups and chosen icons
     over when the dock starts. Another app with such a helper goes in `main_program`.
 
+26. **Firefox opened a web app instead of itself** (2026-12-24): `pins::launch_target` opens a program
+    through a kept or taskbar shortcut that carries arguments, and took the owner's pinned Firefox
+    web app (`-taskbar-tab ... https://claude.ai/...`), whose program is `firefox.exe` too.
+    `shortcut_in` now leaves out shortcuts of an app of its own (`separate_app`, the rule pinning
+    already used), also for jump lists. `native_launch_target` (ignored test) shows what a program
+    is opened with.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

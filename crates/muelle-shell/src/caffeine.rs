@@ -1,0 +1,125 @@
+//! Caffeine: keeps the computer and its displays awake while it is on.
+//!
+//! It asks Windows itself with a power request, as video players do, instead
+//! of pretending that a key was pressed. Windows lists it with its reason in
+//! `powercfg /requests`, and drops it if Muelle ends in any way.
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use windows::{
+    Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        System::{
+            Power::{
+                POWER_REQUEST_TYPE, PowerClearRequest, PowerCreateRequest,
+                PowerRequestDisplayRequired, PowerRequestSystemRequired, PowerSetRequest,
+            },
+            SystemServices::POWER_REQUEST_CONTEXT_VERSION,
+            Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0},
+        },
+    },
+    core::{PWSTR, Result, w},
+};
+
+/// The display stays on, and the computer does not go to sleep.
+const KEPT: [POWER_REQUEST_TYPE; 2] = [PowerRequestDisplayRequired, PowerRequestSystemRequired];
+
+struct Request(HANDLE);
+
+// SAFETY: A power request belongs to the process: any thread may use it.
+unsafe impl Send for Request {}
+
+impl Request {
+    fn new() -> Result<Self> {
+        let reason = REASON_CONTEXT {
+            Version: POWER_REQUEST_CONTEXT_VERSION,
+            Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+            Reason: REASON_CONTEXT_0 {
+                SimpleReasonString: PWSTR(w!("Muelle: Caffeine").as_ptr().cast_mut()),
+            },
+        };
+        // SAFETY: Windows copies the reason, a constant it does not change.
+        let request = Self(unsafe { PowerCreateRequest(&raw const reason)? });
+        for kept in KEPT {
+            // SAFETY: Our own live request; dropped if one is refused.
+            unsafe { PowerSetRequest(request.0, kept)? };
+        }
+        Ok(request)
+    }
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        // SAFETY: Our own request, closed once. Clearing what was not set
+        // has no effect.
+        unsafe {
+            for kept in KEPT {
+                let _ = PowerClearRequest(self.0, kept);
+            }
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+static REQUEST: Mutex<Option<Request>> = Mutex::new(None);
+
+fn request() -> MutexGuard<'static, Option<Request>> {
+    REQUEST.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[must_use]
+pub fn is_on() -> bool {
+    request().is_some()
+}
+
+/// Turns it on or off. If Windows refuses, it stays off.
+pub fn set(on: bool) -> Result<()> {
+    let mut request = request();
+    if on != request.is_some() {
+        *request = on.then(Request::new).transpose()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Power::{CallNtPowerInformation, SystemExecutionState};
+
+    /// What Windows is keeping on now, for any program.
+    fn kept_by_windows() -> u32 {
+        let mut state = 0u32;
+        // SAFETY: Writes a ULONG, as this level answers.
+        let status = unsafe {
+            CallNtPowerInformation(
+                SystemExecutionState,
+                None,
+                0,
+                Some((&raw mut state).cast()),
+                size_of::<u32>() as u32,
+            )
+        };
+        assert!(status.is_ok(), "{status:?}");
+        state
+    }
+
+    #[test]
+    fn windows_should_keep_awake_only_while_it_is_on() -> Result<()> {
+        // ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+        const AWAKE: u32 = 3;
+        assert!(!is_on());
+        let before = kept_by_windows() & AWAKE;
+        for _ in 0..2 {
+            set(true)?;
+            set(true)?;
+            assert!(is_on());
+            assert_eq!(kept_by_windows() & AWAKE, AWAKE);
+            set(false)?;
+            set(false)?;
+            assert!(!is_on());
+            // Something else may have been keeping it awake all along.
+            assert_eq!(kept_by_windows() & AWAKE, before);
+        }
+        Ok(())
+    }
+}

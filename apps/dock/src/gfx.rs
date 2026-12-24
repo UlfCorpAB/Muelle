@@ -3,6 +3,8 @@
 
 #[path = "gfx/backdrop.rs"]
 mod backdrop;
+#[path = "gfx/carafe.rs"]
+mod carafe;
 #[path = "gfx/clock.rs"]
 pub mod clock;
 #[path = "gfx/lock_clock.rs"]

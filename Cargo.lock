@@ -2261,6 +2261,7 @@ dependencies = [
  "muelle-core",
  "muelle-shell",
  "muelle-spotify",
+ "muelle-wallpapers",
  "muelle-weather",
  "png",
  "reqwest",
@@ -2295,11 +2296,11 @@ dependencies = [
  "muelle-config",
  "muelle-shell",
  "muelle-spotify",
+ "muelle-wallpapers",
  "png",
  "reqwest",
  "serde",
  "serde_json",
- "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
@@ -2330,6 +2331,18 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "windows",
+]
+
+[[package]]
+name = "muelle-wallpapers"
+version = "0.1.28"
+dependencies = [
+ "muelle-shell",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
  "windows",
 ]
 

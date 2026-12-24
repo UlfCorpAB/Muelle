@@ -4,6 +4,7 @@ pub mod appbar;
 pub mod audio_outputs;
 pub mod autostart;
 pub mod browser_profiles;
+pub mod caffeine;
 pub mod custom_icons;
 pub mod desktop_layer;
 pub mod dock_link;

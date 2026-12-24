@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -382,6 +382,60 @@ test("a late initial wallpaper read cannot overwrite an explicit successful choi
     assert.equal(wallpaperButtons(view).find((button) => button.props["aria-pressed"]).props["data-wallpaper-id"], 12);
     assert.deepEqual(view.wallpaperCalls, [{ id: 12 }]);
   } finally { unmount(); }
+});
+
+test("removed wallpapers are gone and the rest keep their own names", () => {
+  const removed = [15, 16, 18];
+  const buttons = wallpaperButtons(fixture("gallery"));
+  const ids = buttons.map((button) => button.props["data-wallpaper-id"]);
+  assert.deepEqual(ids, Array.from({ length: 24 }, (_, index) => index + 1).filter((id) => !removed.includes(id)));
+  const name = (id) => buttons[ids.indexOf(id)].props.title;
+  assert.deepEqual([1, 14, 17, 19, 24].map(name), ["Purple peaks", "Coastal dusk", "Space station", "Summit", "Blue abstract waves"]);
+  for (const id of removed) {
+    const file = `desktop-${id}.jpg`;
+    assert.ok(!existsSync(new URL(`../src/assets/wallpapers/${file}`, import.meta.url)));
+    assert.ok(!existsSync(new URL(`../wallpapers/${file}`, import.meta.url)));
+  }
+});
+
+test("the gallery follows the slideshow when Settings comes back to the front", async () => {
+  let selection = 14;
+  const view = fixture("gallery", {}, undefined, { selection: () => selection });
+  const unmount = await view.mount();
+  const pressed = () => wallpaperButtons(view).filter((button) => button.props["aria-pressed"]).map((button) => button.props["data-wallpaper-id"]);
+  try {
+    assert.deepEqual(pressed(), [14]);
+    selection = 17; await view.focus();
+    assert.deepEqual(pressed(), [17]);
+    selection = null; await view.focus();
+    assert.deepEqual(pressed(), [], "a removed wallpaper in use is none of these");
+  } finally { unmount(); }
+});
+
+test("the slideshow is off until asked for, and saves its interval as a number", async () => {
+  const minutes = ["5", "15", "30", "45", "60"];
+  for (const language of Object.keys(texts)) {
+    const t = texts[language];
+    const nodes = (view, label) => [...elements(view.body())].filter((node) => node.props.label === label);
+    const view = fixture("appearance", { language });
+    const toggle = nodes(view, t.wallpaperSlideshow).find((node) => "checked" in node.props);
+    assert.equal(toggle.props.checked, false, "a config from before the slideshow means off");
+    assert.equal(nodes(view, t.wallpaperSlideshowInterval).find((node) => "open" in node.props).props.open, false);
+    const interval = nodes(view, t.wallpaperSlideshowInterval).find((node) => node.props.options);
+    assert.equal(interval.props.value, "30");
+    assert.deepEqual(interval.props.options.map((option) => option.value), minutes);
+    for (const { value, label } of interval.props.options) assert.ok(label.includes(value) && !label.includes("{"));
+  }
+  const view = fixture("appearance");
+  const cleanup = await view.mount();
+  try {
+    view.change(texts.en.wallpaperSlideshow, true);
+    view.change(texts.en.wallpaperSlideshowInterval, "45");
+    for (const { delay } of [...view.timers.values()]) view.fire(delay);
+    await settle();
+    assert.deepEqual(Object.assign({}, ...view.calls), { wallpaperSlideshow: true, wallpaperSlideshowMinutes: 45 });
+    assert.deepEqual(view.wallpaperCalls, [], "the dock changes the wallpaper, not Settings");
+  } finally { cleanup(); }
 });
 
 test("Bluetooth has no duplicate setting even with an old saved visibility override", () => {

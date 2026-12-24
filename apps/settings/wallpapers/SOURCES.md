@@ -1,7 +1,8 @@
 # Wallpaper assets
 
-Only the small JPEG previews are bundled in Settings. Selecting a wallpaper
-fetches its original from this public repository and caches the verified file.
+Only the small JPEG previews are bundled in Settings. Selecting a wallpaper, or
+its turn in the slideshow, fetches its original from this public repository and
+caches the verified file.
 Opening the gallery does not download originals; cached selections work offline.
 
 ## Publishing and adding images
@@ -15,13 +16,17 @@ Opening the gallery does not download originals; cached selections work offline.
   with the same filename. The generated catalog points the new app to that
   versioned path while older apps continue using the original.
 - Append new wallpapers with new IDs; do not rename or reuse a published ID.
+- To remove a wallpaper, delete its original and its preview, add its ID to
+  `RETIRED` in the script, regenerate, and take its name out of the eight
+  translations. IDs 15, 16 and 18 were removed on 2026-12-24. Copies already
+  downloaded stay in the cache, so a desktop using one keeps it.
 - Run `python scripts/prepare-wallpapers.py --import-directory <folder>` to append
   JPEGs, generate previews up to 400 × 400 without distortion and update the
   native integrity manifest and frontend catalog. Add the new display names in
   all eight Settings translations. `--check` verifies generated assets.
 
-The 24 active wallpapers total **18,533,151 bytes** and are excluded from the
-executable. The bundled previews total **337,241 bytes**, with metadata removed
+The 21 active wallpapers total **15,297,138 bytes** and are excluded from the
+executable. The bundled previews total **294,043 bytes**, with metadata removed
 and JPEG quality 82. The actual installer size also depends on code and
 compression.
 
@@ -51,10 +56,7 @@ PNG to JPEG. Images 13–20 were supplied by the maintainer on 2026-11-24, and
 | desktop-12.jpg | replacements/desktop-12.jpg | 255542 | a7b6b1e7920ad48bdc3c5c2f08ddc2d270683c0ae997d41c1128a792aa373063 |
 | desktop-13.jpg | puente-de-san-francisco_4k.jpg | 1116810 | 3e562bda256553446d31296ef8d3f3b64b3e35169bee99f33c2ab9ca57e66cc5 |
 | desktop-14.jpg | wallhaven-4dl79j.jpg | 781334 | 9a5eeccc2af619fccc3f2c2323fdd22efeb47b9b07a1f4ddde618b3cfb442af7 |
-| desktop-15.jpg | wallhaven-72pgxv.jpg | 447496 | 509e5ea32487225983934872d16c5f7759d6e15ff1800fc358f6192c0b8e474a |
-| desktop-16.jpg | wallhaven-9mm2mk.jpg | 1659618 | bda1763944c7d81812c0ab8e4ba625bd172e1cce967baa7e91df444f1f86dbc6 |
 | desktop-17.jpg | wallhaven-jxv78q.jpg | 773773 | 10034d79cf1ed2fc560d080e647f103de19750483fd70a616a01bd9d2cc7792a |
-| desktop-18.jpg | wallhaven-lm38ep.jpg | 1128899 | 017f35b04eb39b997f74957395ec439ae3f583b94df491cfb13c8b39e51212aa |
 | desktop-19.jpg | wallhaven-odgmrl.jpg | 1203432 | f1e0922fedac9fd5c060cf2eabaff40cf369ab65f10ea0ffb3db65e91c46a60b |
 | desktop-20.jpg | wp7045248-tokyo-night-anime-wallpapers.jpg | 413070 | 37c2fc28a43e784690e9aa35626e42750ad58505fc60b01302df06f8e414aa38 |
 | desktop-21.jpg | supplied by maintainer / 2026-11-26 | 2009789 | 521071811482fda9bf72b843f7a3dab5444cbfd53422ffcd028216a1f0eaadf0 |

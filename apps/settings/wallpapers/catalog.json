@@ -126,38 +126,11 @@
     "height": 2160
   },
   {
-    "id": 15,
-    "name": "desktop-15.jpg",
-    "source": "desktop-15.jpg",
-    "bytes": 447496,
-    "sha256": "509e5ea32487225983934872d16c5f7759d6e15ff1800fc358f6192c0b8e474a",
-    "width": 3840,
-    "height": 2160
-  },
-  {
-    "id": 16,
-    "name": "desktop-16.jpg",
-    "source": "desktop-16.jpg",
-    "bytes": 1659618,
-    "sha256": "bda1763944c7d81812c0ab8e4ba625bd172e1cce967baa7e91df444f1f86dbc6",
-    "width": 3840,
-    "height": 2160
-  },
-  {
     "id": 17,
     "name": "desktop-17.jpg",
     "source": "desktop-17.jpg",
     "bytes": 773773,
     "sha256": "10034d79cf1ed2fc560d080e647f103de19750483fd70a616a01bd9d2cc7792a",
-    "width": 3840,
-    "height": 2160
-  },
-  {
-    "id": 18,
-    "name": "desktop-18.jpg",
-    "source": "desktop-18.jpg",
-    "bytes": 1128899,
-    "sha256": "017f35b04eb39b997f74957395ec439ae3f583b94df491cfb13c8b39e51212aa",
     "width": 3840,
     "height": 2160
   },

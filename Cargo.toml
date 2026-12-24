@@ -17,6 +17,7 @@ windows-numerics = "0.3"
 muelle-config = { path = "crates/muelle-config" }
 muelle-core = { path = "crates/muelle-core" }
 muelle-shell = { path = "crates/muelle-shell" }
+muelle-wallpapers = { path = "crates/muelle-wallpapers" }
 
 [workspace.lints.clippy]
 perf = { level = "deny", priority = -1 }

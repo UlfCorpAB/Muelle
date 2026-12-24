@@ -111,11 +111,17 @@ export interface Config {
   dockCornerRadius?: number;
   /** The menu bar's own theme; null (or missing) gives it the dock's. */
   menuBarAppearance: Appearance | null;
+  /** The gallery's wallpapers one after another (off by default), changed by the dock. */
+  wallpaperSlideshow?: boolean;
+  /** One of SLIDESHOW_MINUTES. */
+  wallpaperSlideshowMinutes?: number;
   /** The folder shown at the right of the dock, whose contents open as a menu. */
   shortcutsFolder: string | null;
 }
 
 export const ICON_SIZE = { min: 24, max: 96 } as const;
+/** How long the slideshow can leave each wallpaper, as in `muelle-config`. */
+export const SLIDESHOW_MINUTES = [5, 15, 30, 45, 60] as const;
 export const TRANSPARENCY = { min: 0, max: 100, usual: 50 } as const;
 export const CORNER_RADIUS = { min: 0, max: 100, usual: 60 } as const;
 

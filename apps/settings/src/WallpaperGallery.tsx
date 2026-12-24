@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Card } from "./controls";
 import { applyWallpaper, loadWallpaperSelection } from "./config";
 import { WALLPAPERS } from "./wallpaper-catalog";
@@ -11,7 +11,14 @@ interface WallpaperTexts {
   wallpaperNames: readonly string[];
 }
 
-export function WallpaperGallery({ texts, onApplied }: { texts: WallpaperTexts; onApplied: (preview: string) => void }) {
+interface WallpaperGalleryProps {
+  texts: WallpaperTexts;
+  onApplied: (preview: string) => void;
+  /** Settings of the gallery as a whole, above the pictures. */
+  children?: ReactNode;
+}
+
+export function WallpaperGallery({ texts, onApplied, children }: WallpaperGalleryProps) {
   const [selected, setSelected] = useState<number | null>(null);
   const [pending, setPending] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
@@ -22,11 +29,16 @@ export function WallpaperGallery({ texts, onApplied }: { texts: WallpaperTexts; 
   useEffect(() => {
     let alive = true;
     mounted.current = true;
-    const current = revision.current;
-    loadWallpaperSelection().then((id) => {
-      if (alive && revision.current === current) setSelected(id);
-    }).catch(() => { /* An unavailable read must not prevent an explicit choice. */ });
-    return () => { alive = false; mounted.current = false; };
+    const read = () => {
+      const current = revision.current;
+      loadWallpaperSelection().then((id) => {
+        if (alive && !busy.current && revision.current === current) setSelected(id);
+      }).catch(() => { /* An unavailable read must not prevent an explicit choice. */ });
+    };
+    read();
+    // The slideshow may have moved on meanwhile.
+    window.addEventListener("focus", read);
+    return () => { alive = false; mounted.current = false; window.removeEventListener("focus", read); };
   }, []);
 
   const choose = async (id: number, preview: string) => {
@@ -48,9 +60,11 @@ export function WallpaperGallery({ texts, onApplied }: { texts: WallpaperTexts; 
   };
 
   return <Card title={texts.wallpaperGalleryTitle}>
+    {children}
     <div className="wallpaper-grid">
-      {WALLPAPERS.map(({ id, preview, width, height }) => {
-        const name = texts.wallpaperNames[id - 1];
+      {WALLPAPERS.map(({ id, preview, width, height }, index) => {
+        // By place, not by id: removed wallpapers leave gaps in the ids.
+        const name = texts.wallpaperNames[index];
         return <button type="button" className="wallpaper-choice" key={id}
           data-wallpaper-id={id} title={name}
           aria-label={texts.wallpaperApplyLabel.replace("{name}", name)}

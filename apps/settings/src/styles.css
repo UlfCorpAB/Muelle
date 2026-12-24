@@ -756,6 +756,8 @@ input:focus-visible {
 .wallpaper-choice:nth-child(6n + 4) .wallpaper-image { aspect-ratio: 5 / 4; }
 .wallpaper-choice:nth-child(6n + 5) .wallpaper-image { aspect-ratio: 16 / 10; }
 .wallpaper-choice:nth-child(6n) .wallpaper-image { aspect-ratio: 7 / 6; }
+/* The last ones low, so that the 21 fill the four columns evenly. */
+.wallpaper-choice:nth-last-child(-n + 3) .wallpaper-image { aspect-ratio: 16 / 9; }
 .wallpaper-image img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform 0.35s ease; }
 .wallpaper-choice:hover .wallpaper-image img { transform: scale(1.04); }
 .wallpaper-choice:hover .wallpaper-image { border-color: var(--text-dim); }

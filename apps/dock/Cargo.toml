@@ -19,6 +19,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 muelle-config.workspace = true
 muelle-core.workspace = true
 muelle-shell.workspace = true
+muelle-wallpapers.workspace = true
 muelle-spotify = { path = "../../crates/muelle-spotify" }
 muelle-weather = { path = "../../crates/muelle-weather" }
 png = "0.18"

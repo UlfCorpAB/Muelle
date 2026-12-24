@@ -67,6 +67,9 @@ pub struct Strings {
     /// In the dock's menu, instead of the Show Desktop button's drawer when
     /// no app is open on another display.
     pub nothing_elsewhere: &'static str,
+    /// What the menu bar's Caffeine button says under the pointer.
+    pub caffeine_on: &'static str,
+    pub caffeine_off: &'static str,
     /// In the desktop clock's menu: its sizes, and taking it away.
     pub clock_small: &'static str,
     pub clock_medium: &'static str,

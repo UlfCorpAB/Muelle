@@ -90,14 +90,14 @@ import { site } from "@/data/site";
     Gallery previews are bundled with Settings. Selecting a wallpaper downloads its full-size image from this
     project's GitHub repository, caches it locally and sets it as your Windows background. GitHub receives the
     requested image URL and normal request metadata, not a copy of your existing wallpaper or other files.
-    Opening the gallery does not download every full-size wallpaper. No gallery download occurs unless you select an image.
+    Opening the gallery does not download every full-size wallpaper. No gallery download occurs unless you select an image or turn on the slideshow, which downloads each wallpaper when its turn comes.
   </p>
 
   <h2>During installation</h2>
   <p>
     The interactive installer shows a summary of these connections and a link to this policy. On a fresh installation,
     you can disable automatic update checks, AI usage and weather before Muelle starts. Weather needs a city or Windows location permission;
-    wallpaper downloads require selecting an image. Updates preserve your existing settings. Silent installations
+    wallpaper downloads require selecting an image or turning on the slideshow. Updates preserve your existing settings. Silent installations
     preserve an existing configuration or use the normal defaults; administrators can preconfigure network features
     in <code>%APPDATA%\Muelle\config.json</code>.
   </p>

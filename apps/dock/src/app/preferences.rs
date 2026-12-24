@@ -263,6 +263,7 @@ impl App {
         self.sync_thumbnails();
         self.apply_menu_bar_setting();
         self.sync_desktop();
+        self.sync_slideshow();
         self.update_menu_bar_app()?;
         self.calm_windows();
         self.refresh()?;
@@ -380,6 +381,8 @@ impl App {
         };
         if !self.config.menu_bar {
             self.menubar = None;
+            // Without its button there would be no way to turn it off.
+            let _ = muelle_shell::caffeine::set(false);
         } else if self.menubar.is_none() {
             self.menubar = MenuBar::create(
                 &self.gfx,

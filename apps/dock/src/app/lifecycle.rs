@@ -312,6 +312,7 @@ pub fn run() -> Result<()> {
             desktop: super::desktop::State::default(),
             clock: super::clock::State::default(),
             lock_clock: super::lock_clock::State::default(),
+            slideshow: super::slideshow::State::default(),
             // Initial registration notifications establish the baseline after
             // the queue starts, without playing a startup charging/saver act.
             power_seen: None,
@@ -357,6 +358,7 @@ pub fn run() -> Result<()> {
         // 60-130 ms, which the dock no longer waits for.
         app.apply_menu_bar_setting();
         app.sync_desktop();
+        app.sync_slideshow();
         // Otherwise the bar shows no app name until the user switches windows.
         if let Err(error) = app.update_menu_bar_app() {
             eprintln!("muelle: barra superior: {error:#}");
@@ -448,6 +450,7 @@ pub fn run() -> Result<()> {
         startup.elapsed().as_millis()
     ));
     message_loop();
+    let _ = muelle_shell::caffeine::set(false);
     muelle_shell::start_menu::keep_above(None);
     // The taskbar's overlay calls go back to Explorer.
     crate::overlays::stop();

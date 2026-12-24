@@ -34,6 +34,7 @@ mod menus;
 mod preferences;
 mod previews;
 mod rendering;
+mod slideshow;
 mod visibility;
 mod weather;
 pub(crate) use weather::popup_signal as weather_popup_signal;
@@ -882,6 +883,7 @@ pub(crate) struct App {
     desktop: desktop::State,
     clock: clock::State,
     lock_clock: lock_clock::State,
+    slideshow: slideshow::State,
     /// Charging and energy saver at the last power change.
     power_seen: Option<(Option<bool>, bool)>,
     /// When the charger act last played.

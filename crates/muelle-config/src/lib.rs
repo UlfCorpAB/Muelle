@@ -214,6 +214,12 @@ pub struct Config {
     pub lock_clock_translucency: u8,
     pub lock_clock_placement: LockClockPlacement,
     pub lock_clock_size: ClockSize,
+    /// The gallery's wallpapers one after another. Off unless asked for. The
+    /// dock changes them, so it goes on with Settings closed.
+    pub wallpaper_slideshow: bool,
+    /// Minutes each one stays: one of `SLIDESHOW_MINUTES`.
+    #[serde(deserialize_with = "slideshow_minutes")]
+    pub wallpaper_slideshow_minutes: u32,
     // Retired switches, whose saved values are ignored: the attention
     // indicator follows Windows' own "Show badges on taskbar apps"; icons
     // always bounce for attention; window previews always have a close
@@ -353,6 +359,27 @@ impl LockClockFont {
 /// As thick, and as clear, as the clock of the macOS lock screen.
 pub const DEFAULT_LOCK_CLOCK_WEIGHT: u8 = 75;
 pub const DEFAULT_LOCK_CLOCK_TRANSLUCENCY: u8 = 60;
+
+/// How long the slideshow can leave each wallpaper, in minutes.
+pub const SLIDESHOW_MINUTES: [u32; 5] = [5, 15, 30, 45, 60];
+pub const DEFAULT_SLIDESHOW_MINUTES: u32 = 30;
+
+fn nearest_slideshow_minutes(minutes: f64) -> u32 {
+    let away = |choice: u32| (f64::from(choice) - minutes).abs();
+    SLIDESHOW_MINUTES
+        .into_iter()
+        .min_by(|a, b| away(*a).total_cmp(&away(*b)))
+        .unwrap_or(DEFAULT_SLIDESHOW_MINUTES)
+}
+
+/// Whatever the file says must not cost the user the rest of it: a number
+/// becomes the nearest choice, and anything else the default.
+fn slideshow_minutes<'de, D: serde::Deserializer<'de>>(value: D) -> Result<u32, D::Error> {
+    let value = serde_json::Value::deserialize(value)?;
+    Ok(value
+        .as_f64()
+        .map_or(DEFAULT_SLIDESHOW_MINUTES, nearest_slideshow_minutes))
+}
 
 /// Where the lock-screen clock is on the primary display.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -736,6 +763,8 @@ impl Config {
         self.transparency = self.transparency.min(MAX_TRANSPARENCY);
         self.lock_clock_weight = self.lock_clock_weight.min(100);
         self.lock_clock_translucency = self.lock_clock_translucency.min(100);
+        self.wallpaper_slideshow_minutes =
+            nearest_slideshow_minutes(f64::from(self.wallpaper_slideshow_minutes));
         self.dock_corner_radius = self.dock_corner_radius.min(MAX_DOCK_CORNER_RADIUS);
         self.weather_auto_city = self.weather_auto_city.filter(|city| {
             city.valid()
@@ -844,6 +873,8 @@ impl Default for Config {
             lock_clock_translucency: DEFAULT_LOCK_CLOCK_TRANSLUCENCY,
             lock_clock_placement: LockClockPlacement::Center,
             lock_clock_size: ClockSize::Medium,
+            wallpaper_slideshow: false,
+            wallpaper_slideshow_minutes: DEFAULT_SLIDESHOW_MINUTES,
         }
     }
 }
@@ -1205,6 +1236,50 @@ mod tests {
         assert_eq!(mended.display, None);
         assert_eq!((mended.x.from, mended.x.gap), (ClockEdge::Start, 20_000));
         assert_eq!(mended.y, ClockGap::default());
+        Ok(())
+    }
+
+    #[test]
+    fn the_wallpaper_slideshow_should_be_off_until_asked_for() -> Result<(), serde_json::Error> {
+        let older: Config = serde_json::from_str(r#"{"iconSize":64}"#)?;
+        assert!(!older.wallpaper_slideshow && !Config::default().wallpaper_slideshow);
+        assert_eq!(older.wallpaper_slideshow_minutes, 30);
+        for minutes in SLIDESHOW_MINUTES {
+            let chosen: Config = serde_json::from_value(serde_json::json!({
+                "wallpaperSlideshow": true, "wallpaperSlideshowMinutes": minutes
+            }))?;
+            let restored: Config = serde_json::from_str(&serde_json::to_string(&chosen)?)?;
+            let restored = restored.sanitized();
+            assert!(restored.wallpaper_slideshow);
+            assert_eq!(restored.wallpaper_slideshow_minutes, minutes);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_unexpected_slideshow_interval_should_not_cost_the_rest_of_the_file()
+    -> Result<(), serde_json::Error> {
+        for (written, minutes) in [
+            ("0", 5),
+            ("-3", 5),
+            ("7", 5),
+            ("22.6", 30),
+            ("999999999999", 60),
+            ("\"soon\"", 30),
+            ("null", 30),
+            ("[5]", 30),
+        ] {
+            let config: Config = serde_json::from_str(&format!(
+                r#"{{"iconSize":64,"wallpaperSlideshow":true,"wallpaperSlideshowMinutes":{written}}}"#
+            ))?;
+            assert_eq!(config.wallpaper_slideshow_minutes, minutes, "{written}");
+            assert!(config.icon_size == 64 && config.wallpaper_slideshow);
+        }
+        let edited = Config {
+            wallpaper_slideshow_minutes: 50,
+            ..Config::default()
+        };
+        assert_eq!(edited.sanitized().wallpaper_slideshow_minutes, 45);
         Ok(())
     }
 

@@ -55,6 +55,8 @@ pub(super) const TEXT: Strings = Strings {
     restore_icon: "Res&tore Original Icon",
     move_to_this_screen: "&Move Window to This Screen",
     nothing_elsewhere: "Nothing Open on the Other Screen",
+    caffeine_on: "Caffeine is on: this PC stays awake",
+    caffeine_off: "Caffeine is off",
     clock_small: "Sm&all",
     clock_medium: "&Medium",
     clock_large: "&Large",

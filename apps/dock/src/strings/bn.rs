@@ -47,6 +47,8 @@ pub(super) const TEXT: Strings = Strings {
     restore_icon: "আসল আইকন ফিরিয়ে আনুন",
     move_to_this_screen: "উইন্ডোটি এই স্ক্রিনে সরান",
     nothing_elsewhere: "অন্য স্ক্রিনে কিছু খোলা নেই",
+    caffeine_on: "ক্যাফেইন চালু: PC স্লিপে যাবে না",
+    caffeine_off: "ক্যাফেইন বন্ধ",
     clock_small: "ছোট",
     clock_medium: "মাঝারি",
     clock_large: "বড়",

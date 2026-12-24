@@ -639,7 +639,10 @@ pub(super) unsafe extern "system" fn wndproc(
     match msg {
         BACKDROP_REFRESH => {
             BACKDROP_PENDING.store(false, Ordering::Relaxed);
-            with_app("cristal del fondo de pantalla", App::refresh_backdrops);
+            with_app("cristal del fondo de pantalla", |app| {
+                app.wallpaper_changed();
+                app.refresh_backdrops()
+            });
         }
         HEALTH_CHECK => with_app("estado del dispositivo gráfico", |app| {
             app.gfx.check_device()
@@ -832,6 +835,10 @@ pub(super) unsafe extern "system" fn wndproc(
         WM_TIMER if w.0 == super::lock_clock::FADED_TIMER => {
             with_app("reloj de bloqueo", App::forget_faded_time);
         }
+        WM_TIMER if w.0 == super::slideshow::TIMER => with_app("pase de fondos", |app| {
+            app.next_wallpaper();
+            Ok(())
+        }),
         WM_TIMER if w.0 == super::desktop::PLACE_TIMER => {
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe {

@@ -18,17 +18,24 @@ pub(super) struct Wallpaper {
     height: u32,
 }
 
+pub(super) fn file_name(id: u8) -> String {
+    format!("desktop-{id:02}.jpg")
+}
+
 pub(super) fn all() -> Result<&'static [Wallpaper], String> {
     static CATALOG: OnceLock<Result<Vec<Wallpaper>, String>> = OnceLock::new();
     CATALOG
         .get_or_init(|| {
-            let catalog: Vec<Wallpaper> =
-                serde_json::from_str(include_str!("../../../wallpapers/catalog.json"))
-                    .map_err(|error| error.to_string())?;
+            let catalog: Vec<Wallpaper> = serde_json::from_str(include_str!(
+                "../../../apps/settings/wallpapers/catalog.json"
+            ))
+            .map_err(|error| error.to_string())?;
             if catalog.is_empty()
-                || catalog.iter().enumerate().any(|(index, asset)| {
-                    usize::from(asset.id) != index + 1
-                        || asset.name != format!("desktop-{:02}.jpg", asset.id)
+                // Removed wallpapers leave gaps: an ID is never used again.
+                || !catalog.is_sorted_by(|a, b| a.id < b.id)
+                || catalog.iter().any(|asset| {
+                    asset.id == 0
+                        || asset.name != file_name(asset.id)
                         || (asset.source != asset.name
                             && asset.source != format!("replacements/{}", asset.name))
                         || !(1..=MAX_BYTES).contains(&asset.bytes)
@@ -52,8 +59,8 @@ pub(super) fn all() -> Result<&'static [Wallpaper], String> {
 }
 
 pub(super) fn entry(id: u8) -> Result<&'static Wallpaper, String> {
-    let index = id.checked_sub(1).ok_or("Unknown wallpaper")?;
     all()?
-        .get(usize::from(index))
+        .iter()
+        .find(|asset| asset.id == id)
         .ok_or_else(|| "Unknown wallpaper".into())
 }

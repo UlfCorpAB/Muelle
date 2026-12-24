@@ -47,6 +47,8 @@ pub(super) const TEXT: Strings = Strings {
     restore_icon: "恢复原始图标",
     move_to_this_screen: "将窗口移到此屏幕",
     nothing_elsewhere: "另一屏幕上没有打开的窗口",
+    caffeine_on: "咖啡因已开启：电脑保持唤醒",
+    caffeine_off: "咖啡因已关闭",
     clock_small: "小",
     clock_medium: "中",
     clock_large: "大",

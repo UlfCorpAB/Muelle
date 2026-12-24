@@ -1,4 +1,4 @@
-//! Downloads only an explicit, uncached selection. No startup or idle work.
+//! Downloads only what is about to be shown and is not cached yet.
 use std::{
     fs,
     io::{Read, Write},

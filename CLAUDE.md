@@ -25,6 +25,7 @@ Read this first; it picks up where earlier work (in a claude.ai chat) left off.
 | `crates/muelle-config` | `config.json` in `%APPDATA%\Muelle`; `sanitized()` migrates and clamps on load |
 | `crates/muelle-core` | Platform-independent layout, magnification, springs |
 | `crates/muelle-shell` | Windows shell integration; `log::line` writes `%LOCALAPPDATA%\Muelle\muelle.log` |
+| `crates/muelle-wallpapers` | The gallery's wallpapers: download, check, cache, apply, and the slideshow's next one |
 | `spikes` | Experiments that include dock sources with `#[path]`: keep them compiling too |
 
 ## Building and checking locally (Windows)
@@ -429,6 +430,35 @@ cd apps\settings; pnpm test; pnpm build
     `shortcut_in` now leaves out shortcuts of an app of its own (`separate_app`, the rule pinning
     already used), also for jump lists. `native_launch_target` (ignored test) shows what a program
     is opened with.
+
+27. **Wallpaper slideshow, and three wallpapers fewer** (2026-12-24): Settings → Appearance →
+    Wallpapers has a switch and an interval of 5, 15, 30, 45 or 60 minutes.
+    - `apps/dock/src/app/slideshow.rs` has the timer, so it goes on with Settings closed. The first
+      change comes one whole interval after switching it on; choosing a wallpaper by hand starts the
+      wait over, and so does restarting the dock. In the gallery's order, the same on every display.
+    - The work is in `crates/muelle-wallpapers` (moved from Settings): `advance` downloads the next
+      wallpaper if needed; without a connection it goes on with those already downloaded. Failures
+      log "pase de fondos".
+    - "Daydream", "Quiet street" and "Evening ride" (ids 15, 16, 18) are gone. Ids are never used
+      again: `RETIRED` in `scripts/prepare-wallpapers.py`; `wallpaperNames` goes by place in the
+      catalog, not by id. Copies already downloaded stay in `%LOCALAPPDATA%\Muelle\Wallpapers`, so a
+      desktop using one keeps it, and the slideshow goes on from its place.
+    - Config: `wallpaperSlideshow` (off), `wallpaperSlideshowMinutes` (30; any other number becomes
+      the nearest choice, anything else 30).
+    - Originals still download from upstream's repository (`ORIGIN`), so a wallpaper added only to
+      this fork needs that changed first.
+    - Never seen changing a real desktop by its timer.
+
+28. **Caffeine** (2026-12-24): a coffee pot in the menu bar, left of the control center. A click keeps
+    the computer and its displays awake (half full of coffee), another one no longer (empty, faded).
+    - `crates/muelle-shell/src/caffeine.rs`: a Windows power request (`PowerCreateRequest`), listed by
+      `powercfg /requests` as administrator. Released when switched off, when the dock quits or dies,
+      and when the menu bar is switched off. Always off when the dock starts; not in `config.json`.
+    - Drawing: `apps/dock/src/gfx/carafe.rs`; `preview_carafe` (ignored test) writes a picture of it.
+    - Its tooltip is the bar's only one (`hover_tip`, `show_tip` in `menubar.rs`): drawn in the bar's
+      own window, which grows for it only while the pointer is on the button.
+    - `native_caffeine_button...` (ignored test) clicks it in hidden bars, a copy on another display
+      included.
 
 ## Open items
 

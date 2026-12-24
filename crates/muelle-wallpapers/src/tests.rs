@@ -31,7 +31,7 @@ impl Drop for Directory {
 fn original(asset: &catalog::Wallpaper) -> Result<Vec<u8>, String> {
     fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../wallpapers")
+            .join("../../apps/settings/wallpapers")
             .join(&asset.source),
     )
     .map_err(|error| error.to_string())
@@ -59,9 +59,8 @@ fn metadata_matches_all_originals_without_embedding_them_in_the_executable() -> 
 #[test]
 fn invalid_ids_never_access_disk_network_or_windows() {
     let root = Directory::new();
-    let invalid =
-        u8::try_from(catalog::all().map_or(0, |entries| entries.len()) + 1).unwrap_or(255);
-    for id in [0, invalid, 255] {
+    // 15, 16 and 18 were in the gallery once.
+    for id in [0, 15, 16, 18, 25, 255] {
         assert!(
             apply_at(
                 id,
@@ -110,6 +109,75 @@ fn cache_is_reused_offline_repaired_and_preserves_failed_desktop_changes() -> Re
         selected_path(&root.0, &root.0.join("elsewhere/desktop-01.jpg")),
         None
     );
+    Ok(())
+}
+
+#[test]
+fn the_slideshow_goes_round_the_gallery_and_over_what_was_removed() -> Result<(), String> {
+    assert_eq!(following(&[1, 2, 4], Some(1)), [2, 4]);
+    assert_eq!(following(&[1, 2, 4], Some(4)), [1, 2]);
+    assert_eq!(following(&[1, 2, 4], Some(3)), [4, 1, 2]);
+    assert_eq!(following(&[1, 2, 4], Some(9)), [1, 2, 4]);
+    assert_eq!(following(&[1, 2, 4], None), [1, 2, 4]);
+    assert!(following(&[1], Some(1)).is_empty());
+    // Every wallpaper comes up once before the first one is back.
+    let ids: Vec<u8> = catalog::all()?.iter().map(|asset| asset.id).collect();
+    let mut shown = vec![ids[0]];
+    while shown.len() < ids.len() {
+        shown.push(following(&ids, shown.last().copied())[0]);
+    }
+    assert_eq!(shown, ids);
+    assert_eq!(following(&ids, shown.last().copied())[0], ids[0]);
+    Ok(())
+}
+
+#[test]
+fn a_removed_wallpaper_in_use_is_no_selection_but_keeps_its_place() -> Result<(), String> {
+    let root = Directory::new();
+    let evening = root.0.join("Desktop-18.JPG");
+    assert_eq!(selected_path(&root.0, &evening), None);
+    assert_eq!(number_of(&root.0, &evening), Some(18));
+    for other in [
+        "desktop-.jpg",
+        "desktop-300.jpg",
+        "desktop-1.jpg",
+        "beach.jpg",
+    ] {
+        assert_eq!(number_of(&root.0, &root.0.join(other)), None, "{other}");
+    }
+    let mut shown = PathBuf::new();
+    let next = advance_at(&root.0, Some(&evening), fetch, |path| {
+        shown = path.to_owned();
+        Ok(())
+    })?;
+    assert_eq!(next, 19);
+    assert_eq!(shown, root.0.join("desktop-19.jpg"));
+    Ok(())
+}
+
+#[test]
+fn without_a_connection_the_slideshow_goes_on_with_what_is_cached() -> Result<(), String> {
+    let root = Directory::new();
+    let refuse = |_: &Path| -> Result<(), String> { panic!("nothing to show") };
+    let mut tries = 0;
+    let mut offline = |_: &catalog::Wallpaper, _: &mut fs::File| {
+        tries += 1;
+        Err("no network".to_owned())
+    };
+    assert_eq!(
+        advance_at(&root.0, None, &mut offline, refuse),
+        Err("no network".into())
+    );
+    cache::materialize(entry(4)?, &root.0, fetch)?;
+    let first = root.0.join("desktop-01.jpg");
+    assert_eq!(
+        advance_at(&root.0, Some(&first), &mut offline, |_| Ok(())),
+        Ok(4)
+    );
+    // The only one at hand is already there: it stays.
+    let fourth = root.0.join("desktop-04.jpg");
+    assert!(advance_at(&root.0, Some(&fourth), &mut offline, refuse).is_err());
+    assert_eq!(tries, 3, "one try each time, not one for every wallpaper");
     Ok(())
 }
 
@@ -171,6 +239,13 @@ fn response_streams_are_bounded_even_without_a_content_length() -> Result<(), St
             size.min(101) as u64
         );
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Reads this computer's wallpaper; never changes it"]
+fn native_quick_and_full_reads_name_the_same_wallpaper() -> Result<(), String> {
+    assert_eq!(in_use(), current_path()?);
     Ok(())
 }
 

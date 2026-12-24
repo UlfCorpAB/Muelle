@@ -11,8 +11,8 @@
 //! With auto-hide on, the bar reserves no space and stays off screen. Resting
 //! the pointer briefly at the top edge reveals it.
 //!
-//! Status items, right to left as on a Mac: clock, control center, search,
-//! network, volume, battery, then Task View and Widgets. Search, Task View and
+//! Status items, right to left as on a Mac: clock, control center, Caffeine
+//! (keeps the computer awake), search, network, volume, battery, then Task View and Widgets. Search, Task View and
 //! Widgets appear only if the user has them on the Windows taskbar. Network
 //! and volume changes arrive through separate notifications; nothing polls.
 
@@ -23,7 +23,7 @@ use muelle_config::{IslandMaterial, IslandStyle, Language};
 use muelle_shell::{
     accessories::{Kind as AccessoryKind, Snapshot as AccessorySnapshot},
     appbar::{AppBar, Edge},
-    launcher,
+    caffeine, launcher,
     media_source::MediaSource,
     status::{self, AudioWatch, Network, NetworkWatch, Privacy, TaskbarButtons, Volume},
     system::{self, Battery},
@@ -268,6 +268,12 @@ const BUBBLE_MUSIC_WIDTH: f32 = 164.0;
 const BUBBLE_PROVIDER_WIDTH: f32 = 62.0;
 const BUBBLE_USAGE_PADDING: f32 = 16.0;
 const PANEL_GAP: f32 = 5.0;
+/// What a button says once the pointer has rested on it.
+const TIP_HEIGHT: f32 = 24.0;
+const TIP_PADDING: f32 = 10.0;
+const TIP_FONT: f32 = 12.0;
+const TIP_AFTER_MS: u32 = 450;
+const TIP_FADE_MS: u32 = 140;
 const PANEL_RADIUS: f32 = 18.0;
 const PANEL_SHADOW_MARGIN: f32 = 20.0;
 const WM_POWERBROADCAST: u32 = 0x0218;
@@ -375,6 +381,8 @@ pub(crate) mod glyph {
 enum Action {
     AccessoryIndicator,
     QuickSettings,
+    /// Keeps the computer awake, or no longer.
+    Caffeine,
     Notifications,
     /// The clock: the user's own target, or the notification center.
     Clock,
@@ -481,6 +489,8 @@ struct Look {
     lyrics: lyrics::State,
     /// The live line is behind the island (`lyrics::tucked`).
     lyrics_tucked: bool,
+    /// Caffeine is on.
+    awake: bool,
     /// The player's output menu while open: each output's name and
     /// whether sound plays there now.
     outputs: Option<Vec<(String, bool)>>,
@@ -920,6 +930,9 @@ pub struct MenuBar {
     /// The live line set off behind the island, or back, then.
     live_tuck: Option<Instant>,
     live_hover: bool,
+    /// The words under a button, while the pointer is on it (`hover_tip`).
+    tip: Option<ContainerVisual>,
+    tip_over: bool,
     /// The player's artist, a link to their page, underlined under the pointer.
     artist_link: Option<ArtistLink>,
     artist_hover: bool,
@@ -1789,6 +1802,8 @@ impl MenuBar {
             live_line: None,
             live_tuck: None,
             live_hover: false,
+            tip: None,
+            tip_over: false,
             artist_link: None,
             artist_hover: false,
             live_span: Span::default(),
@@ -2082,12 +2097,10 @@ impl MenuBar {
             };
             let result = self.lend(index, action)?;
             self.sync_progress_watch();
-            // Put away there: here too.
-            if self
-                .look
-                .as_ref()
-                .is_some_and(|look| look.lyrics_tucked != lyrics::tucked())
-            {
+            // Put away there, or Caffeine turned on or off: here too.
+            if self.look.as_ref().is_some_and(|look| {
+                look.lyrics_tucked != lyrics::tucked() || look.awake != caffeine::is_on()
+            }) {
                 self.refresh(gfx)?;
             }
             result
@@ -2451,6 +2464,7 @@ impl MenuBar {
         self.hover_output(x, y)?;
         self.hover_live_line(x, y)?;
         self.hover_artist(x, y)?;
+        self.hover_tip(gfx, x, y)?;
         self.pointer_left_at(gfx, point)
     }
 
@@ -2654,6 +2668,7 @@ impl MenuBar {
         self.hover_output(x, y)?;
         self.hover_live_line(x, y)?;
         self.hover_artist(x, y)?;
+        self.hover_tip(gfx, x, y)?;
         let span = if y >= (self.bounds.bottom - self.bounds.top) as f32 {
             self.panel_span
         } else if self.panel == Some(Island::Volume) {
@@ -2851,7 +2866,7 @@ impl MenuBar {
                 self.visual_height,
                 SWP_NOACTIVATE | show,
             )?;
-            if on_screen && (self.auto_hide || self.panel.is_some()) {
+            if on_screen && (self.auto_hide || self.panel.is_some() || self.tip_over) {
                 // TrackMouseEvent may report a leave immediately after showing
                 // a window. Check real geometry while revealed, including if
                 // no further WM_MOUSEMOVE reaches this window.
@@ -3253,6 +3268,12 @@ impl MenuBar {
             }
             Some(Action::AccessoryIndicator) => {}
             Some(Action::QuickSettings) => launcher::open_quick_settings(),
+            Some(Action::Caffeine) => {
+                if let Err(error) = caffeine::set(!caffeine::is_on()) {
+                    muelle_shell::log::line(&format!("cafeína: {error}"));
+                }
+                return self.refresh(gfx);
+            }
             Some(Action::Notifications) => launcher::open_notifications(),
             Some(Action::Clock) => match &self.clock_target {
                 // A target that no longer opens (an uninstalled app) falls
@@ -3441,6 +3462,7 @@ impl MenuBar {
             usage_refreshing: self.usage.as_ref().is_some_and(UsageMonitor::is_refreshing),
             lyrics: self.lyrics_of(track.as_ref()),
             lyrics_tucked: lyrics::tucked(),
+            awake: caffeine::is_on(),
             track,
             outputs: self.output_rows(),
         };
@@ -3570,6 +3592,7 @@ impl MenuBar {
 
     fn apply_look(&mut self, gfx: &Gfx, mut look: Look) -> Result<()> {
         look.lyrics_tucked = lyrics::tucked();
+        look.awake = caffeine::is_on();
         if self
             .look
             .as_ref()
@@ -3903,6 +3926,8 @@ impl MenuBar {
             Action::Clock,
         ));
         items.push((gfx.control_center_brush(scale, ink)?, Action::QuickSettings));
+        // Before what comes and goes, so that it stays in its place.
+        items.push((gfx.carafe_brush(look.awake, scale, ink)?, Action::Caffeine));
         // Privacy indicators, as the Windows tray shows them: something is
         // using the microphone or camera right now.
         let privacy = status.privacy;
@@ -4139,7 +4164,118 @@ impl MenuBar {
                 speaker: span(speaker_left, speaker_right),
             }),
         );
+        self.tip = None; // Gone with the rest of what was drawn.
+        if self.tip_over && look.panel.is_none() {
+            self.show_tip(gfx, look, false)?;
+        }
         self.place()
+    }
+
+    /// Resting on the Caffeine button says what it does and whether it is on.
+    fn hover_tip(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
+        let over = self.panel.is_none()
+            && self.panel_closing.is_none()
+            && y >= 0.0
+            && y < (self.bounds.bottom - self.bounds.top) as f32
+            && self
+                .zones
+                .iter()
+                .find(|(left, right, _)| x >= *left && x < *right)
+                .is_some_and(|(_, _, action)| *action == Action::Caffeine);
+        if over == self.tip_over {
+            return Ok(());
+        }
+        self.tip_over = over;
+        if !over {
+            if let Some(tip) = self.tip.take() {
+                self.surface.Children()?.Remove(&tip)?;
+                self.visual_height = self.bounds.bottom - self.bounds.top;
+                self.place()?;
+            }
+            return Ok(());
+        }
+        let Some(look) = self.look.take() else {
+            return Ok(());
+        };
+        let shown = self.show_tip(gfx, &look, true);
+        self.look = Some(look);
+        shown?;
+        self.place()?;
+        let mut track = TRACKMOUSEEVENT {
+            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: self.hwnd,
+            dwHoverTime: 0,
+        };
+        // SAFETY: `track` describes our live window.
+        unsafe { TrackMouseEvent(&mut track)? };
+        Ok(())
+    }
+
+    /// Draws the words under the Caffeine button; the window then has to grow
+    /// for them (`place`). `wait`: only after a moment.
+    fn show_tip(&mut self, gfx: &Gfx, look: &Look, wait: bool) -> Result<()> {
+        let Some((left, right, _)) = self
+            .zones
+            .iter()
+            .find(|(_, _, action)| *action == Action::Caffeine)
+        else {
+            return Ok(());
+        };
+        let px = |logical: f32| (logical * look.scale).round();
+        let texts = strings::text();
+        let text = if look.awake {
+            texts.caffeine_on
+        } else {
+            texts.caffeine_off
+        };
+        let ink = if look.light { Ink::Dark } else { Ink::Light };
+        let label = gfx.text_brush_sized(text, look.scale, TIP_FONT, false, ink)?;
+        let (width, height) = (label.width + 2.0 * px(TIP_PADDING), px(TIP_HEIGHT));
+        let bar = (
+            (look.screen.right - look.screen.left) as f32,
+            (self.bounds.bottom - self.bounds.top) as f32,
+        );
+        let start = ((left + right - width) / 2.0)
+            .min(bar.0 - width - px(HIT_SLOP))
+            .max(px(HIT_SLOP))
+            .round();
+        let span = Span {
+            left: start,
+            right: start + width,
+        };
+        let c = &gfx.compositor;
+        let tip = c.CreateContainerVisual()?;
+        let content = popup_surface(
+            gfx,
+            look.popup_theme(),
+            &tip.Children()?,
+            IslandGeometry::new(span, bar.1 + px(PANEL_GAP), look),
+            height,
+            px(7.0),
+        )?;
+        add_visual(
+            c,
+            &content,
+            &label.brush.cast()?,
+            px(TIP_PADDING),
+            ((height - label.height) / 2.0).round(),
+            label.width,
+            label.height,
+        )?;
+        if wait {
+            tip.SetOpacity(0.0)?;
+            let fade = c.CreateScalarKeyFrameAnimation()?;
+            fade.SetDelayTime(duration_ms(TIP_AFTER_MS))?;
+            fade.SetDuration(duration_ms(TIP_FADE_MS))?;
+            fade.InsertKeyFrame(0.0, 0.0)?;
+            fade.InsertKeyFrame(1.0, 1.0)?;
+            tip.StartAnimation(h!("Opacity"), &fade)?;
+        }
+        self.surface.Children()?.InsertAtTop(&tip)?;
+        self.tip = Some(tip);
+        self.visual_height = (bar.1 + px(PANEL_GAP) + height + px(PANEL_SHADOW_MARGIN)) as i32;
+        Ok(())
     }
 
     #[expect(
@@ -8639,6 +8775,51 @@ mod island_tests {
             current.status.battery_percentage,
             status::battery_percentage_enabled()
         );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Hidden compositor fixture; keeps the computer awake for a moment"]
+    fn native_caffeine_button_switches_every_bar_and_says_so_under_the_pointer() -> Result<()> {
+        use anyhow::Context;
+        let (_queue, gfx) = crate::gfx::lock_clock::private_gfx()?;
+        let mut bar = MenuBar::create(&gfx, false, false, true, MenuBarWidgets::default())?;
+        bar.set_visible(false)?;
+        let screen = bar.look.as_ref().context("initial look")?.screen;
+        // Any display does: the copy is hidden too.
+        bar.set_displays(&gfx, &[screen])?;
+        let place = |bar: &MenuBar| {
+            bar.zones
+                .iter()
+                .position(|(_, _, action)| *action == Action::Caffeine)
+        };
+        assert_eq!(place(&bar), Some(2), "beside the control center");
+        let (left, right, _) = bar.zones[2];
+        let (x, y) = ((left + right) / 2.0, 10.0);
+        let bar_height = bar.visual_height;
+
+        bar.hover_tip(&gfx, x, y)?;
+        assert!(bar.tip.is_some() && bar.visual_height > bar_height);
+        for on in [true, false] {
+            bar.click(&gfx, x, y)?;
+            assert_eq!(caffeine::is_on(), on);
+            for bar in std::iter::once(&bar).chain(&bar.mirrors) {
+                assert_eq!(bar.look.as_ref().map(|look| look.awake), Some(on));
+            }
+            assert!(bar.tip.is_some() && bar.visual_height > bar_height);
+        }
+        bar.hover_tip(&gfx, left - 200.0, y)?;
+        assert!(bar.tip.is_none() && bar.visual_height == bar_height);
+
+        // From the copy on the other display.
+        let copy = bar.mirrors[0].hwnd.0 as isize;
+        for on in [true, false] {
+            bar.with_bar(&gfx, copy, |bar| bar.click(&gfx, x, y))?;
+            assert_eq!(caffeine::is_on(), on);
+            for bar in std::iter::once(&bar).chain(&bar.mirrors) {
+                assert_eq!(bar.look.as_ref().map(|look| look.awake), Some(on));
+            }
+        }
         Ok(())
     }
 

@@ -18,10 +18,17 @@ REPLACEMENTS = ORIGINALS / "replacements"
 PREVIEWS = ROOT / "apps/settings/src/assets/wallpapers"
 CATALOG = ROOT / "apps/settings/src/wallpaper-catalog.ts"
 LIMIT = 32 * 1024 * 1024
+# Wallpapers taken out of the gallery. Their IDs are never used again: a copy
+# may still be on somebody's desktop.
+RETIRED = {15, 16, 18}
 
 
 def originals():
     return sorted(ORIGINALS.glob("desktop-[0-9][0-9].jpg"))
+
+
+def id_of(original):
+    return int(original.stem.removeprefix("desktop-"))
 
 
 def source_for(original):
@@ -32,7 +39,7 @@ def source_for(original):
 def import_images(directory):
     files = originals()
     hashes = {hashlib.sha256(source_for(p).read_bytes()).digest() for p in files}
-    next_id = len(files) + 1
+    next_id = max([id_of(p) for p in files] + list(RETIRED)) + 1
     for source in sorted(directory.iterdir()):
         if not source.is_file() or source.suffix.lower() not in {".jpg", ".jpeg"}:
             continue
@@ -73,9 +80,10 @@ def generate(check):
     if not files:
         raise ValueError("The wallpaper catalog cannot be empty")
     previous = {row['id']: row for row in json.loads((ORIGINALS / 'catalog.json').read_text())} if (ORIGINALS / 'catalog.json').exists() else {}
-    for index, source in enumerate(files, 1):
-        if source.name != f"desktop-{index:02}.jpg":
-            raise ValueError("Original IDs must be contiguous; append, never renumber")
+    ids = [id_of(source) for source in files]
+    if sorted(RETIRED.union(ids)) != list(range(1, len(ids) + len(RETIRED) + 1)):
+        raise ValueError("IDs must be contiguous but for RETIRED; append, never renumber or reuse")
+    for index, source in zip(ids, files):
         selected_source = source_for(source)
         if not 0 < selected_source.stat().st_size <= LIMIT:
             raise ValueError(f"Original size out of bounds: {selected_source.name}")

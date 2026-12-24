@@ -25,6 +25,7 @@ import {
   type WindowsPreferences,
   ICON_SIZE,
   DOCK_EDGE_GAP,
+  SLIDESHOW_MINUTES,
   TRANSPARENCY,
   CORNER_RADIUS,
   glassOf,
@@ -541,7 +542,23 @@ export function App() {
               <WallpaperGallery texts={t} onApplied={(image) => {
                 wallpaperRevision.current += 1;
                 setWallpaper(image);
-              }} />
+              }}>
+                <Row icon={<SettingIcon name="slideshow" />} label={t.wallpaperSlideshow} hint={t.wallpaperSlideshowHint}>
+                  <Toggle label={t.wallpaperSlideshow} checked={config.wallpaperSlideshow ?? false}
+                    onChange={(wallpaperSlideshow) => update({ wallpaperSlideshow })} />
+                </Row>
+                <SubRow label={t.wallpaperSlideshowInterval} open={config.wallpaperSlideshow ?? false}>
+                  <Segmented<string>
+                    label={t.wallpaperSlideshowInterval}
+                    value={String(config.wallpaperSlideshowMinutes ?? 30)}
+                    options={SLIDESHOW_MINUTES.map((minutes) => ({
+                      value: String(minutes),
+                      label: t.wallpaperSlideshowMinutes.replace("{minutes}", String(minutes)),
+                    }))}
+                    onChange={(minutes) => update({ wallpaperSlideshowMinutes: Number(minutes) })}
+                  />
+                </SubRow>
+              </WallpaperGallery>
             </>
           ) : section === "dock" ? (
             <>

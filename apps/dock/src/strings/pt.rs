@@ -47,6 +47,8 @@ pub(super) const TEXT: Strings = Strings {
     restore_icon: "Restaurar ícone &original",
     move_to_this_screen: "&Mover janela para esta tela",
     nothing_elsewhere: "Nada aberto na outra tela",
+    caffeine_on: "Cafeína ativada: o PC não entra em suspensão",
+    caffeine_off: "Cafeína desativada",
     clock_small: "&Pequeno",
     clock_medium: "&Médio",
     clock_large: "&Grande",

@@ -163,6 +163,7 @@ pub(super) fn run_outside(outside: Outside) {
                 });
             }
         }
+        Outside::AskCaffeine(anchor) => super::caffeine::ask(anchor),
         Outside::ChangeIcon(id) => {
             // Like a menu: the dock stays out while the dialogs are open.
             with_app("elegir icono", |app| {
@@ -555,8 +556,8 @@ impl App {
         if matches!(&target, MenuTarget::Clock) {
             return self.clock_command(command);
         }
-        if matches!(&target, MenuTarget::Caffeine) {
-            return self.caffeine_command(command).map(|()| None);
+        if let MenuTarget::Caffeine(anchor) = target {
+            return self.caffeine_command(command, anchor);
         }
         if let MenuTarget::Preview { hwnd, at } = target {
             // Resolve against the current tracker snapshot: the window may

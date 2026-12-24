@@ -17,6 +17,7 @@
 mod activation;
 mod assets;
 mod caffeine;
+mod caffeine_box;
 mod clock;
 mod companion;
 mod desktop;
@@ -483,6 +484,8 @@ pub(crate) enum Outside {
         anchor: POINT,
         look: crate::appearance::Look,
     },
+    /// Ask for how long to stay awake, under this point.
+    AskCaffeine(POINT),
     QuitDock,
     OpenSettings,
     OpenWeatherSettings,
@@ -547,8 +550,8 @@ impl PreviewOrder {
 enum MenuTarget {
     Weather,
     Clock,
-    /// The menu bar's Caffeine button.
-    Caffeine,
+    /// The menu bar's Caffeine button; its menu opened at the point.
+    Caffeine(POINT),
     Entry {
         id: String,
         role: Role,

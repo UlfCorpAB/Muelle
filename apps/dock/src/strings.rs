@@ -73,6 +73,15 @@ pub struct Strings {
     /// In its menu, how long to stay awake: "{minutes}" is the number.
     pub caffeine_minutes: &'static str,
     pub caffeine_until_off: &'static str,
+    pub caffeine_custom: &'static str,
+    /// The box for one's own time: its title, its question and its two
+    /// answers. "{most}" is the largest number of minutes.
+    pub caffeine_name: &'static str,
+    pub caffeine_ask: &'static str,
+    pub caffeine_for: &'static str,
+    pub caffeine_until: &'static str,
+    pub ok: &'static str,
+    pub cancel: &'static str,
     /// In the desktop clock's menu: its sizes, and taking it away.
     pub clock_small: &'static str,
     pub clock_medium: &'static str,

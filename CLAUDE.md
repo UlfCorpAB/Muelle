@@ -453,6 +453,9 @@ cd apps\settings; pnpm test; pnpm build
     keeps the computer and its displays awake (half full of coffee), another one no longer (empty, faded).
     - Right-click (`apps/dock/src/app/caffeine.rs`): awake for 5, 15, 30, 45 or 60 minutes, then off by
       itself, or until turned off. Choosing a time again starts it over; a plain click has no time.
+    - "Custom…" opens a box (`app/caffeine_box.rs`) for 1 to 1440 minutes, or until a 24-hour time
+      (tomorrow's if today's has passed): a Windows dialog whose template is built in memory. `native_box_only_accepts...` (ignored test) tries it without showing
+      it, and with `MUELLE_BOX_PREVIEW` set to a folder writes pictures of it, dark and light.
     - `crates/muelle-shell/src/caffeine.rs`: a Windows power request (`PowerCreateRequest`), listed by
       `powercfg /requests` as administrator. Released when switched off, when the dock quits or dies,
       and when the menu bar is switched off. Always off when the dock starts; not in `config.json`.

@@ -64,11 +64,19 @@ impl Drop for Request {
     }
 }
 
+/// How long it was turned on for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Time {
+    pub lasts: Duration,
+    /// The hour and minute it was asked to last until, if it was that.
+    pub until: Option<(u32, u32)>,
+}
+
 struct On {
     _request: Request,
     /// For how long it was turned on, and since when; without it, until it
     /// is turned off.
-    time: Option<(Duration, Instant)>,
+    time: Option<(Time, Instant)>,
 }
 
 static ON: Mutex<Option<On>> = Mutex::new(None);
@@ -94,7 +102,7 @@ pub fn set(on: bool) -> Result<()> {
 
 /// Turns it on for a time that starts now, or until it is turned off. The
 /// caller has the timer: see `left`.
-pub fn keep(time: Option<Duration>) -> Result<()> {
+pub fn keep(time: Option<Time>) -> Result<()> {
     let mut state = state();
     let time = time.map(|time| (time, Instant::now()));
     match &mut *state {
@@ -111,7 +119,7 @@ pub fn keep(time: Option<Duration>) -> Result<()> {
 
 /// The time it was turned on for, if it is on for a time.
 #[must_use]
-pub fn time() -> Option<Duration> {
+pub fn time() -> Option<Time> {
     state().as_ref()?.time.map(|(time, _)| time)
 }
 
@@ -119,7 +127,7 @@ pub fn time() -> Option<Duration> {
 #[must_use]
 pub fn left() -> Option<Duration> {
     let (time, since) = state().as_ref()?.time?;
-    Some(time.saturating_sub(since.elapsed()))
+    Some(time.lasts.saturating_sub(since.elapsed()))
 }
 
 #[cfg(test)]
@@ -165,16 +173,22 @@ mod tests {
         // For a time: chosen again it starts over, and turning it on
         // without one forgets it.
         let hour = Duration::from_secs(3600);
-        keep(Some(hour))?;
-        assert_eq!(time(), Some(hour));
+        let lasting = |lasts| {
+            Some(Time {
+                lasts,
+                until: Some((23, 30)),
+            })
+        };
+        keep(lasting(hour))?;
+        assert_eq!(time(), lasting(hour));
         assert!(left().is_some_and(|left| left <= hour && left > hour / 2));
         assert_eq!(kept_by_windows() & AWAKE, AWAKE);
-        keep(Some(Duration::ZERO))?;
+        keep(lasting(Duration::ZERO))?;
         assert_eq!(left(), Some(Duration::ZERO));
         assert!(is_on(), "only its timer turns it off");
         keep(None)?;
         assert!(is_on() && time().is_none() && left().is_none());
-        keep(Some(hour))?;
+        keep(lasting(hour))?;
         set(false)?;
         assert!(!is_on() && time().is_none() && left().is_none());
         assert_eq!(kept_by_windows() & AWAKE, before);

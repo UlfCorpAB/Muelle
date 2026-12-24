@@ -184,11 +184,7 @@ fn show_at(
 /// A screen reader or high contrast is on.
 pub(crate) fn needs_native_menu() -> bool {
     let mut reader = BOOL::default();
-    let mut contrast = HIGHCONTRASTW {
-        cbSize: size_of::<HIGHCONTRASTW>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: Each output is a valid structure of the size the call expects.
+    // SAFETY: The output is what the call expects.
     unsafe {
         let _ = SystemParametersInfoW(
             SPI_GETSCREENREADER,
@@ -196,6 +192,17 @@ pub(crate) fn needs_native_menu() -> bool {
             Some((&raw mut reader).cast()),
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
+    }
+    reader.as_bool() || high_contrast()
+}
+
+pub(crate) fn high_contrast() -> bool {
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: The output is a valid structure of the size the call expects.
+    unsafe {
         let _ = SystemParametersInfoW(
             SPI_GETHIGHCONTRAST,
             contrast.cbSize,
@@ -203,7 +210,7 @@ pub(crate) fn needs_native_menu() -> bool {
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
     }
-    reader.as_bool() || contrast.dwFlags.contains(HCF_HIGHCONTRASTON)
+    contrast.dwFlags.contains(HCF_HIGHCONTRASTON)
 }
 
 /* ------------------------------------------------------------ Drawn menu */

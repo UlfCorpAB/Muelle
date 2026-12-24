@@ -31,7 +31,7 @@ pub(super) fn explorer_id() -> String {
 pub(super) fn load_config() -> Config {
     let path = muelle_config::default_path();
     match muelle_config::load(&path) {
-        Ok(Some(config)) => config,
+        Ok(Some(config)) => adopt_main_programs(config),
         Ok(None) => {
             let pins = taskbar_pins();
             let config = Config {
@@ -66,6 +66,45 @@ pub(super) fn apply_explorer_pin(roster: &mut Roster, pinned: bool) {
         roster.unpin(&explorer);
         roster.forget_recent(&explorer);
     }
+}
+
+/// Moves what was saved for a helper process (`tracker::main_program`) to the
+/// program it belongs to: older versions pinned Steam's, which opens nothing.
+fn adopt_main_programs(mut config: Config) -> Config {
+    let adopt = |ids: &mut Vec<String>| {
+        for index in (0..ids.len()).rev() {
+            if let Some(program) = tracker::main_program(&ids[index]) {
+                if ids.contains(&program) {
+                    ids.remove(index);
+                } else {
+                    ids[index] = program;
+                }
+            }
+        }
+    };
+    adopt(&mut config.pinned);
+    adopt(&mut config.recent);
+    for group in &mut config.groups {
+        adopt(&mut group.apps);
+    }
+    if let Some(pins) = &mut config.taskbar_pins {
+        adopt(pins);
+    }
+    let helpers: Vec<String> = config
+        .custom_icons
+        .keys()
+        .filter(|id| tracker::main_program(id).is_some())
+        .cloned()
+        .collect();
+    for helper in helpers {
+        if let (Some(program), Some(file)) = (
+            tracker::main_program(&helper),
+            config.custom_icons.remove(&helper),
+        ) {
+            config.custom_icons.entry(program).or_insert(file);
+        }
+    }
+    config
 }
 
 pub(super) fn roster_from(config: &Config) -> Roster {
@@ -600,6 +639,43 @@ mod dock_preferences_tests {
         assert!(hide_fixed_item(&file.0, Role::App).is_err());
         assert_eq!(std::fs::read(&file.0)?, before);
         Ok(())
+    }
+
+    #[test]
+    fn a_pinned_steam_helper_should_become_steam_and_keep_its_icon() {
+        let helper = r"c:\steam\bin\cef\cef.win64\steamwebhelper.exe".to_owned();
+        let steam = r"c:\steam\steam.exe".to_owned();
+        let config = adopt_main_programs(Config {
+            pinned: vec!["editor".into(), helper.clone(), "browser".into()],
+            recent: vec![steam.clone(), "player".into()],
+            custom_icons: [(helper.clone(), "chosen.png".to_owned())].into(),
+            ..Config::default()
+        });
+        assert_eq!(config.pinned, ["editor", steam.as_str(), "browser"]);
+        assert_eq!(
+            config.custom_icons.get(&steam).map(String::as_str),
+            Some("chosen.png")
+        );
+        assert!(!config.custom_icons.contains_key(&helper));
+        assert_eq!(roster_from(&config).recent(), ["player"]);
+
+        // Both pinned: one stays, with the picture chosen for Steam itself.
+        let both = adopt_main_programs(Config {
+            pinned: vec![steam.clone(), "editor".into(), helper.clone()],
+            custom_icons: [
+                (helper, "helper.png".to_owned()),
+                (steam.clone(), "steam.png".to_owned()),
+            ]
+            .into(),
+            ..Config::default()
+        });
+        assert_eq!(both.pinned, [steam.as_str(), "editor"]);
+        assert_eq!(
+            both.custom_icons.get(&steam).map(String::as_str),
+            Some("steam.png")
+        );
+        assert_eq!(both.custom_icons.len(), 1);
+        assert_eq!(adopt_main_programs(both.clone()), both);
     }
 
     #[test]

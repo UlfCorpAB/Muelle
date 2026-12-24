@@ -49,6 +49,17 @@ pub struct TrackedWindow {
     pub minimized: bool,
 }
 
+/// The program to open for a helper that only shows another program's
+/// windows: Steam's belong to `steamwebhelper.exe`, which does nothing when
+/// started by itself. `None` for any other program.
+#[must_use]
+pub fn main_program(path: &str) -> Option<String> {
+    let path = path.to_lowercase();
+    let folder = path.strip_suffix(r"\steamwebhelper.exe")?;
+    let (steam, _) = folder.rsplit_once(r"\bin\cef\")?;
+    Some(format!(r"{steam}\steam.exe"))
+}
+
 #[must_use]
 pub fn normalize_id(id: &str) -> String {
     // Shortcuts kept as pins (see `pins::shortcut_id`) keep their case: the
@@ -56,7 +67,7 @@ pub fn normalize_id(id: &str) -> String {
     if id.starts_with(APPS_FOLDER) || is_shortcut(id) || crate::browser_profiles::is_profile(id) {
         id.to_owned()
     } else {
-        id.to_lowercase()
+        main_program(id).unwrap_or_else(|| id.to_lowercase())
     }
 }
 
@@ -1470,6 +1481,25 @@ mod tests {
             normalize_id("C:\\Windows\\Explorer.EXE"),
             "c:\\windows\\explorer.exe"
         );
+    }
+
+    #[test]
+    fn normalize_id_should_take_steams_window_helper_for_steam() {
+        for folder in ["cef.win64", "cef.win7x64"] {
+            assert_eq!(
+                normalize_id(&format!(
+                    r"D:\Games\Steam\bin\cef\{folder}\steamwebhelper.exe"
+                )),
+                r"d:\games\steam\steam.exe"
+            );
+        }
+        // Somewhere else it is not known which program it belongs to.
+        for other in [
+            r"c:\tools\steamwebhelper.exe",
+            r"c:\steam\bin\cef\cef.win64\other.exe",
+        ] {
+            assert_eq!(normalize_id(other), other);
+        }
     }
 
     #[test]

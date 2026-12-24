@@ -417,6 +417,12 @@ cd apps\settings; pnpm test; pnpm build
       after ("quedó siempre visible" in the log). A window its user pinned is left alone.
     - Upstream knows the symptom for Edge and Brave (`recover_browser_z_order`, an opt-in feature).
 
+25. **Steam's icon opens Steam** (2026-12-24): Steam's windows belong to `steamwebhelper.exe`, which
+    does nothing when started by itself, so a pin made from an open window opened nothing.
+    `tracker::main_program` (used by `normalize_id`) takes the helper for `steam.exe`;
+    `adopt_main_programs` (`app/preferences.rs`) moves old pins, recents, groups and chosen icons
+    over when the dock starts. Another app with such a helper goes in `main_program`.
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

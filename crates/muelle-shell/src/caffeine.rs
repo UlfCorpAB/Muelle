@@ -1,8 +1,13 @@
-//! Caffeine: keeps the computer and its displays awake while it is on.
+//! Caffeine: keeps the computer and its displays awake while it is on, and
+//! the user available in chat apps (see `presence`).
 //!
-//! It asks Windows itself with a power request, as video players do, instead
-//! of pretending that a key was pressed. Windows lists it with its reason in
-//! `powercfg /requests`, and drops it if Muelle ends in any way.
+//! It asks Windows itself with a power request, as video players do. Windows
+//! lists it with its reason in `powercfg /requests`, and drops it if Muelle
+//! ends in any way.
+
+mod presence;
+
+pub use presence::idle;
 
 use std::{
     sync::{Mutex, MutexGuard, PoisonError},
@@ -74,6 +79,8 @@ pub struct Time {
 
 struct On {
     _request: Request,
+    /// Without it (no thread to be had) the computer still stays awake.
+    _presence: Option<presence::Presence>,
     /// For how long it was turned on, and since when; without it, until it
     /// is turned off.
     time: Option<(Time, Instant)>,
@@ -110,6 +117,9 @@ pub fn keep(time: Option<Time>) -> Result<()> {
         None => {
             *state = Some(On {
                 _request: Request::new()?,
+                _presence: presence::Presence::new()
+                    .inspect_err(|error| crate::log::line(&format!("cafeína: {error}")))
+                    .ok(),
                 time,
             });
         }

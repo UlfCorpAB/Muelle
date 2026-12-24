@@ -521,22 +521,8 @@ impl App {
     /// without a pause, the mascot yawns along the dock. Not during full
     /// screen (a call, a film), which counts as the reminder's turn.
     pub(super) fn break_tick(&mut self) -> Result<()> {
-        use windows::Win32::{
-            System::SystemInformation::GetTickCount,
-            UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
-        };
-        let mut last = LASTINPUTINFO {
-            cbSize: size_of::<LASTINPUTINFO>() as u32,
-            dwTime: 0,
-        };
-        // SAFETY: `last` has its size set and lives for the call.
-        let idle = if unsafe { GetLastInputInfo(&mut last) }.as_bool() {
-            // SAFETY: No arguments.
-            let now = unsafe { GetTickCount() };
-            std::time::Duration::from_millis(u64::from(now.wrapping_sub(last.dwTime)))
-        } else {
-            std::time::Duration::ZERO
-        };
+        // Caffeine's key is no sign of someone at work.
+        let idle = muelle_shell::caffeine::idle();
         if self.moments.break_due(idle, Instant::now())
             && self.can_perform()
             && let Some(place) = self.dock_edge()

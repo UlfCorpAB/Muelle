@@ -459,6 +459,13 @@ cd apps\settings; pnpm test; pnpm build
     - `crates/muelle-shell/src/caffeine.rs`: a Windows power request (`PowerCreateRequest`), listed by
       `powercfg /requests` as administrator. Released when switched off, when the dock quits or dies,
       and when the menu bar is switched off. Always off when the dock starts; not in `config.json`.
+    - Keeps the owner "available" in Teams (`caffeine/presence.rs`): chat apps go by Windows' time since
+      the last input, which a power request does not reset (measured). Every 59 s, if nobody touched
+      anything for 30 s, F15 is let go of, as the Caffeine app does
+      (or the mouse moved by nothing, if Windows dropped the key: seen once, cause unknown). `caffeine::idle` leaves that key
+      out: use it, not `GetLastInputInfo`, for whether the owner is there (the break reminder does).
+      `native_key_resets...` and `native_thread_presses...` (ignored tests, hands off) measure both. Not tried with Teams itself. No help on a
+      locked PC, or with a program running as administrator in front (Windows drops the key).
     - Drawing: `apps/dock/src/gfx/carafe.rs`; `preview_carafe` (ignored test) writes a picture of it.
     - Its tooltip is the bar's only one (`hover_tip`, `show_tip` in `menubar.rs`): drawn in the bar's
       own window, which grows for it only while the pointer is on the button.

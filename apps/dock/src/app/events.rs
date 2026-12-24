@@ -212,12 +212,15 @@ pub fn menu_bar_tray_changed(registry: bool) {
         Ok(())
     });
 }
-pub fn menu_bar_tray_context(x: f32, y: f32) {
-    with_app("menú de bandeja", |app| {
-        if let Some(bar) = &app.menubar {
+pub fn menu_bar_context(x: f32, y: f32) {
+    with_app_then("menú de la barra superior", |app| {
+        if let Some(bar) = &mut app.menubar {
+            if let Some(anchor) = bar.caffeine_menu_anchor(&app.gfx, x, y)? {
+                return Ok(Some(super::caffeine::menu(&app.gfx, anchor)));
+            }
             bar.tray_context(x, y);
         }
-        Ok(())
+        Ok(None)
     });
 }
 
@@ -235,7 +238,12 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
         let mut playing = None;
         let outside = primary.with_bar(&gfx, hwnd.0 as isize, |bar| {
             match event {
-                MirrorEvent::Context(x, y) => bar.tray_context(x, y),
+                MirrorEvent::Context(x, y) => {
+                    if let Some(anchor) = bar.caffeine_menu_anchor(&gfx, x, y)? {
+                        return Ok(Some(super::caffeine::menu(&gfx, anchor)));
+                    }
+                    bar.tray_context(x, y);
+                }
                 MirrorEvent::Press(x, y) => {
                     if !bar.press_progress(&gfx, x, y)? {
                         bar.press_volume(&gfx, x, y)?;
@@ -839,6 +847,7 @@ pub(super) unsafe extern "system" fn wndproc(
             app.next_wallpaper();
             Ok(())
         }),
+        WM_TIMER if w.0 == super::caffeine::TIMER => with_app("cafeína", App::time_caffeine),
         WM_TIMER if w.0 == super::desktop::PLACE_TIMER => {
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe {

@@ -49,6 +49,8 @@ pub(super) const TEXT: Strings = Strings {
     nothing_elsewhere: "لا شيء مفتوح على الشاشة الأخرى",
     caffeine_on: "الكافيين مفعّل: يبقى الكمبيوتر مستيقظًا",
     caffeine_off: "الكافيين متوقف",
+    caffeine_minutes: "{minutes} دقيقة",
+    caffeine_until_off: "حتى أوقفه",
     clock_small: "صغيرة",
     clock_medium: "متوسطة",
     clock_large: "كبيرة",

@@ -49,6 +49,8 @@ pub(super) const TEXT: Strings = Strings {
     nothing_elsewhere: "অন্য স্ক্রিনে কিছু খোলা নেই",
     caffeine_on: "ক্যাফেইন চালু: PC স্লিপে যাবে না",
     caffeine_off: "ক্যাফেইন বন্ধ",
+    caffeine_minutes: "{minutes} মিনিট",
+    caffeine_until_off: "আমি বন্ধ না করা পর্যন্ত",
     clock_small: "ছোট",
     clock_medium: "মাঝারি",
     clock_large: "বড়",

@@ -4,7 +4,10 @@
 //! of pretending that a key was pressed. Windows lists it with its reason in
 //! `powercfg /requests`, and drops it if Muelle ends in any way.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
 
 use windows::{
     Win32::{
@@ -61,24 +64,62 @@ impl Drop for Request {
     }
 }
 
-static REQUEST: Mutex<Option<Request>> = Mutex::new(None);
+struct On {
+    _request: Request,
+    /// For how long it was turned on, and since when; without it, until it
+    /// is turned off.
+    time: Option<(Duration, Instant)>,
+}
 
-fn request() -> MutexGuard<'static, Option<Request>> {
-    REQUEST.lock().unwrap_or_else(PoisonError::into_inner)
+static ON: Mutex<Option<On>> = Mutex::new(None);
+
+fn state() -> MutexGuard<'static, Option<On>> {
+    ON.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[must_use]
 pub fn is_on() -> bool {
-    request().is_some()
+    state().is_some()
 }
 
-/// Turns it on or off. If Windows refuses, it stays off.
+/// Turns it on until it is turned off, or off. If Windows refuses, it stays
+/// off.
 pub fn set(on: bool) -> Result<()> {
-    let mut request = request();
-    if on != request.is_some() {
-        *request = on.then(Request::new).transpose()?;
+    if on {
+        return keep(None);
+    }
+    *state() = None;
+    Ok(())
+}
+
+/// Turns it on for a time that starts now, or until it is turned off. The
+/// caller has the timer: see `left`.
+pub fn keep(time: Option<Duration>) -> Result<()> {
+    let mut state = state();
+    let time = time.map(|time| (time, Instant::now()));
+    match &mut *state {
+        Some(on) => on.time = time,
+        None => {
+            *state = Some(On {
+                _request: Request::new()?,
+                time,
+            });
+        }
     }
     Ok(())
+}
+
+/// The time it was turned on for, if it is on for a time.
+#[must_use]
+pub fn time() -> Option<Duration> {
+    state().as_ref()?.time.map(|(time, _)| time)
+}
+
+/// What is left of that time: zero once it is over.
+#[must_use]
+pub fn left() -> Option<Duration> {
+    let (time, since) = state().as_ref()?.time?;
+    Some(time.saturating_sub(since.elapsed()))
 }
 
 #[cfg(test)]
@@ -120,6 +161,23 @@ mod tests {
             // Something else may have been keeping it awake all along.
             assert_eq!(kept_by_windows() & AWAKE, before);
         }
+
+        // For a time: chosen again it starts over, and turning it on
+        // without one forgets it.
+        let hour = Duration::from_secs(3600);
+        keep(Some(hour))?;
+        assert_eq!(time(), Some(hour));
+        assert!(left().is_some_and(|left| left <= hour && left > hour / 2));
+        assert_eq!(kept_by_windows() & AWAKE, AWAKE);
+        keep(Some(Duration::ZERO))?;
+        assert_eq!(left(), Some(Duration::ZERO));
+        assert!(is_on(), "only its timer turns it off");
+        keep(None)?;
+        assert!(is_on() && time().is_none() && left().is_none());
+        keep(Some(hour))?;
+        set(false)?;
+        assert!(!is_on() && time().is_none() && left().is_none());
+        assert_eq!(kept_by_windows() & AWAKE, before);
         Ok(())
     }
 }

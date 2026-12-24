@@ -70,6 +70,9 @@ pub struct Strings {
     /// What the menu bar's Caffeine button says under the pointer.
     pub caffeine_on: &'static str,
     pub caffeine_off: &'static str,
+    /// In its menu, how long to stay awake: "{minutes}" is the number.
+    pub caffeine_minutes: &'static str,
+    pub caffeine_until_off: &'static str,
     /// In the desktop clock's menu: its sizes, and taking it away.
     pub clock_small: &'static str,
     pub clock_medium: &'static str,

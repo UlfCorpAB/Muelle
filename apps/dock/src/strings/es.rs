@@ -57,6 +57,8 @@ pub(super) const TEXT: Strings = Strings {
     nothing_elsewhere: "Nada abierto en la otra pantalla",
     caffeine_on: "Cafeína activada: el equipo no se suspende",
     caffeine_off: "Cafeína desactivada",
+    caffeine_minutes: "{minutes} minutos",
+    caffeine_until_off: "&Hasta que la desactive",
     clock_small: "&Pequeño",
     clock_medium: "&Mediano",
     clock_large: "&Grande",

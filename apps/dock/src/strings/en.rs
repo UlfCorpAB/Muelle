@@ -57,6 +57,8 @@ pub(super) const TEXT: Strings = Strings {
     nothing_elsewhere: "Nothing Open on the Other Screen",
     caffeine_on: "Caffeine is on: this PC stays awake",
     caffeine_off: "Caffeine is off",
+    caffeine_minutes: "{minutes} minutes",
+    caffeine_until_off: "&Until I Turn It Off",
     clock_small: "Sm&all",
     clock_medium: "&Medium",
     clock_large: "&Large",

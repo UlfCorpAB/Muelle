@@ -49,6 +49,8 @@ pub(super) const TEXT: Strings = Strings {
     nothing_elsewhere: "दूसरी स्क्रीन पर कुछ खुला नहीं है",
     caffeine_on: "कैफ़ीन चालू है: PC स्लीप में नहीं जाएगा",
     caffeine_off: "कैफ़ीन बंद है",
+    caffeine_minutes: "{minutes} मिनट",
+    caffeine_until_off: "जब तक मैं बंद न करूँ",
     clock_small: "छोटी",
     clock_medium: "मध्यम",
     clock_large: "बड़ी",

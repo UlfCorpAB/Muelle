@@ -449,8 +449,10 @@ cd apps\settings; pnpm test; pnpm build
       this fork needs that changed first.
     - Never seen changing a real desktop by its timer.
 
-28. **Caffeine** (2026-12-24): a coffee pot in the menu bar, left of the control center. A click keeps
-    the computer and its displays awake (half full of coffee), another one no longer (empty, faded).
+28. **Caffeine** (2026-12-24): a coffee pot in the menu bar, the leftmost of the status items. A click
+    keeps the computer and its displays awake (half full of coffee), another one no longer (empty, faded).
+    - Right-click (`apps/dock/src/app/caffeine.rs`): awake for 5, 15, 30, 45 or 60 minutes, then off by
+      itself, or until turned off. Choosing a time again starts it over; a plain click has no time.
     - `crates/muelle-shell/src/caffeine.rs`: a Windows power request (`PowerCreateRequest`), listed by
       `powercfg /requests` as administrator. Released when switched off, when the dock quits or dies,
       and when the menu bar is switched off. Always off when the dock starts; not in `config.json`.

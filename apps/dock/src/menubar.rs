@@ -11,10 +11,11 @@
 //! With auto-hide on, the bar reserves no space and stays off screen. Resting
 //! the pointer briefly at the top edge reveals it.
 //!
-//! Status items, right to left as on a Mac: clock, control center, Caffeine
-//! (keeps the computer awake), search, network, volume, battery, then Task View and Widgets. Search, Task View and
-//! Widgets appear only if the user has them on the Windows taskbar. Network
-//! and volume changes arrive through separate notifications; nothing polls.
+//! Status items, right to left as on a Mac: clock, control center, search,
+//! network, volume, battery, then Task View and Widgets, and at the far left
+//! Caffeine (keeps the computer awake). Search, Task View and Widgets appear
+//! only if the user has them on the Windows taskbar. Network and volume
+//! changes arrive through separate notifications; nothing polls.
 
 use anyhow::Result;
 #[path = "menubar/keyboard.rs"]
@@ -1103,7 +1104,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         TRAY_CHANGED => app::menu_bar_tray_changed(false),
         TRAY_REGISTRY_CHANGED => app::menu_bar_tray_changed(true),
         WM_RBUTTONUP => {
-            app::menu_bar_tray_context((l.0 & 0xFFFF) as i16 as f32, (l.0 >> 16) as i16 as f32)
+            app::menu_bar_context((l.0 & 0xFFFF) as i16 as f32, (l.0 >> 16) as i16 as f32)
         }
         WM_LBUTTONDOWN => {
             launcher::note_menu_bar_press();
@@ -3368,14 +3369,28 @@ impl MenuBar {
     }
 
     pub fn input_switcher_anchor(&self, x: f32, y: f32) -> Option<POINT> {
+        self.menu_anchor(Action::InputLanguage, x, y)
+    }
+
+    /// Where the Caffeine button's menu opens, if (x, y) is on the button.
+    /// Its words and any open panel make room.
+    pub fn caffeine_menu_anchor(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<Option<POINT>> {
+        let anchor = self.menu_anchor(Action::Caffeine, x, y);
+        if anchor.is_some() {
+            self.dismiss_island(gfx)?;
+            self.hover_tip(gfx, -1.0, -1.0)?;
+        }
+        Ok(anchor)
+    }
+
+    /// Under the item for `wanted`, if (x, y) is on it.
+    fn menu_anchor(&self, wanted: Action, x: f32, y: f32) -> Option<POINT> {
         if y < 0.0 || y >= (self.bounds.bottom - self.bounds.top) as f32 {
             return None;
         }
         self.zones
             .iter()
-            .find(|(left, right, action)| {
-                x >= *left && x < *right && matches!(action, Action::InputLanguage)
-            })
+            .find(|(left, right, action)| x >= *left && x < *right && *action == wanted)
             .map(|(left, right, _)| POINT {
                 x: self.bounds.left + ((left + right) * 0.5) as i32,
                 y: self.bounds.bottom + 6,
@@ -3926,8 +3941,6 @@ impl MenuBar {
             Action::Clock,
         ));
         items.push((gfx.control_center_brush(scale, ink)?, Action::QuickSettings));
-        // Before what comes and goes, so that it stays in its place.
-        items.push((gfx.carafe_brush(look.awake, scale, ink)?, Action::Caffeine));
         // Privacy indicators, as the Windows tray shows them: something is
         // using the microphone or camera right now.
         let privacy = status.privacy;
@@ -4020,6 +4033,8 @@ impl MenuBar {
         if status.buttons.widgets {
             items.push((symbol(&[(glyph::WIDGETS, 1.0)])?, Action::Widgets));
         }
+        // Always the leftmost.
+        items.push((gfx.carafe_brush(look.awake, scale, ink)?, Action::Caffeine));
         let mut speaker = None;
         for (index, (item, action)) in items.iter().enumerate() {
             let zone_right = right;
@@ -8793,8 +8808,15 @@ mod island_tests {
                 .iter()
                 .position(|(_, _, action)| *action == Action::Caffeine)
         };
-        assert_eq!(place(&bar), Some(2), "beside the control center");
-        let (left, right, _) = bar.zones[2];
+        let index = place(&bar).context("caffeine zone")?;
+        let (left, right, _) = bar.zones[index];
+        let control_center = bar
+            .zones
+            .iter()
+            .position(|(_, _, action)| *action == Action::QuickSettings)
+            .context("control center zone")?;
+        assert_eq!(index, bar.zones.len() - 1, "the leftmost status item");
+        assert!(index > control_center && right <= bar.zones[control_center].0);
         let (x, y) = ((left + right) / 2.0, 10.0);
         let bar_height = bar.visual_height;
 
@@ -8808,6 +8830,13 @@ mod island_tests {
             }
             assert!(bar.tip.is_some() && bar.visual_height > bar_height);
         }
+        // Its menu takes the place of the words.
+        assert!(bar.caffeine_menu_anchor(&gfx, left - 200.0, y)?.is_none());
+        assert!(bar.tip.is_some());
+        let anchor = bar.caffeine_menu_anchor(&gfx, x, y)?.context("menu")?;
+        assert!(anchor.y >= bar.bounds.bottom);
+        assert!(bar.tip.is_none() && bar.visual_height == bar_height);
+        bar.hover_tip(&gfx, x, y)?;
         bar.hover_tip(&gfx, left - 200.0, y)?;
         assert!(bar.tip.is_none() && bar.visual_height == bar_height);
 

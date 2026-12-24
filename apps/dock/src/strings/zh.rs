@@ -49,6 +49,8 @@ pub(super) const TEXT: Strings = Strings {
     nothing_elsewhere: "另一屏幕上没有打开的窗口",
     caffeine_on: "咖啡因已开启：电脑保持唤醒",
     caffeine_off: "咖啡因已关闭",
+    caffeine_minutes: "{minutes} 分钟",
+    caffeine_until_off: "直到我关闭",
     clock_small: "小",
     clock_medium: "中",
     clock_large: "大",

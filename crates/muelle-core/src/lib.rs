@@ -10,3 +10,4 @@ pub mod magnify;
 pub mod preview;
 pub mod roster;
 pub mod spring;
+pub mod work_timer;

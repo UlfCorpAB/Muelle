@@ -39,6 +39,7 @@ mod rendering;
 mod slideshow;
 mod visibility;
 mod weather;
+mod work_timer;
 pub(crate) use weather::popup_signal as weather_popup_signal;
 pub(crate) use weather::signal as weather_signal;
 

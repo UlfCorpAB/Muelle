@@ -11,6 +11,8 @@ pub mod clock;
 pub mod lock_clock;
 #[path = "gfx/numerals.rs"]
 pub mod numerals;
+#[path = "gfx/timer.rs"]
+pub mod timer;
 #[path = "gfx/vibrancy.rs"]
 mod vibrancy;
 #[path = "gfx/weather.rs"]
@@ -1303,6 +1305,65 @@ impl Gfx {
         ink: Ink,
     ) -> Result<LabelBrush> {
         self.draw_text_brush(text, scale, font_size, bold, ink, None, false)
+    }
+
+    /// A number or a time in semibold, with digits that all take as much
+    /// room: in the interface font a 1 is narrow, and a 7 leans on a colon.
+    pub fn counting_brush(&self, text: &str, scale: f32, font_size: f32) -> Result<LabelBrush> {
+        // SAFETY: Strings and structures passed to each call live through it.
+        let lay = |sign: char| -> Result<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
+            unsafe {
+                let format = self.dwrite.CreateTextFormat(
+                    text_font(),
+                    None,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    font_size * scale,
+                    w!(""),
+                )?;
+                let layout =
+                    self.dwrite
+                        .CreateTextLayout(&[sign as u16], &format, 4096.0, 256.0)?;
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut metrics)?;
+                Ok((layout, metrics))
+            }
+        };
+        let zero = lay('0')?.1;
+        let mut signs = Vec::with_capacity(text.len());
+        let mut end = 0.0;
+        for sign in text.chars() {
+            let (layout, own) = lay(sign)?;
+            let room = if sign.is_ascii_digit() {
+                zero.width
+            } else {
+                own.width
+            };
+            signs.push((layout, end + (room - own.width) / 2.0));
+            end += room;
+        }
+        let (width, height) = (end.ceil().max(1.0), zero.height.ceil().max(1.0));
+        let brush = self.draw(width as u32, height as u32, |dc| {
+            // SAFETY: The brush and layouts live for the drawing calls.
+            unsafe {
+                let ink = dc.CreateSolidColorBrush(&WHITE, None)?;
+                for (layout, x) in &signs {
+                    dc.DrawTextLayout(
+                        Vector2 { X: *x, Y: 0.0 },
+                        layout,
+                        &ink,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                }
+            }
+            Ok(())
+        })?;
+        Ok(LabelBrush {
+            brush,
+            width,
+            height,
+        })
     }
 
     /// Single line, elided to the available physical width.

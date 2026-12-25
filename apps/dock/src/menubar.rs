@@ -13,13 +13,18 @@
 //!
 //! Status items, right to left as on a Mac: clock, control center, search,
 //! network, volume, battery, then Task View and Widgets, and at the far left
-//! Caffeine (keeps the computer awake). Search, Task View and Widgets appear
-//! only if the user has them on the Windows taskbar. Network and volume
-//! changes arrive through separate notifications; nothing polls.
+//! Caffeine (keeps the computer awake) and the work timer. Search, Task View
+//! and Widgets appear only if the user has them on the Windows taskbar.
+//! Network and volume changes arrive through separate notifications; nothing
+//! polls.
 
 use anyhow::Result;
 #[path = "menubar/keyboard.rs"]
 mod keyboard;
+#[path = "menubar/timer.rs"]
+mod timer;
+#[path = "menubar/timer_strip.rs"]
+mod timer_strip;
 use muelle_config::{IslandMaterial, IslandStyle, Language};
 use muelle_shell::{
     accessories::{Kind as AccessoryKind, Snapshot as AccessorySnapshot},
@@ -308,6 +313,8 @@ struct HitZones {
     panel_bottom: i32,
     /// The speaker icon while its volume slider is open, else empty.
     speaker: (i32, i32),
+    /// The work timer while it is open, else empty.
+    timer: (i32, i32),
 }
 
 impl HitZones {
@@ -316,7 +323,7 @@ impl HitZones {
         let within = |(left, right): (i32, i32)| point.x >= left && point.x < right;
         let in_bar = point.y >= self.bar_top && point.y < self.bar_bottom;
         let in_panel = point.y >= self.bar_bottom && point.y < self.panel_bottom;
-        (in_bar && (within(self.triggers) || within(self.speaker)))
+        (in_bar && (within(self.triggers) || within(self.speaker) || within(self.timer)))
             || (in_panel && within(self.panel))
     }
 
@@ -384,6 +391,8 @@ enum Action {
     QuickSettings,
     /// Keeps the computer awake, or no longer.
     Caffeine,
+    /// The work timer, or one of its buttons.
+    Timer(timer::Press),
     Notifications,
     /// The clock: the user's own target, or the notification center.
     Clock,
@@ -492,6 +501,8 @@ struct Look {
     lyrics_tucked: bool,
     /// Caffeine is on.
     awake: bool,
+    /// What the work timer shows on this bar.
+    timer: timer_strip::Face,
     /// The player's output menu while open: each output's name and
     /// whether sound plays there now.
     outputs: Option<Vec<(String, bool)>>,
@@ -934,6 +945,9 @@ pub struct MenuBar {
     /// The words under a button, while the pointer is on it (`hover_tip`).
     tip: Option<ContainerVisual>,
     tip_over: bool,
+    /// The work timer is open on this bar: to set it, or for its buttons.
+    timer_open: bool,
+    timer: timer::TimerView,
     /// The player's artist, a link to their page, underlined under the pointer.
     artist_link: Option<ArtistLink>,
     artist_hover: bool,
@@ -1805,6 +1819,8 @@ impl MenuBar {
             live_hover: false,
             tip: None,
             tip_over: false,
+            timer_open: false,
+            timer: timer::TimerView::default(),
             artist_link: None,
             artist_hover: false,
             live_span: Span::default(),
@@ -2045,10 +2061,10 @@ impl MenuBar {
         };
         let active = self.active_display;
         // One popup at a time: the primary bar's closes the copies'.
-        let open_here = self.panel.is_some();
+        let open_here = self.has_open();
         for index in 0..self.mirrors.len() {
             let result = self.lend(index, |bar| {
-                if open_here && bar.panel.is_some() {
+                if open_here && bar.has_open() {
                     bar.dismiss_island(gfx)?;
                 }
                 bar.follow(gfx, &look, active)
@@ -2098,9 +2114,12 @@ impl MenuBar {
             };
             let result = self.lend(index, action)?;
             self.sync_progress_watch();
-            // Put away there, or Caffeine turned on or off: here too.
+            // Put away there, or Caffeine turned on or off, or the timer
+            // started or stopped: here too.
             if self.look.as_ref().is_some_and(|look| {
-                look.lyrics_tucked != lyrics::tucked() || look.awake != caffeine::is_on()
+                look.lyrics_tucked != lyrics::tucked()
+                    || look.awake != caffeine::is_on()
+                    || look.timer != self.timer_face()
             }) {
                 self.refresh(gfx)?;
             }
@@ -2110,19 +2129,24 @@ impl MenuBar {
         Ok(Some(result))
     }
 
+    /// Whether a popup or the work timer is open on this bar.
+    fn has_open(&self) -> bool {
+        self.panel.is_some() || self.timer_open
+    }
+
     /// Closes the popups of the bars other than `hwnd` once it has one open.
     fn close_other_panels(&mut self, gfx: &Gfx, hwnd: isize) -> Result<()> {
         let opened = std::iter::once(&*self)
             .chain(&self.mirrors)
-            .any(|bar| bar.hwnd.0 as isize == hwnd && bar.panel.is_some());
+            .any(|bar| bar.hwnd.0 as isize == hwnd && bar.has_open());
         if !opened {
             return Ok(());
         }
-        if self.hwnd.0 as isize != hwnd && self.panel.is_some() {
+        if self.hwnd.0 as isize != hwnd && self.has_open() {
             self.dismiss_island(gfx)?;
         }
         for index in 0..self.mirrors.len() {
-            if self.mirrors[index].hwnd.0 as isize != hwnd && self.mirrors[index].panel.is_some() {
+            if self.mirrors[index].hwnd.0 as isize != hwnd && self.mirrors[index].has_open() {
                 self.lend(index, |bar| bar.dismiss_island(gfx))?;
             }
         }
@@ -2293,7 +2317,9 @@ impl MenuBar {
         if (self.volume_drag.is_some() || self.seeking()) && !inside {
             return Ok(());
         }
-        if !inside && self.panel.take().is_some() {
+        if !inside && self.has_open() {
+            self.panel = None;
+            self.timer_open = false;
             self.refresh(gfx)?;
         }
         if !self.auto_hide || self.revealed == inside {
@@ -2448,7 +2474,7 @@ impl MenuBar {
     /// A leave notification can already be queued when the hidden window is
     /// shown. Check the pointer rather than hiding a newly revealed bar on it.
     pub fn check_pointer(&mut self, gfx: &Gfx) -> Result<()> {
-        if self.panel.is_some() {
+        if self.has_open() {
             // SAFETY: Read-only Escape state; checked only while a popup is open.
             if unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x1B) } < 0 {
                 return self.dismiss_island(gfx);
@@ -2646,7 +2672,7 @@ impl MenuBar {
             if self.panel_closing.is_some() {
                 return Ok(()); // The bar can go once the notch has closed.
             }
-            if self.panel.is_some_and(|panel| panel != Island::Volume) {
+            if self.panel.is_some_and(|panel| panel != Island::Volume) || self.timer_open {
                 // A moment to come back before the panel drifts shut.
                 self.leave_island();
                 return Ok(());
@@ -2679,7 +2705,12 @@ impl MenuBar {
         } else {
             self.island_row_span()
         };
-        if self.panel.is_some() && (x < span.left || x >= span.right) {
+        let left = if self.timer_open {
+            !self.on_timer(x, y)
+        } else {
+            self.panel.is_some() && (x < span.left || x >= span.right)
+        };
+        if left {
             if self.panel == Some(Island::Volume) {
                 self.dismiss_island(gfx)?;
             } else {
@@ -2691,14 +2722,16 @@ impl MenuBar {
         self.hover(gfx, true)
     }
 
+    /// Closes whatever is open: the island's panel, or the work timer.
     pub fn dismiss_island(&mut self, gfx: &Gfx) -> Result<()> {
-        self.close_island(gfx, NotchMotion::Close)
+        self.close_island(gfx, NotchMotion::Close)?;
+        self.close_timer(gfx)
     }
 
-    /// The pointer has wandered off the open panel: rather than closing at
-    /// once, it gives the pointer `LEAVE_GRACE_MS` to come back.
+    /// The pointer has wandered off the open panel, or timer: rather than
+    /// closing at once, it gives the pointer `LEAVE_GRACE_MS` to come back.
     fn leave_island(&mut self) {
-        if self.leave_grace || self.panel_closing.is_some() || self.panel.is_none() {
+        if self.leave_grace || self.panel_closing.is_some() || !self.has_open() {
             return;
         }
         self.leave_grace = true;
@@ -2725,6 +2758,11 @@ impl MenuBar {
         // A drag or seek still running keeps it open; the next leave retries.
         if self.volume_drag.is_some() || self.seeking() {
             return Ok(());
+        }
+        if self.timer_open {
+            self.close_timer(gfx)?;
+            // The pointer is away: an auto-hiding bar can go now too.
+            return self.check_pointer(gfx);
         }
         self.close_island(gfx, NotchMotion::Drift)
     }
@@ -2867,7 +2905,7 @@ impl MenuBar {
                 self.visual_height,
                 SWP_NOACTIVATE | show,
             )?;
-            if on_screen && (self.auto_hide || self.panel.is_some() || self.tip_over) {
+            if on_screen && (self.auto_hide || self.has_open() || self.tip_over) {
                 // TrackMouseEvent may report a leave immediately after showing
                 // a window. Check real geometry while revealed, including if
                 // no further WM_MOUSEMOVE reaches this window.
@@ -2904,8 +2942,9 @@ impl MenuBar {
     }
 
     fn sync_outside_click_hook(&mut self) -> Result<()> {
-        let needed =
-            self.panel_span.width() > 0.0 && self.visible && (!self.auto_hide || self.revealed);
+        let needed = (self.panel_span.width() > 0.0 || self.timer_open)
+            && self.visible
+            && (!self.auto_hide || self.revealed);
         if needed && self.outside_click_hook.is_none() {
             // SAFETY: This process owns the hook procedure and installs the hook
             // only while the panel is visible.
@@ -3149,6 +3188,7 @@ impl MenuBar {
                     if was == Some(island) {
                         return self.dismiss_island(gfx);
                     }
+                    self.timer_open = false;
                     self.panel = toggle_panel(was, island);
                     self.panel_pop =
                         self.panel.is_some() && self.panel != was && system::animations_enabled();
@@ -3247,13 +3287,19 @@ impl MenuBar {
         if y >= (self.bounds.bottom - self.bounds.top) as f32 {
             return Ok(());
         }
+        let zone = |zones: &[(f32, f32, Action)]| {
+            zones
+                .iter()
+                .copied()
+                .find(|(left, right, _)| x >= *left && x < *right)
+        };
+        if let Some((_, _, Action::Timer(press))) = zone(&self.zones) {
+            return self.press_timer(gfx, press);
+        }
         // A second click on the speaker closes its slider, as macOS does.
         let volume_was_open = self.panel == Some(Island::Volume);
         self.dismiss_island(gfx)?;
-        let hit = self
-            .zones
-            .iter()
-            .find(|(left, right, _)| x >= *left && x < *right);
+        let hit = zone(&self.zones);
         // Where a flyout opened from this item should hang: under its centre.
         let anchor = hit.map_or((0, 0), |(left, right, _)| {
             (
@@ -3261,7 +3307,7 @@ impl MenuBar {
                 self.bounds.bottom,
             )
         });
-        match hit.map(|(_, _, action)| *action) {
+        match hit.map(|(_, _, action)| action) {
             Some(Action::TrayIcon(id)) => {
                 if let Some(tray) = &self.tray {
                     tray.invoke(id, false);
@@ -3275,6 +3321,7 @@ impl MenuBar {
                 }
                 return self.refresh(gfx);
             }
+            Some(Action::Timer(_)) => {} // Handled above.
             Some(Action::Notifications) => launcher::open_notifications(),
             Some(Action::Clock) => match &self.clock_target {
                 // A target that no longer opens (an uninstalled app) falls
@@ -3478,6 +3525,7 @@ impl MenuBar {
             lyrics: self.lyrics_of(track.as_ref()),
             lyrics_tucked: lyrics::tucked(),
             awake: caffeine::is_on(),
+            timer: self.timer_face(),
             track,
             outputs: self.output_rows(),
         };
@@ -3608,6 +3656,7 @@ impl MenuBar {
     fn apply_look(&mut self, gfx: &Gfx, mut look: Look) -> Result<()> {
         look.lyrics_tucked = lyrics::tucked();
         look.awake = caffeine::is_on();
+        look.timer = self.timer_face();
         if self
             .look
             .as_ref()
@@ -3645,6 +3694,8 @@ impl MenuBar {
             self.cancel_progress();
         }
         if self.look.as_ref() == Some(&look) {
+            // It may have been hidden while the timer went on.
+            self.write_time(gfx)?;
             self.sync_mirrors(gfx);
             return Ok(());
         }
@@ -3863,6 +3914,11 @@ impl MenuBar {
         self.zones.clear();
         let mut left_end = px(SIDE_MARGIN);
         let slop = px(HIT_SLOP);
+        // Together, so that they can make way for the timer.
+        let name_side = c.CreateContainerVisual()?;
+        name_side.SetSize(Vector2::new(width, height))?;
+        layers.InsertAtTop(&name_side)?;
+        let names = name_side.Children()?;
         if !look.app_name.is_empty() {
             let name = gfx.text_brush_fitted(
                 &look.app_name,
@@ -3872,7 +3928,7 @@ impl MenuBar {
                 ink,
                 px(220.0).min(width * 0.22),
             )?;
-            let visual = place(&layers, &name, px(SIDE_MARGIN))?;
+            let visual = place(&names, &name, px(SIDE_MARGIN))?;
             if look.dim_app {
                 visual.SetOpacity(0.45)?;
             }
@@ -3912,7 +3968,7 @@ impl MenuBar {
                         Z: 0.0,
                     })?;
                     visual.SetBrush(&brush.brush)?;
-                    layers.InsertAtTop(&visual)?;
+                    names.InsertAtTop(&visual)?;
                 }
                 left += widths[column];
                 if column == 0 {
@@ -4033,7 +4089,7 @@ impl MenuBar {
         if status.buttons.widgets {
             items.push((symbol(&[(glyph::WIDGETS, 1.0)])?, Action::Widgets));
         }
-        // Always the leftmost.
+        // Only the work timer is further left: it needs the room to grow.
         items.push((gfx.carafe_brush(look.awake, scale, ink)?, Action::Caffeine));
         let mut speaker = None;
         for (index, (item, action)) in items.iter().enumerate() {
@@ -4068,9 +4124,34 @@ impl MenuBar {
         self.live_line = None;
         self.live_span = Span::default();
         self.usage_viewport = None;
-        self.triggers_span = Span::default();
+        let island_end = std::mem::take(&mut self.triggers_span).right;
         self.panel_span = Span::default();
-        self.draw_island(gfx, look, &layers, width, height, left_end, right)?;
+        let motion = self.timer_moving_since();
+        let timer = self.draw_timer(gfx, look, &layers, (width, height), left_end, right)?;
+        if timer.fit.over_name {
+            name_side.SetOpacity(0.0)?;
+            self.zones
+                .retain(|(_, _, action)| *action != Action::SystemMonitor);
+        }
+        right = timer.room_end;
+        // The island and what is beside it move as one when they make way.
+        let aside = c.CreateContainerVisual()?;
+        aside.SetSize(Vector2::new(width, visual_height))?;
+        layers.InsertAtTop(&aside)?;
+        self.draw_island(
+            gfx,
+            look,
+            &aside.Children()?,
+            width,
+            height,
+            left_end,
+            right,
+        )?;
+        if self.triggers_span.width() > 0.0 {
+            // Only as it sets off is there a way to go from the last place.
+            let before = (island_end > 0.0 && self.timer_just_moved(motion)).then_some(island_end);
+            self.glide_island(c, &aside, before, left_end)?;
+        }
         // The free stretches either side of the island, or the whole middle
         // without one: the widest, kept clear of the items, is the mascot's.
         let clear = px(16.0);
@@ -4177,6 +4258,11 @@ impl MenuBar {
                 panel: span(self.panel_span.left, self.panel_span.right),
                 panel_bottom: screen.top + clickable_height as i32,
                 speaker: span(speaker_left, speaker_right),
+                timer: if self.timer_open {
+                    span(self.timer.span.left, self.timer.span.right + slop)
+                } else {
+                    (0, 0)
+                },
             }),
         );
         self.tip = None; // Gone with the rest of what was drawn.
@@ -4341,27 +4427,11 @@ impl MenuBar {
         } else {
             None
         };
-        let triggers = match style {
-            IslandStyle::Notch => trigger_layout(
-                Span {
-                    left: left_end + px(8.0),
-                    right: right_start - px(8.0),
-                },
-                width / 2.0,
-                look.scale,
-                look.track.is_some(),
-                look.active_providers.count(),
-            ),
-            IslandStyle::Bubble => bubble_trigger_layout(
-                Span {
-                    left: left_end + px(8.0),
-                    right: right_start,
-                },
-                look.scale,
-                prepared_music.as_ref().map(|music| music.width),
-                look.active_providers.count(),
-            ),
+        let music = match style {
+            IslandStyle::Notch => look.track.as_ref().map(|_| 0.0),
+            IslandStyle::Bubble => prepared_music.as_ref().map(|music| music.width),
         };
+        let triggers = timer::Beside::new(look, width, left_end).triggers(right_start, music);
         let [(_, music), (_, usage)] = triggers;
         let (Some(first), Some(last)) = (music.or(usage), usage.or(music)) else {
             return Ok(());
@@ -5917,6 +5987,7 @@ impl MenuBar {
         let covered = button_width - px(LIVE_PADDING);
         clip.SetRightInset(if button_shown { covered } else { 0.0 })?;
         self.live_line = Some(LiveLine {
+            stage,
             sheet: sheet.clone(),
             window,
             width: width - 2.0 * px(LIVE_PADDING),
@@ -6178,7 +6249,8 @@ impl MenuBar {
         self.paint_volume_preview(gfx)
     }
 
-    /// The wheel over the island: over the volume slider it changes the
+    /// The wheel over the open timer changes its minutes. Over the island:
+    /// over the volume slider it changes the
     /// volume (in `fine` steps with Shift); over the player's artwork and
     /// title it switches to the next or previous app playing; elsewhere it
     /// scrolls the AI usage list.
@@ -6189,6 +6261,13 @@ impl MenuBar {
         delta: i16,
         fine: bool,
     ) -> Result<bool> {
+        let on_bar = (
+            (point.x - self.bounds.left) as f32,
+            (point.y - self.bounds.top) as f32,
+        );
+        if self.scroll_timer(gfx, on_bar, delta)? {
+            return Ok(true);
+        }
         if delta != 0
             && let Some((left, top, right, bottom)) = self.volume_area
             && matches!(self.panel, Some(Island::Music | Island::Volume))
@@ -7027,6 +7106,8 @@ impl LyricsView {
 /// The line being sung, in the bar: the window it shows through, and the
 /// text in it (`current` as in `LyricsView`).
 struct LiveLine {
+    /// All of it, the microphone too, up to the middle of the island.
+    stage: ContainerVisual,
     sheet: Arc<lyrics::Sheet>,
     window: ContainerVisual,
     width: f32,
@@ -8564,6 +8645,7 @@ mod island_tests {
             panel: (650, 1250),
             panel_bottom: 400,
             speaker: (0, 0),
+            timer: (1300, 1470),
         };
         let monitor = HitZones {
             bar_top: 0,
@@ -8572,13 +8654,15 @@ mod island_tests {
             panel: (2600, 3100),
             panel_bottom: 330,
             speaker: (3600, 3620),
+            timer: (0, 0),
         };
         set_hit_zones(1, Some(laptop));
         set_hit_zones(2, Some(monitor));
         let at = |x, y| POINT { x, y };
-        // In each bar's island, popup or speaker; not in the other's.
+        // In each bar's island, popup, speaker or timer; not in the other's.
         assert!(hit_zones(1).keeps(at(900, 10)));
         assert!(hit_zones(1).keeps(at(900, 200)));
+        assert!(hit_zones(1).keeps(at(1400, 10)) && !hit_zones(1).keeps(at(1400, 40)));
         assert!(!hit_zones(1).keeps(at(2800, 10)));
         assert!(hit_zones(2).keeps(at(2800, 200)));
         assert!(hit_zones(2).keeps(at(3610, 10)));
@@ -8815,7 +8899,7 @@ mod island_tests {
             .iter()
             .position(|(_, _, action)| *action == Action::QuickSettings)
             .context("control center zone")?;
-        assert_eq!(index, bar.zones.len() - 1, "the leftmost status item");
+        assert_eq!(index, bar.zones.len() - 2, "only the timer is further left");
         assert!(index > control_center && right <= bar.zones[control_center].0);
         let (x, y) = ((left + right) / 2.0, 10.0);
         let bar_height = bar.visual_height;

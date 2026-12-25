@@ -449,7 +449,8 @@ cd apps\settings; pnpm test; pnpm build
       this fork needs that changed first.
     - Never seen changing a real desktop by its timer.
 
-28. **Caffeine** (2026-12-24): a coffee pot in the menu bar, the leftmost of the status items. A click
+28. **Caffeine** (2026-12-24): a coffee pot in the menu bar, left of the status items (only the work timer,
+    item 29, is further left). A click
     keeps the computer and its displays awake (half full of coffee), another one no longer (empty, faded).
     - Right-click (`apps/dock/src/app/caffeine.rs`): awake for 5, 15, 30, 45 or 60 minutes, then off by
       itself, or until turned off. Choosing a time again starts it over; a plain click has no time.
@@ -471,6 +472,32 @@ cd apps\settings; pnpm test; pnpm build
       own window, which grows for it only while the pointer is on the button.
     - `native_caffeine_button...` (ignored test) clicks it in hidden bars, a copy on another display
       included.
+
+29. **Work timer** (2026-12-25, the owner chose the "capsule" of three concepts): left of Caffeine, an iOS-style
+    icon that grows to the left into a capsule inside the bar: −, minutes, +, an orange Start. No pop-up,
+    no tooltip, and nothing of it ever leaves the bar.
+    - Opens at 25 minutes every time; steps of 5, from 5 to 120. Running, it shows the time left in orange;
+      a click brings out ✕ and pause. At the end "Time's up" pulses until clicked, with one soft chime.
+      Another click, a click elsewhere, Escape, or 2 s with the pointer away put it back (`leave_island`).
+    - On − and + only the number moves; the unit stands still (the owner asked for that). `step_timer`
+      changes that one visual; `film` in the tests checks the unit's pixels. The wheel over the open
+      capsule does the same, a step a notch (`scroll_timer`); not once it is started.
+    - The contents hang on the capsule's left edge and ride with it, out from behind the icon and back
+      (the owner asked for that too): `ride` in `draw_timer`, with a soft edge at the icon (`SOFT`).
+      Only a running time stands still, and its buttons come from behind it.
+    - `crates/muelle-core/src/work_timer.rs` (steps, countdown), `apps/dock/src/work_timer.rs` (the one
+      timer all bars show), `app/work_timer.rs` (a timer a second while it counts, nothing otherwise),
+      `menubar/timer_strip.rs` (what stands where), `menubar/timer.rs` (drawing, motion, clicks),
+      `gfx/timer.rs` (symbols), `crates/muelle-shell/src/chime.rs` (the chime, made in code).
+    - Each bar has its own `Face` in its `Look`: the capsule opens only on the display clicked, the
+      countdown shows on all. The seconds are written in place (`write_time`), without drawing the bar again.
+    - Short of room (`Beside::place`): first its short form (no "min", Start is a round ▶), then the
+      notch and the lyrics glide aside (`glide_island`), then they shrink; at the very worst the app's name
+      goes while it is open.
+    - The interface font's digits are not equally wide: `Gfx::counting_brush` gives each a cell of its own.
+    - Not kept when the dock restarts; turning the menu bar off cancels it. No switch in Settings.
+    - `native_timer_*` (ignored tests): in hidden bars, and filmed in a real bar past the edge of the
+      displays (`MUELLE_TIMER_FRAMES`: a folder for the frames, BGRA). Run each in its own process.
 
 ## Open items
 

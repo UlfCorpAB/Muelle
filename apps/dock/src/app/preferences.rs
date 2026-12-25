@@ -383,6 +383,7 @@ impl App {
             self.menubar = None;
             // Without its button there would be no way to turn it off.
             let _ = muelle_shell::caffeine::set(false);
+            self.forget_work();
         } else if self.menubar.is_none() {
             self.menubar = MenuBar::create(
                 &self.gfx,

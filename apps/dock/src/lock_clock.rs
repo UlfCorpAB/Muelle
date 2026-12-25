@@ -577,7 +577,7 @@ fn slide(gfx: &Gfx, visual: &ContainerVisual, to: Vector3, animate: bool) -> Res
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::gfx::lock_clock::private_gfx;
     use muelle_config::{ClockSize, Config, LockClockPlacement};
@@ -598,7 +598,7 @@ mod tests {
     }
 
     /// Lets the compositor work for a while.
-    fn pump(wait: Duration) {
+    pub(crate) fn pump(wait: Duration) {
         let until = Instant::now() + wait;
         while Instant::now() < until {
             // SAFETY: The messages of this test's own thread.
@@ -613,7 +613,7 @@ mod tests {
     }
 
     /// The pixels (BGRA) of a window, wherever it is.
-    fn picture_of(window: HWND, width: i32, height: i32) -> Result<Vec<u8>> {
+    pub(crate) fn picture_of(window: HWND, width: i32, height: i32) -> Result<Vec<u8>> {
         const PW_RENDERFULLCONTENT: u32 = 2;
         let size = (width * height * 4) as usize;
         // SAFETY: A bitmap of our own, read before it is deleted.

@@ -43,6 +43,7 @@ mod thumbnails;
 mod tray;
 mod usage;
 mod weather;
+mod work_timer;
 
 use std::env;
 

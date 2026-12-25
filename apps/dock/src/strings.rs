@@ -80,6 +80,11 @@ pub struct Strings {
     pub caffeine_ask: &'static str,
     pub caffeine_for: &'static str,
     pub caffeine_until: &'static str,
+    /// On the menu bar's work timer, in as few letters as possible: its
+    /// button, the unit after the number of minutes, and the end.
+    pub timer_start: &'static str,
+    pub timer_unit: &'static str,
+    pub timer_over: &'static str,
     pub ok: &'static str,
     pub cancel: &'static str,
     /// In the desktop clock's menu: its sizes, and taking it away.

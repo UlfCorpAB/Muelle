@@ -199,6 +199,7 @@ pub fn menu_bar_clicked(x: f32, y: f32) {
                 return app.open_playing(None, click);
             }
             bar.click(&app.gfx, x, y)?;
+            app.time_work()?;
         }
         Ok(None)
     });
@@ -236,6 +237,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
             return Ok(None);
         };
         let mut playing = None;
+        let clicked = matches!(event, MirrorEvent::Release(..));
         let outside = primary.with_bar(&gfx, hwnd.0 as isize, |bar| {
             match event {
                 MirrorEvent::Context(x, y) => {
@@ -292,6 +294,9 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
         })?;
         if let Some(click) = playing {
             return app.open_playing(Some(hwnd), click);
+        }
+        if clicked {
+            app.time_work()?;
         }
         Ok(outside.flatten())
     });
@@ -848,6 +853,7 @@ pub(super) unsafe extern "system" fn wndproc(
             Ok(())
         }),
         WM_TIMER if w.0 == super::caffeine::TIMER => with_app("cafeína", App::time_caffeine),
+        WM_TIMER if w.0 == super::work_timer::TIMER => with_app("temporizador", App::time_work),
         WM_TIMER if w.0 == super::desktop::PLACE_TIMER => {
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe {

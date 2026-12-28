@@ -2259,6 +2259,7 @@ dependencies = [
  "chrono",
  "muelle-config",
  "muelle-core",
+ "muelle-desk",
  "muelle-shell",
  "muelle-spotify",
  "muelle-wallpapers",
@@ -2287,6 +2288,16 @@ dependencies = [
 [[package]]
 name = "muelle-core"
 version = "0.1.28"
+
+[[package]]
+name = "muelle-desk"
+version = "0.1.28"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "windows",
+]
 
 [[package]]
 name = "muelle-settings"

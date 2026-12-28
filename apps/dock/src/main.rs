@@ -17,6 +17,7 @@ mod appearance;
 mod assets;
 mod bluetooth;
 mod clock;
+mod control_center;
 mod drop;
 mod edge_watch;
 mod flight;

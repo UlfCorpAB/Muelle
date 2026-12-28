@@ -546,6 +546,68 @@ pub fn short_date() -> String {
     }
 }
 
+/// A time of day as the user's region writes it: "21:10", "9:10 PM".
+#[must_use]
+pub fn time_text(hour: u16, minute: u16) -> String {
+    use windows::Win32::{
+        Foundation::SYSTEMTIME,
+        Globalization::{GetTimeFormatEx, TIME_NOSECONDS},
+    };
+    let time = SYSTEMTIME {
+        wHour: hour,
+        wMinute: minute,
+        ..Default::default()
+    };
+    let mut text = [0u16; 32];
+    // SAFETY: The time and the buffer live for the call, which returns the
+    // length written including the terminator (0 on failure).
+    let written =
+        unsafe { GetTimeFormatEx(None, TIME_NOSECONDS, Some(&time), None, Some(&mut text)) };
+    if written < 2 {
+        return format!("{hour}:{minute:02}");
+    }
+    String::from_utf16_lossy(&text[..written as usize - 1])
+}
+
+/// A date without its year, short and as the user's region writes it: its
+/// weekday alone ("Thu"), or the day and the month ("23 Apr").
+#[must_use]
+pub fn day_text(year: u16, month: u16, day: u16, weekday: bool) -> String {
+    use windows::Win32::{
+        Foundation::SYSTEMTIME,
+        Globalization::{GetDateFormatEx, GetLocaleInfoEx, LOCALE_SMONTHDAY},
+    };
+    use windows::core::{HSTRING, PCWSTR};
+    let date = SYSTEMTIME {
+        wYear: year,
+        wMonth: month,
+        wDay: day,
+        ..Default::default()
+    };
+    let (mut order, mut text) = ([0u16; 80], [0u16; 80]);
+    // SAFETY: The buffers and the pattern live for the calls, which return
+    // the length written including the terminator (0 on failure).
+    let written = unsafe {
+        let written = GetLocaleInfoEx(PCWSTR::null(), LOCALE_SMONTHDAY, Some(&mut order));
+        let order = String::from_utf16_lossy(&order[..(written - 1).max(0) as usize]);
+        let pattern = date_pattern(&order);
+        let pattern = HSTRING::from(if weekday {
+            "ddd"
+        } else {
+            pattern.trim_start_matches("ddd ")
+        });
+        GetDateFormatEx(
+            None,
+            Default::default(),
+            Some(&date),
+            &pattern,
+            Some(&mut text),
+            None,
+        )
+    };
+    String::from_utf16_lossy(&text[..(written - 1).max(0) as usize])
+}
+
 /// From how a region writes a day and its month ("MMMM d"): with a short
 /// month, after a short weekday.
 fn date_pattern(month_and_day: &str) -> String {
@@ -559,7 +621,16 @@ fn date_pattern(month_and_day: &str) -> String {
 
 #[cfg(test)]
 mod lock_clock_tests {
-    use super::{date_pattern, hours_and_minutes, short_date, time_digits};
+    use super::{date_pattern, day_text, hours_and_minutes, short_date, time_digits, time_text};
+
+    #[test]
+    fn a_moment_should_be_written_whatever_the_region() {
+        let time = time_text(21, 5);
+        assert!(time.contains("05") && time.len() < 16, "{time}");
+        let (weekday, date) = (day_text(2026, 12, 28, true), day_text(2026, 12, 28, false));
+        assert!(!weekday.is_empty() && !weekday.contains("28"), "{weekday}");
+        assert!(date.contains("28") && !date.contains("2026"), "{date}");
+    }
 
     #[test]
     fn a_time_should_read_the_same_whatever_a_region_puts_in_it() {

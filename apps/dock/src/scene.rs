@@ -378,7 +378,36 @@ impl Theme {
             vibrancy: 100,
             ..*self
         };
-        let material = GlassSurface::build(gfx, panel, radius, stroke, DockEdge::Bottom)?;
+        panel.slab(gfx, size, radius, stroke)
+    }
+
+    /// The control center's glass, dense enough to read on whatever the
+    /// slider says, and as saturated as macOS has it.
+    pub fn control_center(
+        gfx: &Gfx,
+        look: Look,
+        size: Vector2,
+        radius: f32,
+        scale: f32,
+    ) -> Result<ContainerVisual> {
+        let theme = Self::new(look);
+        let tint = match (look.glass, look.light) {
+            (true, true) => rgba(246, 246, 250, 153),
+            (true, false) => rgba(26, 26, 28, 132),
+            (false, _) => theme.panel_tint,
+        };
+        let theme = Self {
+            tint,
+            sheen: 0,
+            frost: 255,
+            vibrancy: 180,
+            ..theme
+        };
+        theme.slab(gfx, size, radius, scale.max(1.0))
+    }
+
+    fn slab(self, gfx: &Gfx, size: Vector2, radius: f32, stroke: f32) -> Result<ContainerVisual> {
+        let material = GlassSurface::build(gfx, self, radius, stroke, DockEdge::Bottom)?;
         material.glass.SetSize(size)?;
         material.outline.SetSize(size)?;
         material.rim.SetSize(size)?;

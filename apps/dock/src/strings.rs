@@ -85,6 +85,41 @@ pub struct Strings {
     pub timer_start: &'static str,
     pub timer_unit: &'static str,
     pub timer_over: &'static str,
+    /// The tabs of Session Desk's part of the control center, short: the next
+    /// card, what happened lately, and the songs' notes.
+    pub desk_next: &'static str,
+    pub desk_recent: &'static str,
+    pub desk_notes: &'static str,
+    /// The buttons on a card, short: done, and another one first.
+    pub desk_done: &'static str,
+    pub desk_not_now: &'static str,
+    /// Which of the open cards it is: "{place}" of "{count}".
+    pub desk_place: &'static str,
+    /// After the card's column: its song is open in FL Studio.
+    pub desk_open_in_fl: &'static str,
+    /// Instead of a card, a note or something that happened.
+    pub desk_nothing_left: &'static str,
+    pub desk_no_notes: &'static str,
+    pub desk_nothing_yet: &'static str,
+    /// In the field for a new card: "{song}" is where it goes.
+    pub desk_add_to: &'static str,
+    /// In the search for that song.
+    pub desk_find: &'static str,
+    pub desk_no_song: &'static str,
+    /// How many open cards a song has.
+    pub desk_open_cards: &'static str,
+    /// Session Desk's helper is not running, or is not installed.
+    pub desk_closed: &'static str,
+    pub desk_missing: &'static str,
+    /// What happened to a song: worked on it from one time to another, and
+    /// a card ticked or added.
+    pub desk_worked: &'static str,
+    pub desk_saved: &'static str,
+    pub desk_ticked: &'static str,
+    pub desk_added: &'static str,
+    pub desk_today: &'static str,
+    /// Opens the note's song in Session Desk.
+    pub desk_open: &'static str,
     pub ok: &'static str,
     pub cancel: &'static str,
     /// In the desktop clock's menu: its sizes, and taking it away.
@@ -106,6 +141,20 @@ pub struct Strings {
     pub jump_recent: &'static str,
     pub jump_tasks: &'static str,
 }
+
+#[cfg(test)]
+pub const ENGLISH: &Strings = &en::TEXT;
+#[cfg(test)]
+pub const ALL: [&Strings; 8] = [
+    &es::TEXT,
+    &en::TEXT,
+    &fr::TEXT,
+    &zh::TEXT,
+    &hi::TEXT,
+    &ar::TEXT,
+    &bn::TEXT,
+    &pt::TEXT,
+];
 
 /// 0 = not chosen yet (follow Windows). Nonzero values identify static catalogs.
 static LANGUAGE: AtomicU8 = AtomicU8::new(0);

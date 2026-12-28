@@ -287,6 +287,7 @@ impl App {
 
     pub(super) fn on_press(&mut self) -> Result<()> {
         self.close_preview();
+        self.close_control_center();
         // Any press on the dock closes an unfolded group; on the group
         // itself, `on_click` then leaves it closed.
         self.group_was_open = self.group_view.as_ref().map(|view| view.group_id.clone());

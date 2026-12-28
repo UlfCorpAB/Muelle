@@ -187,6 +187,13 @@ pub(super) fn with_app_value<T: Default>(
 pub fn menu_bar_clicked(x: f32, y: f32) {
     with_app_then("barra superior", |app| {
         if let Some(bar) = &mut app.menubar {
+            if let Some(anchor) = bar.control_center_anchor(&app.gfx, x, y)? {
+                app.toggle_control_center(anchor)?;
+                return Ok(None);
+            }
+            app.close_control_center();
+        }
+        if let Some(bar) = &mut app.menubar {
             if let Some(anchor) = bar.input_switcher_anchor(x, y) {
                 bar.dismiss_island(&app.gfx)?;
                 return Ok(Some(Outside::InputMenu {
@@ -215,7 +222,12 @@ pub fn menu_bar_tray_changed(registry: bool) {
 }
 pub fn menu_bar_context(x: f32, y: f32) {
     with_app_then("menú de la barra superior", |app| {
+        app.close_control_center();
         if let Some(bar) = &mut app.menubar {
+            if bar.control_center_anchor(&app.gfx, x, y)?.is_some() {
+                launcher::open_quick_settings();
+                return Ok(None);
+            }
             if let Some(anchor) = bar.caffeine_menu_anchor(&app.gfx, x, y)? {
                 return Ok(Some(super::caffeine::menu(&app.gfx, anchor)));
             }
@@ -231,16 +243,24 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
     use crate::menubar::MirrorEvent;
     let mut used = false;
     with_app_then("barra superior en otra pantalla", |app| {
-        let menu_open = app.menu_open;
+        let menu_open = app.menu_open || app.control_center_is_open();
         let gfx = app.gfx.clone();
+        if matches!(event, MirrorEvent::Press(..)) {
+            app.note_bar_press();
+        }
         let Some(primary) = app.menubar.as_mut() else {
             return Ok(None);
         };
-        let mut playing = None;
+        let (mut playing, mut control) = (None, None);
         let clicked = matches!(event, MirrorEvent::Release(..));
+        let leaves = clicked || matches!(event, MirrorEvent::Context(..));
         let outside = primary.with_bar(&gfx, hwnd.0 as isize, |bar| {
             match event {
                 MirrorEvent::Context(x, y) => {
+                    if bar.control_center_anchor(&gfx, x, y)?.is_some() {
+                        launcher::open_quick_settings();
+                        return Ok(None);
+                    }
                     if let Some(anchor) = bar.caffeine_menu_anchor(&gfx, x, y)? {
                         return Ok(Some(super::caffeine::menu(&gfx, anchor)));
                     }
@@ -258,6 +278,10 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                         bar.progress_tick(&gfx)?;
                     }
                     if !seek && !volume {
+                        control = bar.control_center_anchor(&gfx, x, y)?;
+                        if control.is_some() {
+                            return Ok(None);
+                        }
                         if let Some(anchor) = bar.input_switcher_anchor(x, y) {
                             bar.dismiss_island(&gfx)?;
                             return Ok(Some(Outside::InputMenu {
@@ -292,6 +316,13 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
             }
             Ok(None)
         })?;
+        if let Some(anchor) = control {
+            app.toggle_control_center(anchor)?;
+            return Ok(None);
+        }
+        if leaves {
+            app.close_control_center();
+        }
         if let Some(click) = playing {
             return app.open_playing(Some(hwnd), click);
         }
@@ -305,6 +336,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
 
 pub fn menu_bar_slider_press(x: f32, y: f32) {
     with_app("volumen", |app| {
+        app.note_bar_press();
         if let Some(bar) = &mut app.menubar
             && !bar.press_progress(&app.gfx, x, y)?
         {
@@ -548,7 +580,7 @@ pub fn group_view_press_lost() {
 
 pub fn menu_bar_check_pointer() {
     with_app("barra superior", |app| {
-        if app.menu_open {
+        if app.menu_open || app.control_center_is_open() {
             Ok(())
         } else {
             match &mut app.menubar {
@@ -740,6 +772,7 @@ pub(super) unsafe extern "system" fn wndproc(
             if matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED) {
                 DISPLAYS_CHANGED.store(true, Ordering::Relaxed);
                 with_app("pantalla de la mascota", |app| {
+                    app.drop_control_center();
                     app.stop_mascot();
                     Ok(())
                 });
@@ -854,6 +887,10 @@ pub(super) unsafe extern "system" fn wndproc(
         }),
         WM_TIMER if w.0 == super::caffeine::TIMER => with_app("cafeína", App::time_caffeine),
         WM_TIMER if w.0 == super::work_timer::TIMER => with_app("temporizador", App::time_work),
+        super::control_center::NEWS => with_app("Session Desk", App::control_center_news),
+        WM_TIMER if w.0 == super::control_center::TIMER => {
+            with_app("centro de control", App::control_center_timer);
+        }
         WM_TIMER if w.0 == super::desktop::PLACE_TIMER => {
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe {
@@ -880,6 +917,7 @@ pub(super) unsafe extern "system" fn wndproc(
         WM_WTSSESSION_CHANGE if w.0 == WTS_SESSION_LOCK as usize => {
             with_app("pausar mascota", |app| {
                 app.companion_locked(true);
+                app.drop_control_center();
                 app.weather_locked(true);
                 app.desktop_locked(true)
             });

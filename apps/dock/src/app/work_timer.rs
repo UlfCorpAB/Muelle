@@ -26,10 +26,10 @@ impl App {
             // Rounded up, so as not to come back just before it.
             set_timer(TIMER, wait.as_millis() as u32 + 1);
         }
-        match &mut self.menubar {
-            Some(bar) => bar.timer_tick(&self.gfx),
-            None => Ok(()),
+        if let Some(bar) = &mut self.menubar {
+            bar.timer_tick(&self.gfx)?;
         }
+        self.control_center_seconds()
     }
 
     /// Without a menu bar there would be no way to see it or stop it.

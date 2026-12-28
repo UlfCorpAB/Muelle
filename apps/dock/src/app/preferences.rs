@@ -265,6 +265,7 @@ impl App {
         self.sync_desktop();
         self.sync_slideshow();
         self.update_menu_bar_app()?;
+        self.draw_control_center()?;
         self.calm_windows();
         self.refresh()?;
         if hiding_changed {
@@ -380,6 +381,7 @@ impl App {
             system_monitor: self.config.menu_bar_system_monitor,
         };
         if !self.config.menu_bar {
+            self.drop_control_center();
             self.menubar = None;
             // Without its button there would be no way to turn it off.
             let _ = muelle_shell::caffeine::set(false);
@@ -445,6 +447,10 @@ impl App {
             return Ok(());
         }
         let front = tracker::foreground_window();
+        // The app it opened over is still the one in use.
+        if self.is_control_center(front) {
+            return Ok(());
+        }
         let id = self
             .windows
             .iter()

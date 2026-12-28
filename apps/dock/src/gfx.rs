@@ -7,6 +7,8 @@ mod backdrop;
 mod carafe;
 #[path = "gfx/clock.rs"]
 pub mod clock;
+#[path = "gfx/control_center.rs"]
+pub mod control_center;
 #[path = "gfx/lock_clock.rs"]
 pub mod lock_clock;
 #[path = "gfx/numerals.rs"]

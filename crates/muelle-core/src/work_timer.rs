@@ -72,6 +72,12 @@ impl WorkTimer {
         self.state = State::Running { ends: now + lasts };
     }
 
+    /// Counts down from any number of minutes, whatever it was doing.
+    pub fn start_for(&mut self, minutes: u32, now: Instant) {
+        self.minutes = minutes;
+        self.start(now);
+    }
+
     /// Stops the countdown where it is, or goes on from there.
     pub fn pause(&mut self, now: Instant) {
         self.state = match self.state {
@@ -241,5 +247,15 @@ mod tests {
         let mut timer = WorkTimer::new();
         timer.pause(Instant::now());
         assert_eq!(timer.state(), State::Idle);
+    }
+
+    #[test]
+    fn a_card_should_take_the_timer_over_for_as_long_as_it_takes() {
+        let (mut timer, now) = running(0);
+        timer.start_for(180, now + SECOND);
+        assert_eq!(timer.shown(now + SECOND).as_deref(), Some("180:00"));
+        timer.cancel();
+        timer.open();
+        assert_eq!(timer.minutes(), USUAL, "the menu bar offers the usual time");
     }
 }

@@ -65,12 +65,12 @@ use windows::{
         },
         UI::WindowsAndMessaging::{
             CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, HHOOK,
-            HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MSLLHOOKSTRUCT,
+            HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE, MSLLHOOKSTRUCT,
             PBT_POWERSETTINGCHANGE, PostMessageW, RegisterClassW, SWP_HIDEWINDOW, SWP_NOACTIVATE,
             SWP_SHOWWINDOW, SetCursor, SetTimer, SetWindowPos, SetWindowsHookExW,
             UnhookWindowsHookEx, WH_MOUSE_LL, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
-            WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE,
-            WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+            WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE,
+            WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
             WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_NOACTIVATE,
             WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         },
@@ -1025,6 +1025,8 @@ unsafe extern "system" fn mirror_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     let at = || ((l.0 & 0xFFFF) as i16 as f32, (l.0 >> 16) as i16 as f32);
     let event = match msg {
         WM_CLOSE => MirrorEvent::Dismiss,
+        // As in `bar_proc`.
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONDOWN => {
             launcher::note_menu_bar_press();
             let (x, y) = at();
@@ -1102,6 +1104,9 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             app::menu_bar_dismiss_island();
             return LRESULT(0);
         }
+        // Its style alone does not keep a press from taking the keyboard of
+        // another window of ours: the control center would close under it.
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_KEYDOWN => {
             app::menu_bar_music_key(w.0 as u16, l.0 as usize & (1 << 30) != 0);
             return LRESULT(0);
@@ -3314,7 +3319,8 @@ impl MenuBar {
                 }
             }
             Some(Action::AccessoryIndicator) => {}
-            Some(Action::QuickSettings) => launcher::open_quick_settings(),
+            // Handled by the app (`control_center_anchor`).
+            Some(Action::QuickSettings) => {}
             Some(Action::Caffeine) => {
                 if let Err(error) = caffeine::set(!caffeine::is_on()) {
                     muelle_shell::log::line(&format!("cafeína: {error}"));
@@ -3428,6 +3434,18 @@ impl MenuBar {
             self.hover_tip(gfx, -1.0, -1.0)?;
         }
         Ok(anchor)
+    }
+
+    /// Where the control center opens, if (x, y) is on its icon: the bar's
+    /// lower edge under it. The bar's own words and panels make room.
+    pub fn control_center_anchor(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<Option<POINT>> {
+        let anchor = self.menu_anchor(Action::QuickSettings, x, y);
+        if anchor.is_some() {
+            self.dismiss_island(gfx)?;
+            self.hover_tip(gfx, -1.0, -1.0)?;
+        }
+        let edge = self.bounds.bottom;
+        Ok(anchor.map(|at| POINT { y: edge, ..at }))
     }
 
     /// Under the item for `wanted`, if (x, y) is on it.
@@ -8933,6 +8951,57 @@ mod island_tests {
                 assert_eq!(bar.look.as_ref().map(|look| look.awake), Some(on));
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Hidden compositor fixture; synthetic preferences, nothing is opened"]
+    fn native_control_center_opens_under_its_icon_on_every_bar() -> Result<()> {
+        use anyhow::Context;
+        let (_queue, gfx) = crate::gfx::lock_clock::private_gfx()?;
+        let mut bar = MenuBar::create(&gfx, false, false, true, MenuBarWidgets::default())?;
+        bar.set_visible(false)?;
+        let screen = bar.look.as_ref().context("initial look")?.screen;
+        bar.set_displays(&gfx, &[screen])?;
+        let copy = bar.mirrors[0].hwnd.0 as isize;
+        let check = |bar: &mut MenuBar| -> Result<()> {
+            let on = |wanted| {
+                bar.zones
+                    .iter()
+                    .find(move |(_, _, action)| *action == wanted)
+            };
+            let (left, right, _) = *on(Action::QuickSettings).context("its zone")?;
+            let (beside, _, _) = *on(Action::Caffeine).context("caffeine zone")?;
+            let middle = (left + right) / 2.0;
+            let height = (bar.bounds.bottom - bar.bounds.top) as f32;
+
+            // A press must leave the keyboard to the panel: it would close,
+            // and the click then open it again.
+            use windows::Win32::UI::WindowsAndMessaging::{HTCLIENT, SendMessageW};
+            let press = LPARAM(((WM_LBUTTONDOWN << 16) | HTCLIENT) as isize);
+            let window = WPARAM(bar.hwnd.0 as usize);
+            // SAFETY: A message to our own hidden window.
+            let answer =
+                unsafe { SendMessageW(bar.hwnd, WM_MOUSEACTIVATE, Some(window), Some(press)) };
+            assert_eq!(answer.0, MA_NOACTIVATE as isize);
+
+            // A notice of the bar's own makes room for the panel.
+            bar.hover_tip(&gfx, beside + 1.0, 10.0)?;
+            assert!(bar.tip.is_some());
+            let anchor = bar.control_center_anchor(&gfx, middle, 10.0)?;
+            let anchor = anchor.context("on its icon")?;
+            assert!(bar.tip.is_none());
+            assert_eq!(anchor.y, bar.bounds.bottom, "right under the bar");
+            assert_eq!(anchor.x, bar.bounds.left + middle as i32);
+
+            for (x, y) in [(beside + 1.0, 10.0), (middle, height + 1.0), (middle, -1.0)] {
+                let anchor = bar.control_center_anchor(&gfx, x, y)?;
+                assert!(anchor.is_none(), "not at {x}, {y}");
+            }
+            Ok(())
+        };
+        check(&mut bar)?;
+        bar.with_bar(&gfx, copy, check)?;
         Ok(())
     }
 

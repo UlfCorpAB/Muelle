@@ -25,6 +25,7 @@ Read this first; it picks up where earlier work (in a claude.ai chat) left off.
 | `crates/muelle-config` | `config.json` in `%APPDATA%\Muelle`; `sanitized()` migrates and clamps on load |
 | `crates/muelle-core` | Platform-independent layout, magnification, springs |
 | `crates/muelle-shell` | Windows shell integration; `log::line` writes `%LOCALAPPDATA%\Muelle\muelle.log` |
+| `crates/muelle-desk` | The control center's line to Session Desk (the owner's own program for songs and cards) |
 | `crates/muelle-wallpapers` | The gallery's wallpapers: download, check, cache, apply, and the slideshow's next one |
 | `spikes` | Experiments that include dock sources with `#[path]`: keep them compiling too |
 
@@ -498,6 +499,30 @@ cd apps\settings; pnpm test; pnpm build
     - Not kept when the dock restarts; turning the menu bar off cancels it. No switch in Settings.
     - `native_timer_*` (ignored tests): in hidden bars, and filmed in a real bar past the edge of the
       displays (`MUELLE_TIMER_FRAMES`: a folder for the frames, BGRA). Run each in its own process.
+
+30. **Control center** (2026-12-28, in parts; the first is the Session Desk tile): a click on the menu bar's
+    control center icon opens a glass panel of our own under it; a right click opens Windows' quick settings,
+    as a click did before. Design and plan: `docs/superpowers/specs` and `plans`, `2026-12-28-control-center*`.
+    - Session Desk is the owner's own Windows program (its own repository and Claude chat: its code and looks
+      are not touched from here). It answers on `\\.\pipe\session-desk`, one JSON object a line, only on this PC.
+      `crates/muelle-desk` is our end: `Link` (its own threads, only while the panel is open), `model.rs`
+      (which card is next follows Session Desk's `pnNext`).
+    - The tile: Next up (one card: Done, a timer, Not now; the song open in FL Studio first, read from its
+      window's title), Recent (work sessions, cards added or ticked, tick again to undo), Notes (reading only),
+      and a field to add a card. Without Session Desk running: the last cards greyed out and Start (`--quiet`).
+    - `apps/dock/src/control_center/`: `tile.rs` (what it does, no drawing), `face.rs` (in words), `layout.rs`
+      (where), `view.rs` (drawing and motion), `window.rs` (keys and pointer), `field.rs` (the text field);
+      `app/control_center.rs` (life cycle); `gfx/control_center.rs`; `Theme::control_center` (`scene.rs`).
+    - The bars answer `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`: with only `WS_EX_NOACTIVATE`, a press on the icon
+      took the keyboard from the panel, which closed, and the click opened it again. Seen by the owner 2026-12-28.
+    - Closed, nothing of it runs. Songs, cards and notes stay in memory: never in the log or on disk.
+    - A card's timer is the work timer (item 29) for as long as the card takes; there is one timer.
+    - Trying it without the real songs: `MUELLE_DESK_TEST=<Session Desk's test copy>` for the dock and for
+      `native_panel_should_work_from_the_window_to_session_desk`. `MUELLE_PANEL_FRAMES=<folder>` makes
+      `native_panel_shows_every_state_*` write pictures of every state.
+    - Session Desk older than 1.2.0 has no pipe: the panel then says it is not running.
+    - Agreed for the next parts: four round toggles (Dark mode, Lyrics, Clock, Night light), the work timer,
+      volume with each app's own, brightness of the HDR display (Windows' SDR content brightness).
 
 ## Open items
 

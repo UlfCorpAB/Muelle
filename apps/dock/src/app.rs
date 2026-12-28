@@ -20,9 +20,11 @@ mod caffeine;
 mod caffeine_box;
 mod clock;
 mod companion;
+mod control_center;
 mod desktop;
 pub(crate) use clock::signal as clock_signal;
 pub(crate) use companion::companion_poke;
+pub(crate) use control_center::control_center_event;
 mod displays;
 mod drag;
 mod drawer;
@@ -891,6 +893,7 @@ pub(crate) struct App {
     clock: clock::State,
     lock_clock: lock_clock::State,
     slideshow: slideshow::State,
+    control: control_center::State,
     /// Charging and energy saver at the last power change.
     power_seen: Option<(Option<bool>, bool)>,
     /// When the charger act last played.

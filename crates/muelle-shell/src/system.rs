@@ -6,7 +6,7 @@ pub mod displays;
 
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, POINT, RECT},
+        Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
         Graphics::Gdi::{
             EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
             MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
@@ -14,12 +14,16 @@ use windows::{
         },
         System::Com::CoTaskMemFree,
         System::Registry::{
-            HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+            HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_DWORD, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+            RegGetValueW, RegSetKeyValueW,
         },
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
-            WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW},
+            WindowsAndMessaging::{
+                HWND_BROADCAST, SMTO_ABORTIFHUNG, SPI_GETCLIENTAREAANIMATION, SendMessageTimeoutW,
+                SystemParametersInfoW, WM_SETTINGCHANGE,
+            },
         },
     },
     core::{BOOL, PCWSTR, w},
@@ -161,6 +165,52 @@ pub fn accent_color() -> Option<[u8; 3]> {
     Some([r, g, b])
 }
 
+/// Whether Windows and its apps are in dark mode.
+#[must_use]
+pub fn uses_dark_apps() -> bool {
+    personalize(w!("AppsUseLightTheme")) == Some(0)
+}
+
+/// Puts Windows and its apps in dark or light mode, as its settings do, and
+/// tells every window. Telling can take a while: it has a thread of its own.
+pub fn set_dark(dark: bool) {
+    let light = u32::from(!dark);
+    for name in [w!("AppsUseLightTheme"), w!("SystemUsesLightTheme")] {
+        // SAFETY: The number lives through the call.
+        let done = unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                PERSONALIZE,
+                name,
+                REG_DWORD.0,
+                Some((&raw const light).cast()),
+                size_of::<u32>() as u32,
+            )
+        };
+        if done.is_err() {
+            crate::log::line(&format!("modo oscuro: error {}", done.0));
+            return;
+        }
+    }
+    std::thread::spawn(|| {
+        let what = w!("ImmersiveColorSet");
+        // SAFETY: The text is a constant; a window that hangs is passed over.
+        unsafe {
+            SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                WPARAM(0),
+                LPARAM(what.as_ptr() as isize),
+                SMTO_ABORTIFHUNG,
+                200,
+                None,
+            );
+        }
+    });
+}
+
+const PERSONALIZE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+
 fn personalize(name: PCWSTR) -> Option<u32> {
     let mut value = 0u32;
     let mut size = size_of::<u32>() as u32;
@@ -168,7 +218,7 @@ fn personalize(name: PCWSTR) -> Option<u32> {
     unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            PERSONALIZE,
             name,
             RRF_RT_REG_DWORD,
             None,

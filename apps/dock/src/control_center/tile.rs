@@ -29,8 +29,6 @@ pub const TABS: [Tab; 3] = [Tab::Next, Tab::Recent, Tab::Notes];
 /// What can be clicked. The numbers count the rows in view of `Body`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
-    /// Session Desk itself.
-    Desk,
     Tab(Tab),
     /// The card's title and cover: its song in Session Desk.
     Card,
@@ -51,6 +49,16 @@ pub enum Hit {
     /// The song of the note being read.
     NoteSong,
     Start,
+    /// Below Session Desk's part.
+    Control(super::controls::Control),
+}
+
+/// How often something was taken back or had no words, and how often a card
+/// was added: the tile shakes, or its dot swells, each time one grows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub refused: u32,
+    pub added: u32,
 }
 
 /// What the app has to do after a click, besides drawing again.
@@ -156,9 +164,7 @@ pub struct Tile {
     project: Option<String>,
     /// The card the work timer is on.
     timed: Option<Id>,
-    /// Counts what was taken back, and adding nothing: the tile shakes each time
-    /// it grows.
-    refused: u32,
+    counts: Counts,
 }
 
 impl Default for Tile {
@@ -179,7 +185,7 @@ impl Default for Tile {
             search: Field::new(LONGEST_SEARCH),
             project: None,
             timed: None,
-            refused: 0,
+            counts: Counts::default(),
         }
     }
 }
@@ -196,7 +202,7 @@ impl Tile {
         *self = Self {
             desk: old.desk,
             title: old.title,
-            refused: old.refused,
+            counts: old.counts,
             project,
             timed,
             ..Self::default()
@@ -212,12 +218,18 @@ impl Tile {
         self.tab
     }
 
-    pub fn refused(&self) -> u32 {
-        self.refused
+    pub fn counts(&self) -> Counts {
+        self.counts
     }
 
     pub fn set_timed(&mut self, timed: Option<Id>) {
         self.timed = timed;
+    }
+
+    /// What a card is about.
+    pub fn title_of(&self, id: &Id) -> Option<String> {
+        let card = self.desk.as_ref()?.card(&id.song, &id.card)?;
+        Some(card.title.clone())
     }
 
     pub fn is_picking(&self) -> bool {
@@ -263,9 +275,14 @@ impl Tile {
 
     /// The song a new card goes to, when one can be added.
     pub fn target(&self) -> Option<&Song> {
-        if self.picking || self.tab != Tab::Next || self.alive == Alive::Gone {
+        if self.picking || self.alive == Alive::Gone {
             return None;
         }
+        self.goes_to()
+    }
+
+    /// The song on the bottom shelf.
+    pub fn goes_to(&self) -> Option<&Song> {
         let desk = self.desk.as_ref()?;
         let chosen = self.add_to.as_deref().and_then(|id| desk.song(id));
         let shown = || desk.song(&self.current.as_ref()?.song);
@@ -485,7 +502,7 @@ impl Tile {
                 }
             }
         }
-        self.refused += 1;
+        self.counts.refused += 1;
         if matches!(why, Error::Slow | Error::Windows(_)) {
             self.alive = Alive::Gone;
         }
@@ -499,13 +516,6 @@ impl Tile {
 
     fn act(&mut self, hit: Hit, now: Instant, send: &mut impl Asker) -> Option<Do> {
         match hit {
-            Hit::Desk => {
-                let song = None;
-                if self.alive == Alive::Gone {
-                    return Some(Do::Start);
-                }
-                return send(Ask::Show { song }).map(|_| Do::Close);
-            }
             Hit::Start => return Some(Do::Start),
             Hit::Tab(tab) => {
                 (self.tab, self.picking, self.reading) = (tab, false, None);
@@ -513,13 +523,7 @@ impl Tile {
                     send(Ask::Notes);
                 }
             }
-            Hit::Back => {
-                if self.picking {
-                    self.picking = false;
-                } else {
-                    self.reading = None;
-                }
-            }
+            Hit::Back => self.back(),
             Hit::Pick => {
                 self.picking = true;
                 self.search.clear();
@@ -577,7 +581,7 @@ impl Tile {
                 return Some(Do::Time { on, minutes });
             }
             Hit::Add => self.add(send),
-            Hit::Field => {}
+            Hit::Field | Hit::Control(_) => {}
         }
         None
     }
@@ -615,9 +619,10 @@ impl Tile {
             return;
         };
         if title.is_empty() {
-            self.refused += 1;
+            self.counts.refused += 1;
             return;
         }
+        self.counts.added += 1;
         let card = muelle_desk::new_key();
         let id = Id { song, card };
         self.title.clear();
@@ -637,12 +642,20 @@ impl Tile {
         self.settle();
     }
 
-    /// Escape: out of the search or the note; `false` if there is nothing to
-    /// leave but the panel.
+    /// Escape: out of the search, or else of the note; `false` if there is
+    /// nothing to leave but the panel.
     pub fn leave(&mut self) -> bool {
         let inside = self.picking || self.reading.is_some();
-        (self.picking, self.reading) = (false, None);
+        self.back();
         inside
+    }
+
+    fn back(&mut self) {
+        if self.picking {
+            self.picking = false;
+        } else {
+            self.reading = None;
+        }
     }
 
     /// The tab after this one, or before it.

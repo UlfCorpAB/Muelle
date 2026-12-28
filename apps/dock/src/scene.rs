@@ -378,18 +378,23 @@ impl Theme {
             vibrancy: 100,
             ..*self
         };
-        panel.slab(gfx, size, radius, stroke)
+        Ok(panel.slab(gfx, size, radius, stroke)?.0)
     }
 
     /// The control center's glass, dense enough to read on whatever the
-    /// slider says, and as saturated as macOS has it.
+    /// slider says, and as saturated as macOS has it. `size` is as large as
+    /// it gets; it is as tall as the outlines that come with it, each so much
+    /// shorter than the glass, and they still have to be given a height.
     pub fn control_center(
         gfx: &Gfx,
         look: Look,
         size: Vector2,
         radius: f32,
         scale: f32,
-    ) -> Result<ContainerVisual> {
+    ) -> Result<(
+        ContainerVisual,
+        Vec<(CompositionRoundedRectangleGeometry, f32)>,
+    )> {
         let theme = Self::new(look);
         let tint = match (look.glass, look.light) {
             (true, true) => rgba(246, 246, 250, 153),
@@ -403,10 +408,19 @@ impl Theme {
             vibrancy: 180,
             ..theme
         };
-        theme.slab(gfx, size, radius, scale.max(1.0))
+        let (root, material) = theme.slab(gfx, size, radius, scale.max(1.0))?;
+        let mut outlines = material.edges.0;
+        outlines.push((material.outline, 0.0));
+        Ok((root, outlines))
     }
 
-    fn slab(self, gfx: &Gfx, size: Vector2, radius: f32, stroke: f32) -> Result<ContainerVisual> {
+    fn slab(
+        self,
+        gfx: &Gfx,
+        size: Vector2,
+        radius: f32,
+        stroke: f32,
+    ) -> Result<(ContainerVisual, GlassSurface)> {
         let material = GlassSurface::build(gfx, self, radius, stroke, DockEdge::Bottom)?;
         material.glass.SetSize(size)?;
         material.outline.SetSize(size)?;
@@ -416,7 +430,7 @@ impl Theme {
         root.SetSize(size)?;
         root.Children()?.InsertAtTop(&material.glass)?;
         root.Children()?.InsertAtTop(&material.rim)?;
-        Ok(root)
+        Ok((root, material))
     }
 }
 

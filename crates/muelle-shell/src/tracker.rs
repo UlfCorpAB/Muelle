@@ -283,7 +283,7 @@ fn running(path: &str, accept: impl Fn(&str) -> bool) -> Option<String> {
 }
 
 /// The executable a process runs, if it can be queried.
-fn process_image(pid: u32) -> Option<String> {
+pub(crate) fn process_image(pid: u32) -> Option<String> {
     // SAFETY: The handle is closed before returning; the buffer has the
     // declared length.
     unsafe {

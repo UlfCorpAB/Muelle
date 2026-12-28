@@ -105,6 +105,8 @@
   "audioOutputsCurrent": "tocando agora",
   "accessoryBattery": "Bateria de acessórios",
   "accessoryBatteryHint": "Mostra a carga de mouses e fones compatíveis.",
+  "menuBarTimer": "Temporizador sempre no Notch",
+  "menuBarTimerHint": "Está na central de controle. Desativado, só aparece aqui enquanto está em andamento.",
   "menuBarSystemMonitor": "Monitor do sistema",
   "menuBarSystemMonitorHint": "CPU, memória e velocidade de rede. Clique para abrir o Gerenciador de Tarefas.",
   "menuBarNotifications": "Botão de notificações",

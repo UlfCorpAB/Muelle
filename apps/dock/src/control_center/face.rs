@@ -56,13 +56,15 @@ pub enum Page {
     },
 }
 
-/// Under a card.
+/// On the bottom shelf.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Foot {
+    /// Nothing is known yet, or a song is being looked for there.
     None,
     Add(Cover),
     /// Session Desk is not running; whether it can be started.
     Closed {
+        cover: Option<Cover>,
         words: String,
         start: bool,
     },
@@ -147,10 +149,13 @@ pub fn face(
             text: note.text.trim().replace("\r\n", "\n"),
         },
     };
-    let foot = if tile.is_picking() || tile.tab() != Tab::Next {
+    let song = tile.goes_to();
+    let song = song.map(|song| cover(&song.id, &song.name));
+    let foot = if tile.is_picking() {
         Foot::None
     } else if old {
         Foot::Closed {
+            cover: song,
             words: if installed {
                 t.desk_closed
             } else {
@@ -160,8 +165,7 @@ pub fn face(
             start: installed,
         }
     } else {
-        tile.target()
-            .map_or(Foot::None, |song| Foot::Add(cover(&song.id, &song.name)))
+        song.map_or(Foot::None, Foot::Add)
     };
     let field = tile.field().map(|field| {
         let hint = match tile.target() {
@@ -347,7 +351,9 @@ mod tests {
             "a date: {}",
             rows[2].end
         );
-        assert_eq!((shown.foot, shown.field), (Foot::None, None));
+        let hint = shown.field.map(|(_, hint)| hint);
+        assert_eq!(hint.as_deref(), Some("Add to the paper boats"));
+        assert!(matches!(shown.foot, Foot::Add(cover) if cover.initials == "TP"));
 
         // Saved once and closed: a time, not from then until then.
         let at = now.timestamp_millis();
@@ -374,7 +380,10 @@ mod tests {
         for installed in [true, false] {
             let shown = face(&tile, None, installed, now, crate::strings::ENGLISH);
             assert!(shown.old && matches!(shown.page, Page::Card(_)));
-            assert!(matches!(shown.foot, Foot::Closed { start, .. } if start == installed));
+            let Foot::Closed { cover, start, .. } = shown.foot else {
+                anyhow::bail!("something to add to");
+            };
+            assert!(cover.is_some() && start == installed);
             assert!(shown.field.is_none());
         }
         Ok(())

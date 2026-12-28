@@ -1,36 +1,50 @@
 //! Where everything in the panel is, in logical pixels from its top left
 //! corner. `view` draws it.
 use super::{
+    controls::Control,
     face::{Cover, Face, Foot, Page, Row},
     tile::{Hit, TABS, Tab},
 };
 use crate::{gfx::control_center::PanelSymbol, strings::Strings};
 use muelle_core::layout::Rect;
+use muelle_shell::icons::IconImage;
+use std::rc::Rc;
 
 pub const WIDTH: f32 = 330.0;
-pub const HEIGHT: f32 = TILE.y + TILE.height + 12.0;
 pub const RADIUS: f32 = 26.0;
-/// Session Desk's part of the panel.
-pub const TILE: Rect = rect(12.0, 12.0, 306.0, 213.0);
+/// Session Desk's part of the panel, as its icon has it: three shelves with a
+/// cut between them.
+pub const TILE: Rect = rect(12.0, 12.0, 306.0, 259.0);
 pub const TILE_RADIUS: f32 = 18.0;
+pub const CUT: f32 = 2.0;
+/// The tabs; what they show; and a new card.
+pub const SHELVES: [Rect; 3] = [
+    rect(TILE.x, TILE.y, TILE.width, 67.0),
+    rect(TILE.x, TILE.y + 67.0 + CUT, TILE.width, 142.0),
+    rect(TILE.x, TILE.y + 209.0 + 2.0 * CUT, TILE.width, 46.0),
+];
+const MIDDLE: Rect = SHELVES[1];
 
 const LEFT: f32 = 24.0;
 const INNER: f32 = 282.0;
-const HEADER: f32 = 21.0;
-const BODY: f32 = 56.0;
-const BODY_HEIGHT: f32 = 160.0;
-/// A button, a field, the header.
+const BODY: f32 = MIDDLE.y + 10.0;
+/// A button, a field, the green dot.
 const TALL: f32 = 28.0;
 /// Text beside a cover.
 const TEXT: f32 = LEFT + TALL + 9.0;
 const COVER: f32 = 26.0;
 const ROW: f32 = 37.0;
 /// The buttons under a card, and the line for a new one.
-const ACTIONS: f32 = BODY + 92.0;
-const FOOT: f32 = BODY + BODY_HEIGHT - TALL;
-/// Lists go on to the tile's edge, with this much room after the last row.
-const END: f32 = TILE.y + TILE.height;
-pub const AFTER: f32 = END - BODY - BODY_HEIGHT;
+const ACTIONS: f32 = MIDDLE.y + MIDDLE.height - 10.0 - TALL;
+const FOOT: f32 = SHELVES[2].y + 9.0;
+/// Lists go from cut to cut, with this much room before and after the rows.
+pub const AFTER: f32 = 6.0;
+/// From the tile's edge to the tabs.
+const AROUND: f32 = 4.0;
+/// Of a tab, from its top: the symbol, the name and the bar.
+pub const TAB_SIGN: (f32, f32) = (4.0, 24.0);
+pub const TAB_NAME: (f32, f32) = (31.0, 15.0);
+pub const TAB_BAR: Rect = rect(0.0, 51.0, 26.0, 4.0);
 /// How much of a list stands out on each side, to light up under the pointer.
 const OUT: f32 = 6.0;
 /// The longest note shown: more would not fit on one surface.
@@ -38,8 +52,6 @@ const NOTE_LINES: u32 = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
-    Logo,
-    Tabs,
     Tab(usize),
     Cover,
     Song,
@@ -52,14 +64,30 @@ pub enum Key {
     AddCover,
     Line,
     Add,
+    /// What stands in the field's place while Session Desk is not running.
+    Track,
     Closed,
-    Start,
     Back,
     Words,
     Row(usize, InRow),
     NoteSong,
     NoteOpen,
     Note,
+    /// Below Session Desk's part: `controls_layout`.
+    Tile(usize),
+    On(Control),
+    Minutes,
+    Unit,
+    Time,
+    Working,
+    PlayOn,
+    OutputSign(usize),
+    OutputName(usize),
+    OutputTick(usize),
+    NoApps,
+    AppIcon(usize),
+    AppName(usize),
+    Sun,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +109,8 @@ pub enum Fill {
     Bright,
     Green,
     Orange,
+    /// A switch, on or off.
+    Switch(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +129,8 @@ pub struct Label {
     pub struck: bool,
     pub lines: u32,
     pub align: Align,
+    /// A time that changes by the second: its digits stay in place.
+    pub even: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -109,20 +141,46 @@ pub struct Button {
     pub symbol: Option<(PanelSymbol, f32)>,
     pub text: String,
     pub soft: bool,
+    /// Muted.
+    pub red: bool,
+    /// Its sign, upside down.
+    pub turned: bool,
     /// A time that changes by the second: its digits stay in place.
     pub counting: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
-    Logo,
-    /// The track of the tabs, and which one is chosen.
-    Tabs(usize),
+    Tab {
+        symbol: PanelSymbol,
+        name: String,
+        chosen: bool,
+    },
+    /// The green dot. `on`: Session Desk is running.
+    Dot {
+        on: bool,
+    },
+    /// What text is written on.
+    Track,
     Cover(Cover),
     Label(Label),
     Button(Button),
     /// The text being written; the view draws it by itself.
     Line,
+    /// What a group of controls is on, with corners this round.
+    Tile(f32),
+    /// The timer: how much of its time is left, if it is under way.
+    Ring {
+        part: Option<f32>,
+        faint: bool,
+    },
+    Slider {
+        percent: u8,
+        /// Muted.
+        quiet: bool,
+    },
+    /// An app's, or its place until there is one.
+    Icon(Option<Rc<IconImage>>),
 }
 
 /// While which row is under the pointer a part shows.
@@ -142,8 +200,10 @@ pub struct Part {
     /// Scrolls with the list.
     pub listed: bool,
     pub when: When,
-    /// From before Session Desk went away.
+    /// From before Session Desk went away, or of an app that is muted.
     pub old: bool,
+    /// Comes out as its tile unfolds.
+    pub folded: bool,
 }
 
 pub struct Layout {
@@ -153,14 +213,15 @@ pub struct Layout {
 }
 
 fn list_from(top: f32) -> Rect {
-    rect(LEFT - OUT, top, INNER + 2.0 * OUT, END - top)
+    let end = MIDDLE.y + MIDDLE.height;
+    rect(LEFT - OUT, top, INNER + 2.0 * OUT, end - top)
 }
 
 /// How wide a text of this size is, in bold or not.
 pub trait Measure: Fn(&str, f32, bool) -> f32 {}
 impl<F: Fn(&str, f32, bool) -> f32> Measure for F {}
 
-const fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+pub(super) const fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect {
         x,
         y,
@@ -173,7 +234,7 @@ pub fn contains(rect: Rect, (x, y): (f32, f32)) -> bool {
     x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
 }
 
-fn label(text: &str, size: f32) -> Label {
+pub(super) fn label(text: &str, size: f32) -> Label {
     Label {
         text: text.to_owned(),
         size,
@@ -182,30 +243,33 @@ fn label(text: &str, size: f32) -> Label {
         struck: false,
         lines: 1,
         align: Align::Start,
+        even: false,
     }
 }
 
 impl Label {
-    fn bold(self) -> Self {
+    pub(super) fn bold(self) -> Self {
         Self { bold: true, ..self }
     }
 
-    fn soft(self) -> Self {
+    pub(super) fn soft(self) -> Self {
         Self { soft: true, ..self }
     }
 
-    fn at(self, align: Align) -> Self {
+    pub(super) fn at(self, align: Align) -> Self {
         Self { align, ..self }
     }
 }
 
-fn button(fill: Fill, text: &str) -> Button {
+pub(super) fn button(fill: Fill, text: &str) -> Button {
     Button {
         fill,
         radius: TALL / 2.0,
         symbol: None,
         text: text.to_owned(),
         soft: false,
+        red: false,
+        turned: false,
         counting: false,
     }
 }
@@ -217,7 +281,7 @@ fn sign(symbol: PanelSymbol) -> Button {
     }
 }
 
-fn part(key: Key, rect: Rect, piece: Piece) -> Part {
+pub(super) fn part(key: Key, rect: Rect, piece: Piece) -> Part {
     Part {
         key,
         rect,
@@ -226,11 +290,12 @@ fn part(key: Key, rect: Rect, piece: Piece) -> Part {
         listed: false,
         when: When::Always,
         old: false,
+        folded: false,
     }
 }
 
 impl Part {
-    fn hit(self, hit: Hit) -> Self {
+    pub(super) fn hit(self, hit: Hit) -> Self {
         Self {
             hit: Some(hit),
             ..self
@@ -238,11 +303,10 @@ impl Part {
     }
 }
 
-/// `tabs`: their names. `open`, `start`: the words on those two buttons.
 pub fn lay_out(face: &Face, words: &Words<'_>, measure: &impl Measure) -> Layout {
-    let mut parts = header(face.tab, words.tabs);
+    let mut parts = tabs(face.tab, words.tabs);
     let mut list = None;
-    let foot = if face.foot == Foot::None { 0.0 } else { 34.0 };
+    let rows_from = MIDDLE.y + AFTER;
     match &face.page {
         Page::Card(card) => {
             let place = measure(&card.place, 11.5, false).ceil().min(90.0);
@@ -319,32 +383,27 @@ pub fn lay_out(face: &Face, words: &Words<'_>, measure: &impl Measure) -> Layout
             }
         }
         Page::Words(text) => {
-            let (top, height) = if face.is_search() {
-                (BODY + 32.0, BODY_HEIGHT - 32.0)
-            } else {
-                (BODY, BODY_HEIGHT - foot)
-            };
             let text = Label {
                 lines: 3,
                 ..label(text, 12.5).soft().at(Align::Middle)
             };
             parts.push(part(
                 Key::Words,
-                rect(LEFT, top, INNER, height),
+                rect(LEFT, BODY, INNER, MIDDLE.height - 20.0),
                 Piece::Label(text),
             ));
         }
         Page::Songs(rows) => {
-            list = Some(list_from(BODY + 32.0));
-            parts.extend(listed(rows, BODY + 32.0, Hit::Song, face.old, measure));
+            list = Some(list_from(MIDDLE.y));
+            parts.extend(listed(rows, rows_from, Hit::Song, face.old, measure));
         }
         Page::Happened(rows) => {
-            list = Some(list_from(BODY));
-            parts.extend(listed(rows, BODY, Hit::Happened, face.old, measure));
+            list = Some(list_from(MIDDLE.y));
+            parts.extend(listed(rows, rows_from, Hit::Happened, face.old, measure));
         }
         Page::Notes(rows) => {
-            list = Some(list_from(BODY));
-            parts.extend(listed(rows, BODY, Hit::Note, face.old, measure));
+            list = Some(list_from(MIDDLE.y));
+            parts.extend(listed(rows, rows_from, Hit::Note, face.old, measure));
         }
         Page::Note { song, text } => {
             let back = rect(LEFT, BODY, TALL, TALL);
@@ -375,14 +434,7 @@ pub fn lay_out(face: &Face, words: &Words<'_>, measure: &impl Measure) -> Layout
             parts.push(text);
         }
     }
-    parts.extend(foot_of(face, words, measure));
-    if face.is_search() {
-        let line = rect(LEFT, BODY, INNER - TALL - 7.0, TALL);
-        parts.push(part(Key::Line, line, Piece::Line).hit(Hit::Field));
-        let cross = rect(LEFT + INNER - TALL, BODY, TALL, TALL);
-        let button = Piece::Button(sign(PanelSymbol::Cross));
-        parts.push(part(Key::Back, cross, button).hit(Hit::Back));
-    }
+    parts.extend(foot_of(face));
     Layout { parts, list }
 }
 
@@ -393,6 +445,11 @@ pub struct Words<'a> {
     pub not_now: &'a str,
     pub open: &'a str,
     pub start: &'a str,
+    pub minutes: &'a str,
+    pub working: &'a str,
+    pub over: &'a str,
+    pub play_on: &'a str,
+    pub no_apps: &'a str,
 }
 
 impl Words<'_> {
@@ -403,72 +460,82 @@ impl Words<'_> {
             not_now: t.desk_not_now,
             open: t.desk_open,
             start: t.timer_start,
+            minutes: t.timer_unit,
+            working: t.control_working,
+            over: t.timer_over,
+            play_on: t.control_play_on,
+            no_apps: t.control_no_apps,
         }
     }
 }
 
-impl Face {
-    /// Choosing a song: the field is above the list instead of under a card.
-    fn is_search(&self) -> bool {
-        self.field.is_some() && self.foot == Foot::None
-    }
-}
-
-fn header(chosen: Tab, names: [&str; 3]) -> Vec<Part> {
-    let at = TABS.iter().position(|tab| *tab == chosen).unwrap_or(0);
-    let track = rect(TEXT, HEADER, INNER - TALL - 9.0, TALL);
-    let mut parts = vec![
-        part(Key::Logo, rect(LEFT, HEADER, TALL, TALL), Piece::Logo).hit(Hit::Desk),
-        part(Key::Tabs, track, Piece::Tabs(at)),
-    ];
-    for (place, (tab, name)) in TABS.into_iter().zip(names).enumerate() {
-        let name = Button {
-            soft: tab != chosen,
-            ..button(Fill::Clear, name)
+fn tabs(chosen: Tab, names: [&str; 3]) -> Vec<Part> {
+    let symbols = [PanelSymbol::Next, PanelSymbol::Recent, PanelSymbol::Note];
+    let width = (TILE.width - 2.0 * AROUND) / 3.0;
+    let mut parts = Vec::with_capacity(12);
+    for (at, (tab, name)) in TABS.into_iter().zip(names).enumerate() {
+        let x = TILE.x + AROUND + width * at as f32;
+        let place = rect(x, TILE.y + AROUND, width, SHELVES[0].height - 2.0 * AROUND);
+        let piece = Piece::Tab {
+            symbol: symbols[at],
+            name: name.to_owned(),
+            chosen: tab == chosen,
         };
-        let part = part(Key::Tab(place), thumb(track, place), Piece::Button(name));
-        parts.push(part.hit(Hit::Tab(tab)));
+        parts.push(part(Key::Tab(at), place, piece).hit(Hit::Tab(tab)));
     }
     parts
 }
 
-/// One of the three places in the tabs' track.
-pub fn thumb(track: Rect, place: usize) -> Rect {
-    let width = (track.width - 4.0) / 3.0;
-    let x = track.x + 2.0 + width * place as f32;
-    rect(x, track.y + 2.0, width, track.height - 4.0)
-}
-
-fn foot_of(face: &Face, words: &Words<'_>, measure: &impl Measure) -> Vec<Part> {
+/// The bottom shelf: a song, a line of text, and the dot.
+fn foot_of(face: &Face) -> Vec<Part> {
+    let end = rect(LEFT + INNER - TALL, FOOT, TALL, TALL);
+    let line = rect(TEXT, FOOT, end.x - 9.0 - TEXT, TALL);
     match &face.foot {
+        // The song to look for is written in the same place, all along it.
+        Foot::None if face.field.is_some() => {
+            let line = rect(LEFT, FOOT, end.x - 9.0 - LEFT, TALL);
+            let cross = Piece::Button(sign(PanelSymbol::Cross));
+            vec![
+                part(Key::Line, line, Piece::Line).hit(Hit::Field),
+                part(Key::Back, end, cross).hit(Hit::Back),
+            ]
+        }
         Foot::None => Vec::new(),
         Foot::Add(cover) => {
-            let plus = rect(LEFT + INNER - TALL, FOOT, TALL, TALL);
-            let line = rect(TEXT, FOOT, plus.x - 9.0 - TEXT, TALL);
+            let dot = Piece::Dot { on: true };
             let cover = Piece::Cover(cover.clone());
             vec![
                 part(Key::AddCover, cover_at(FOOT), cover).hit(Hit::Pick),
                 part(Key::Line, line, Piece::Line).hit(Hit::Field),
-                part(Key::Add, plus, Piece::Button(sign(PanelSymbol::Plus))).hit(Hit::Add),
+                part(Key::Add, end, dot).hit(Hit::Add),
             ]
         }
-        Foot::Closed { words: why, start } => {
-            let width = if *start {
-                measure(words.start, 12.5, true).ceil() + 26.0
-            } else {
-                -9.0
+        Foot::Closed {
+            cover,
+            words: why,
+            start,
+        } => {
+            let line = match cover {
+                Some(_) => line,
+                None => rect(LEFT, FOOT, end.x - 9.0 - LEFT, TALL),
             };
-            let end = LEFT + INNER - width;
+            let words = rect(line.x + 10.0, FOOT, line.width - 14.0, TALL);
             let why = Piece::Label(label(why, 12.5).soft());
-            let mut parts = vec![part(
-                Key::Closed,
-                rect(LEFT, FOOT, end - LEFT - 9.0, TALL),
-                why,
-            )];
-            if *start {
-                let start = Piece::Button(button(Fill::Bright, words.start));
-                let place = rect(end, FOOT, width, TALL);
-                parts.push(part(Key::Start, place, start).hit(Hit::Start));
+            let dot = Piece::Dot { on: false };
+            let mut parts = vec![
+                part(Key::Track, line, Piece::Track),
+                part(Key::Closed, words, why),
+                Part {
+                    hit: start.then_some(Hit::Start),
+                    ..part(Key::Add, end, dot)
+                },
+            ];
+            if let Some(cover) = cover {
+                let cover = Piece::Cover(cover.clone());
+                parts.push(Part {
+                    old: true,
+                    ..part(Key::AddCover, cover_at(FOOT), cover)
+                });
             }
             parts
         }
@@ -549,4 +616,4 @@ pub fn row_of(hit: Option<Hit>) -> Option<usize> {
 
 #[cfg(test)]
 #[path = "layout_tests.rs"]
-mod tests;
+pub mod tests;

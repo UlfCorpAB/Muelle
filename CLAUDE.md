@@ -496,20 +496,32 @@ cd apps\settings; pnpm test; pnpm build
       notch and the lyrics glide aside (`glide_island`), then they shrink; at the very worst the app's name
       goes while it is open.
     - The interface font's digits are not equally wide: `Gfx::counting_brush` gives each a cell of its own.
-    - Not kept when the dock restarts; turning the menu bar off cancels it. No switch in Settings.
+    - Since 2026-12-28 its place is the control center (item 30): the bar shows it only while it is under way
+      (`away` in `draw_timer`: still drawn, for the capsule to grow out of its place, but out of sight and reach).
+      Settings → Notch → "Work timer always in the Notch" (`Config::menu_bar_timer`, off) keeps it there.
+    - Not kept when the dock restarts; turning the menu bar off cancels it.
     - `native_timer_*` (ignored tests): in hidden bars, and filmed in a real bar past the edge of the
       displays (`MUELLE_TIMER_FRAMES`: a folder for the frames, BGRA). Run each in its own process.
 
-30. **Control center** (2026-12-28, in parts; the first is the Session Desk tile): a click on the menu bar's
-    control center icon opens a glass panel of our own under it; a right click opens Windows' quick settings,
-    as a click did before. Design and plan: `docs/superpowers/specs` and `plans`, `2026-12-28-control-center*`.
+30. **Control center** (2026-12-28): a click on the menu bar's
+    control center icon opens a glass panel of our own under it, and another closes it; a right click opens
+    Windows' quick settings, as a click did before. Design and plan: `docs/superpowers/specs` and `plans`, `2026-12-28-control-center*`.
     - Session Desk is the owner's own Windows program (its own repository and Claude chat: its code and looks
       are not touched from here). It answers on `\\.\pipe\session-desk`, one JSON object a line, only on this PC.
       `crates/muelle-desk` is our end: `Link` (its own threads, only while the panel is open), `model.rs`
       (which card is next follows Session Desk's `pnNext`).
-    - The tile: Next up (one card: Done, a timer, Not now; the song open in FL Studio first, read from its
-      window's title), Recent (work sessions, cards added or ticked, tick again to undo), Notes (reading only),
-      and a field to add a card. Without Session Desk running: the last cards greyed out and Start (`--quiet`).
+    - The tile is built like Session Desk's app icon (the owner chose "A. Shelves", 2026-12-28): three shelves with
+      engraved cuts between them (`SHELVES`, `CUT` in `layout.rs`), the outer two darker (`outer`, `middle`
+      in `Palette`), all in the panel's glass; only the round "+" is green.
+      - Top: arrow, clock and note over Next up (one card: Done, a timer, Not now; the song open in FL Studio first,
+        read from its window's title), Recent (work sessions, cards added or ticked, tick again to undo) and Notes
+        (reading only); a small bar under each, lit for the chosen one.
+      - Bottom, on every tab: the song's cover (a click chooses another; the search is written on the same shelf),
+        a field to add a card, and the dot. Green while Session Desk runs; it swells when a card is added. Dark:
+        Session Desk is not running (the last cards are greyed out), and a click starts it (`--quiet`). The owner had
+        its glow and its round shading taken out: no glow, only a gentle shade from top to bottom.
+    - A symbol alone on a button takes a size that lies in its middle to the pixel (`middling` in `view.rs`): the
+      owner saw a "+" that was half a pixel off.
     - `apps/dock/src/control_center/`: `tile.rs` (what it does, no drawing), `face.rs` (in words), `layout.rs`
       (where), `view.rs` (drawing and motion), `window.rs` (keys and pointer), `field.rs` (the text field);
       `app/control_center.rs` (life cycle); `gfx/control_center.rs`; `Theme::control_center` (`scene.rs`).
@@ -518,11 +530,30 @@ cd apps\settings; pnpm test; pnpm build
     - Closed, nothing of it runs. Songs, cards and notes stay in memory: never in the log or on disk.
     - A card's timer is the work timer (item 29) for as long as the card takes; there is one timer.
     - Trying it without the real songs: `MUELLE_DESK_TEST=<Session Desk's test copy>` for the dock and for
-      `native_panel_should_work_from_the_window_to_session_desk`. `MUELLE_PANEL_FRAMES=<folder>` makes
+      `native_panel_should_work_from_the_window_to_session_desk`; a pipe's name there (`\\.\pipe\...`) is used as it
+      is, for a stand-in, when a test copy of the owner's is open. `MUELLE_PANEL_FRAMES=<folder>` makes
       `native_panel_shows_every_state_*` write pictures of every state.
     - Session Desk older than 1.2.0 has no pipe: the panel then says it is not running.
-    - Agreed for the next parts: four round toggles (Dark mode, Lyrics, Clock, Night light), the work timer,
-      volume with each app's own, brightness of the HDR display (Windows' SDR content brightness).
+    - Below Session Desk: four round switches (dark mode, lyrics, lock-screen clock, night light), the work timer,
+      volume (its output and each app's own unfold), and the HDR display's brightness. `controls.rs` (what they
+      show), `controls_layout.rs` (where), `live.rs` (what moves without being drawn again), `worker.rs` (its
+      thread, only once needed), `app/control_center/controls.rs` (what they do).
+    - A click on the timer's ring stops it. Dark mode switches Windows and, unless it is Automatic, Muelle too.
+      Lyrics and Clock are the same settings as in Settings.
+    - Night light (`muelle-shell/src/night_light.rs`) has no public way: it writes Windows' CloudStore registry value,
+      and opens Windows' own page when that is not as expected.
+    - Brightness (`hdr.rs`) is Windows' "SDR content brightness", 80 to 480 nits; without an HDR display the tile is
+      left out. Windows shows only values sent as final (`last`), and a hundred of those a second kept DWM at a whole
+      core (measured). So while the slider is held, DWM is asked itself (`DwmpSDRToHDRBoost`, `dwmapi.dll` ordinal
+      171, undocumented): 100 a second at 0.1 ms each, no more DWM load. The final value goes out on release.
+    - App volumes (`app_volumes.rs`): one row a program, read once a second only while they are listed.
+    - The window is resized before the panel unfolds and only after it has folded (`make_room`).
+    - `native_panel_shows_every_control_*` write pictures; no test changes the owner's sound, brightness, theme or
+      night light, so those were first tried by hand.
+
+31. **File Explorer can be taken out of the dock** (2026-12-28; the owner uses RustyFiles): right-click → Keep in Dock,
+    or drag it off, as any other app. It is the switch in Settings → Dock (`Config::pin_explorer`,
+    `App::set_explorer_pin`); unpinned, it shows only while one of its windows is open. Its place stays the first.
 
 ## Open items
 

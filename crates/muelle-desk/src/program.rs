@@ -12,12 +12,14 @@ use windows::{
 };
 
 /// For trying Muelle out: the path of Session Desk's test copy, which has
-/// made-up songs and a pipe of its own.
+/// made-up songs and a pipe of its own; or just a pipe, for a stand-in.
 const TEST_COPY: &str = "MUELLE_DESK_TEST";
+
+const PIPES: &str = r"\\.\pipe\";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
-    pub pipe: &'static str,
+    pub pipe: String,
     /// Its program, if it is installed.
     pub program: Option<PathBuf>,
 }
@@ -25,14 +27,26 @@ pub struct Place {
 impl Place {
     #[must_use]
     pub fn find() -> Self {
-        match env::var_os(TEST_COPY).filter(|path| !path.is_empty()) {
-            Some(copy) => Self {
-                pipe: r"\\.\pipe\session-desk-test",
-                program: Some(copy.into()),
+        env::var_os(TEST_COPY)
+            .filter(|copy| !copy.is_empty())
+            .map_or_else(
+                || Self {
+                    pipe: format!("{PIPES}session-desk"),
+                    program: installed(),
+                },
+                |copy| Self::test(copy.into()),
+            )
+    }
+
+    fn test(copy: PathBuf) -> Self {
+        match copy.to_str().filter(|copy| copy.starts_with(PIPES)) {
+            Some(pipe) => Self {
+                pipe: pipe.to_owned(),
+                program: None,
             },
             None => Self {
-                pipe: r"\\.\pipe\session-desk",
-                program: installed(),
+                pipe: format!("{PIPES}session-desk-test"),
+                program: Some(copy),
             },
         }
     }
@@ -85,6 +99,16 @@ fn program_in(icon: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_copy_or_a_stand_in_should_never_be_the_real_one() {
+        let copy = PathBuf::from(r"C:\Try\Session Desk, test copy.exe");
+        let (pipe, program) = (r"\\.\pipe\session-desk-test".to_owned(), Some(copy.clone()));
+        assert_eq!(Place::test(copy), Place { pipe, program });
+        let pipe = r"\\.\pipe\stand-in".to_owned();
+        let program = None;
+        assert_eq!(Place::test(pipe.clone().into()), Place { pipe, program });
+    }
 
     #[test]
     fn the_program_should_be_found_however_its_icon_is_written() {

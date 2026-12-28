@@ -814,6 +814,9 @@ export function App() {
                     <FeatureTile key="displays" label={t.menuBarAllDisplays} hint={t.menuBarAllDisplaysHint} preview={<DisplaysTilePreview />} checked={config.menuBarAllDisplays ?? true} onChange={(menuBarAllDisplays) => update({ menuBarAllDisplays })} />
                   </FeatureTiles>
                 </SubRow>
+                <SubRow label={t.menuBarTimer} hint={t.menuBarTimerHint} open={config.menuBar}>
+                  <Toggle label={t.menuBarTimer} checked={config.menuBarTimer ?? false} onChange={(menuBarTimer) => update({ menuBarTimer })} />
+                </SubRow>
                 <SubRow
                   label={t.islandStyle}
                   stacked

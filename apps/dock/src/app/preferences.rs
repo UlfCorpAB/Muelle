@@ -194,7 +194,22 @@ pub(super) fn hide_fixed_item(path: &std::path::Path, role: Role) -> Result<Conf
     Ok(muelle_config::update_preferences(path, patch)?)
 }
 
+/// Keeps File Explorer in the dock, or shows it only while a window of it is
+/// open. The same switch as in Settings.
+fn save_explorer_pin(path: &Path, pinned: bool) -> Result<Config> {
+    let patch = serde_json::Map::from_iter([("pinExplorer".to_owned(), pinned.into())]);
+    Ok(muelle_config::update_preferences(path, patch)?)
+}
+
 impl App {
+    pub(super) fn set_explorer_pin(&mut self, pinned: bool) -> Result<()> {
+        save_explorer_pin(&muelle_config::default_path(), pinned)?;
+        self.config.pin_explorer = pinned;
+        apply_explorer_pin(&mut self.roster, pinned);
+        save_settings(&self.roster, &self.config);
+        self.refresh()
+    }
+
     /// The settings app saved a change: read it and apply what differs.
     pub(super) fn reload_config(&mut self) -> Result<()> {
         self.close_preview();
@@ -265,7 +280,7 @@ impl App {
         self.sync_desktop();
         self.sync_slideshow();
         self.update_menu_bar_app()?;
-        self.draw_control_center()?;
+        self.control_center_settings()?;
         self.calm_windows();
         self.refresh()?;
         if hiding_changed {
@@ -377,6 +392,7 @@ impl App {
             oled_notch: self.config.menu_bar_oled_notch,
             player_lyrics: self.config.player_lyrics,
             live_lyrics: self.config.menu_bar_lyrics,
+            work_timer: self.config.menu_bar_timer,
             notifications: self.config.menu_bar_notifications,
             system_monitor: self.config.menu_bar_system_monitor,
         };
@@ -709,6 +725,41 @@ mod dock_preferences_tests {
         apply_explorer_pin(&mut roster, false);
         assert!(!roster.apps().iter().any(|app| app.id == explorer));
         assert!(!roster.recent().contains(&explorer));
+    }
+
+    #[test]
+    fn unpinning_explorer_from_its_icon_should_last_and_change_nothing_else() -> Result<()> {
+        struct File(std::path::PathBuf);
+        impl Drop for File {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+                let _ = std::fs::remove_file(self.0.with_extension("json.lock"));
+            }
+        }
+        let name = format!("muelle-explorer-pin-{}.json", std::process::id());
+        let file = File(env::temp_dir().join(name));
+        let initial = Config {
+            pinned: vec![explorer_id(), "editor".into()],
+            mascot: false,
+            ..Config::default()
+        };
+        muelle_config::save(&file.0, &initial)?;
+
+        let mut config = save_explorer_pin(&file.0, false)?;
+        assert!(!config.pin_explorer && !config.mascot);
+        let mut roster = roster_from(&initial);
+        apply_explorer_pin(&mut roster, false);
+        // The dock starts again with what is on disk.
+        save_dock_config(&file.0, &roster, &config, false)?;
+        let again = muelle_config::load(&file.0)?.context("saved")?;
+        assert_eq!(roster_from(&again).pinned(), ["editor"]);
+
+        config = save_explorer_pin(&file.0, true)?;
+        assert_eq!(
+            roster_from(&config).pinned(),
+            [explorer_id().as_str(), "editor"]
+        );
+        Ok(())
     }
 
     #[test]

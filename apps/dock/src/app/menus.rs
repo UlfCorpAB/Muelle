@@ -467,15 +467,13 @@ impl App {
                     t.new_window
                 };
                 items.push(MenuItem::action(CMD_OPEN, open));
-                if id != explorer_id() {
-                    items.push(MenuItem::Action {
-                        command: CMD_TOGGLE_PIN,
-                        label: t.keep_in_dock.into(),
-                        checked: self.roster.is_pinned(id),
-                        enabled: true,
-                        icon: None,
-                    });
-                }
+                items.push(MenuItem::Action {
+                    command: CMD_TOGGLE_PIN,
+                    label: t.keep_in_dock.into(),
+                    checked: self.roster.is_pinned(id),
+                    enabled: true,
+                    icon: None,
+                });
                 // A recent app can be dismissed while recent apps stay on.
                 if windows.is_empty() && self.roster.recent().iter().any(|recent| recent == id) {
                     items.push(MenuItem::action(CMD_FORGET_RECENT, t.remove_from_dock));
@@ -634,6 +632,11 @@ impl App {
                     self.start_bounce(id.clone(), None);
                 }
                 Some(Outside::Open(id))
+            }
+            // It has a switch of its own in Settings.
+            CMD_TOGGLE_PIN if id == explorer_id() => {
+                self.set_explorer_pin(!self.roster.is_pinned(&id))?;
+                None
             }
             CMD_TOGGLE_PIN => {
                 // Unpinning here also unpins on the Windows taskbar, as there is

@@ -109,6 +109,12 @@ impl WorkTimer {
         Some(format!("{}:{:02}", seconds / 60, seconds % 60))
     }
 
+    /// How much of the time is left, from 1 to 0.
+    pub fn part_left(&self, now: Instant) -> Option<f32> {
+        let whole = f32::max(self.minutes as f32 * 60.0, 1.0);
+        Some((self.left(now)?.as_secs_f32() / whole).clamp(0.0, 1.0))
+    }
+
     /// How long until what it shows changes.
     pub fn wait(&self, now: Instant) -> Option<Duration> {
         if !matches!(self.state, State::Running { .. }) {
@@ -181,6 +187,20 @@ mod tests {
         assert!(!timer.step(true));
         timer.open();
         assert_eq!(timer.shown(now).as_deref(), Some("25:00"));
+    }
+
+    #[test]
+    fn it_should_tell_how_much_is_left() {
+        let (mut timer, now) = running(0);
+        assert_eq!(timer.part_left(now), Some(1.0));
+        assert_eq!(timer.part_left(now + SECOND * 750), Some(0.5));
+        assert_eq!(timer.part_left(now + SECOND * 9000), Some(0.0));
+        timer.pause(now + SECOND * 375);
+        assert_eq!(timer.part_left(now + SECOND * 9000), Some(0.75));
+        timer.start_for(1, now);
+        assert_eq!(timer.part_left(now + SECOND * 15), Some(0.75));
+        timer.cancel();
+        assert_eq!(timer.part_left(now), None);
     }
 
     #[test]

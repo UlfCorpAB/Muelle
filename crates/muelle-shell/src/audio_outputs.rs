@@ -18,7 +18,7 @@ use windows::{
         System::Com::{
             CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
             CoUninitialize, STGM_READ,
-            StructuredStorage::{PropVariantClear, PropVariantToStringAlloc},
+            StructuredStorage::{PropVariantClear, PropVariantToStringAlloc, PropVariantToUInt32},
         },
     },
     core::{GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, PCWSTR, interface},
@@ -33,12 +33,20 @@ pub struct Output {
     pub name: String,
     /// Whether sound plays here now.
     pub default: bool,
+    /// Worn on the head, going by what it tells Windows.
+    pub headphones: bool,
 }
 
 /// `PKEY_Device_FriendlyName`.
 const FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
     pid: 14,
+};
+
+/// `PKEY_AudioEndpoint_FormFactor`: 3 for headphones, 5 for a headset.
+const FORM_FACTOR: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0x1da5d803_d492_4edd_8c23_e0c0ffee7f0e),
+    pid: 0,
 };
 
 /// `CPolicyConfigClient`.
@@ -111,7 +119,10 @@ pub fn list() -> Vec<Output> {
                     .ok()
                     .and_then(|name| take_string(name));
                 let _ = PropVariantClear(&mut value);
+                let form = store.GetValue(&FORM_FACTOR).ok();
+                let form = form.and_then(|form| PropVariantToUInt32(&form).ok());
                 Some(Output {
+                    headphones: matches!(form, Some(3 | 5)),
                     default: default.as_deref() == Some(id.as_str()),
                     name: name.unwrap_or_else(|| id.clone()),
                     id,

@@ -80,6 +80,8 @@ export interface Config {
   playerLyrics?: boolean;
   /** The line being sung, in the menu bar. */
   menuBarLyrics?: boolean;
+  /** The work timer's icon at all times; otherwise only while it runs. */
+  menuBarTimer?: boolean;
   /** A bell at the right end of the menu bar that opens the notification center. */
   menuBarNotifications: boolean;
   /** What the clock opens (an app, shortcut or URI); null for the notification center. */

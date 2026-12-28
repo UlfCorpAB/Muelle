@@ -526,7 +526,14 @@ impl MenuBar {
         let (full, short) = (laid(false), laid(true));
         // The capsule reaches a touch past the icon.
         let end = right + px(strip::ICON_MARGIN);
-        let place = Beside::new(look, width, name_end).place(face, right, full.width, short.width);
+        // Kept for the control center: drawn all the same, for its capsule to
+        // grow out of here once it starts, but out of sight and out of reach.
+        let away = face == Face::Closed && !look.widgets.work_timer;
+        let mut place =
+            Beside::new(look, width, name_end).place(face, right, full.width, short.width);
+        if away {
+            place.room_end = right;
+        }
         let fit = place.fit;
         painter.short = fit.short;
         let strip = if fit.short { short } else { full };
@@ -709,6 +716,20 @@ impl MenuBar {
                 0.0,
             ))?;
             layers.InsertAtTop(&icon)?;
+            if !look.widgets.work_timer {
+                let was = from_face.unwrap_or(face) != Face::Closed;
+                let is = face != Face::Closed;
+                icon.SetOpacity(if is { 1.0 } else { 0.0 })?;
+                if was != is {
+                    // Here well before the capsule, and gone after it.
+                    let frames: &[(f32, f32)] = if is {
+                        &[(0.0, 0.0), (0.3, 1.0), (1.0, 1.0)]
+                    } else {
+                        &[(0.0, 1.0), (0.5, 1.0), (0.9, 0.0), (1.0, 0.0)]
+                    };
+                    start_at(&icon, h!("Opacity"), &keyframes(c, ms, frames)?, progress)?;
+                }
+            }
             Ok(icon)
         };
         let color = painter.paint.icon(face);
@@ -735,19 +756,25 @@ impl MenuBar {
                 )?;
             }
             let old = painter.paint.icon(motion.from_face);
-            if old != color {
+            if old != color && look.widgets.work_timer {
                 let fade = keyframes(c, ms, &[(0.0, 1.0), (0.25, 1.0), (0.5, 0.0), (1.0, 0.0)])?;
                 start_at(&icon(old)?, h!("Opacity"), &fade, progress)?;
                 let fade = keyframes(c, ms, &[(0.0, 0.0), (0.35, 1.0), (1.0, 1.0)])?;
                 start_at(&icon(color)?, h!("Opacity"), &fade, progress)?;
             } else {
-                icon(color)?;
+                // The one that is seen: that of the capsule's side of it.
+                let coloured = if face == Face::Closed { old } else { color };
+                icon(coloured)?;
             }
         } else {
             icon(color)?;
         }
 
-        self.timer_zones(look, right, end, fit.left, &strip);
+        if away {
+            self.timer.span = Span::default();
+        } else {
+            self.timer_zones(look, right, end, fit.left, &strip);
+        }
         let since = self
             .timer
             .shown

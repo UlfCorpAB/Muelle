@@ -246,6 +246,35 @@ fn native_timer_opens_starts_and_ends_on_every_bar() -> Result<()> {
 
 #[test]
 #[ignore = "Hidden compositor fixture; opens no window"]
+fn native_timer_shows_only_under_way_if_kept_in_the_control_center() -> Result<()> {
+    let (_queue, gfx, mut bar) = fixture()?;
+    let coffee = |bar: &MenuBar| {
+        let zone = bar.zones.iter().find(|zone| zone.2 == Action::Caffeine);
+        zone.map(|zone| zone.0)
+    };
+    let place = coffee(&bar);
+    let widgets = MenuBarWidgets {
+        work_timer: false,
+        ..MenuBarWidgets::default()
+    };
+    bar.set_widgets(&gfx, widgets)?;
+    assert!(at(&bar, Press::Icon).is_err(), "nothing to click");
+    // Started from the panel, it shows and answers as ever; then it goes.
+    work_timer::change(|timer| timer.start(Instant::now()));
+    bar.timer_tick(&gfx)?;
+    assert_eq!(face(&bar), Some(COUNTING));
+    assert_eq!(coffee(&bar), place, "nothing else moves");
+    for press in [Press::Icon, Press::Cancel] {
+        let x = at(&bar, press)?;
+        bar.click(&gfx, x, 10.0)?;
+    }
+    assert_eq!(face(&bar), Some(Face::Closed));
+    assert!(at(&bar, Press::Icon).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "Hidden compositor fixture; opens no window"]
 fn native_timer_closes_once_the_pointer_has_been_away() -> Result<()> {
     let (_queue, gfx, mut bar) = fixture()?;
     let icon = at(&bar, Press::Icon)?;

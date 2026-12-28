@@ -3,6 +3,8 @@ use super::*;
 use crate::{
     appearance::{Look, Material},
     control_center::{
+        controls::Timer,
+        controls_layout::HEIGHT,
         face,
         tile::{Tab, Tile},
         window::Window,
@@ -12,6 +14,7 @@ use crate::{
 };
 use anyhow::Context;
 use muelle_desk::{Desk, News, Note};
+use muelle_shell::{app_volumes::AppSound, audio_outputs::Output};
 use serde_json::json;
 use std::{path::PathBuf, time::Instant};
 use windows::Win32::Foundation::RECT;
@@ -21,6 +24,7 @@ struct Panel {
     view: View,
     window: Window,
     tile: Tile,
+    controls: Controls,
     left: Option<String>,
     size: (i32, i32),
     folder: Option<PathBuf>,
@@ -56,9 +60,9 @@ impl Panel {
             glass: false,
             transparency: 100,
         };
-        let view = View::new(&gfx, look, scale, 234.0, 0)?;
+        let view = View::new(&gfx, look, scale, 234.0, Counts::default(), 900.0)?;
         let px = |v: f32| (v * scale).round() as i32;
-        let size = (px(WIDTH + 2.0 * SIDE), px(HEIGHT + GAP + BELOW));
+        let size = (px(WIDTH + 2.0 * SIDE), px(UNFOLDED + GAP + BELOW));
         let bounds = RECT {
             left: 20_000,
             top: 100,
@@ -75,6 +79,13 @@ impl Panel {
             view,
             window,
             tile,
+            controls: Controls {
+                dark: !light,
+                lyrics: true,
+                volume: Some((62, false)),
+                brightness: Some(81),
+                ..Controls::default()
+            },
             left: None,
             size,
             folder,
@@ -87,8 +98,9 @@ impl Panel {
         let now = chrono::Local::now();
         let face = face::face(&self.tile, self.left.as_deref(), true, now, t);
         let words = Words::of(t);
+        let counts = self.tile.counts();
         self.view
-            .show(&self.gfx, &face, &words, self.tile.refused())
+            .show(&self.gfx, &face, &self.controls, &words, counts)
     }
 
     fn press(&mut self, hit: Hit) -> Result<()> {
@@ -122,6 +134,9 @@ impl Panel {
         Ok((rect.x + rect.width / 2.0, rect.y + rect.height / 2.0))
     }
 }
+
+/// The tallest of the pictures below.
+const UNFOLDED: f32 = HEIGHT + 196.0;
 
 fn wait(ms: u64) {
     pump(Duration::from_millis(ms));
@@ -167,6 +182,10 @@ fn every_state(scale: f32, light: bool, name: &str) -> Result<()> {
     wait(60);
     see(&panel, "6-selected")?;
 
+    panel.press(Hit::Add)?;
+    wait(170);
+    see(&panel, "6-added")?;
+
     panel.press(Hit::Pick)?;
     wait(300);
     see(&panel, "7-songs")?;
@@ -182,7 +201,7 @@ fn every_state(scale: f32, light: bool, name: &str) -> Result<()> {
     wait(300);
     assert_ne!(recent, see(&panel, "10-recent-scrolled")?);
     let list = panel.view.list_rect.context("a list")?;
-    let first = (list.x + 90.0, list.y + 3.0);
+    let first = (list.x + 90.0, list.y + 6.0);
     assert_eq!(
         panel.view.hit(first),
         Some(Hit::Happened(1)),
@@ -225,6 +244,128 @@ fn every_state(scale: f32, light: bool, name: &str) -> Result<()> {
     Ok(())
 }
 
+fn app(program: &str, percent: u8) -> AppSound {
+    AppSound {
+        program: program.into(),
+        name: program.into(),
+        percent,
+        muted: false,
+        playing: true,
+    }
+}
+
+/// How many pixels two pictures differ in, below Session Desk's part.
+fn differ(a: &[u8], b: &[u8]) -> usize {
+    let pairs = a.chunks(4).zip(b.chunks(4));
+    pairs
+        .skip(a.len() / 4 * 36 / 100)
+        .filter(|(a, b)| a != b)
+        .count()
+}
+
+fn every_control(scale: f32, light: bool, name: &str) -> Result<()> {
+    let mut panel = Panel::new(scale, light)?;
+    let see = |panel: &Panel, what: &str| panel.picture(&format!("{name}-c{what}"));
+    panel.take(News::Desk(desk()?))?;
+    wait(300);
+    let folded = see(&panel, "0-folded")?;
+    assert_eq!(panel.view.tall(), HEIGHT);
+    for control in [Control::Dark, Control::Volume, Control::Ring, Control::Apps] {
+        let hit = Hit::Control(control);
+        assert_eq!(panel.view.hit(panel.middle(hit)?), Some(hit));
+    }
+
+    // Switches, the timer and a slider: each where it is.
+    panel.controls.clock = true;
+    panel.controls.night = true;
+    panel.controls.timer = Timer::Under {
+        left: "16:40".into(),
+        part: 2.0 / 3.0,
+        paused: false,
+        about: Some("Bass drops out in the second verse".into()),
+    };
+    panel.show()?;
+    wait(60);
+    let turning = see(&panel, "1-turning")?;
+    wait(600);
+    let on = see(&panel, "2-on")?;
+    assert!(differ(&folded, &on) > 500 && differ(&turning, &on) > 50);
+    panel.view.drag(Control::Volume, 20)?;
+    panel.controls.slide(Control::Volume, 20);
+    panel.view.press(Some(Hit::Control(Control::Volume)))?;
+    wait(200);
+    let low = see(&panel, "3-low")?;
+    assert!(differ(&on, &low) > 500);
+    panel.view.press(None)?;
+    panel.controls.volume = Some((20, true));
+    panel.controls.timer = Timer::Over;
+    panel.show()?;
+    wait(600);
+    assert!(differ(&low, &see(&panel, "4-muted-and-over")?) > 500);
+
+    // The lists, one after the other, and back.
+    let output = |name: &str, default| Output {
+        id: name.into(),
+        name: name.into(),
+        default,
+        headphones: name.starts_with("Head"),
+    };
+    panel.controls.outputs = Some(vec![
+        output("Speakers (High Definition Audio, with a long name)", false),
+        output("Headphones", true),
+    ]);
+    panel.controls.headphones = true;
+    panel.show()?;
+    wait(90);
+    see(&panel, "5-unfolding")?;
+    wait(600);
+    let outputs = see(&panel, "6-outputs")?;
+    panel.controls.apps = Some(Vec::new());
+    let mut quiet = app("Discord", 45);
+    quiet.muted = true;
+    panel
+        .controls
+        .take_apps(vec![app("FL Studio", 90), app("Firefox", 70), quiet]);
+    let icon = muelle_shell::icons::load_icon(r"C:\Windows\explorer.exe", (20.0 * scale) as u32)?;
+    panel.controls.take_icon("Firefox", icon);
+    panel.controls.timer = Timer::Set(25);
+    panel.show()?;
+    wait(700);
+    let apps = see(&panel, "7-apps")?;
+    assert!(differ(&outputs, &apps) > 2000);
+    assert_eq!(panel.view.tall(), UNFOLDED);
+    let first = panel.middle(Hit::Control(Control::AppVolume(0)))?;
+    let percent = panel.view.percent_at(Control::AppVolume(0), first.0);
+    assert_eq!(percent, Some(50));
+
+    // Folded, it is as it was before.
+    (panel.controls.outputs, panel.controls.apps) = (None, None);
+    panel.controls.headphones = false;
+    panel.show()?;
+    wait(120);
+    see(&panel, "8-folding")?;
+    panel.controls.volume = Some((62, false));
+    (panel.controls.clock, panel.controls.night) = (false, false);
+    panel.show()?;
+    wait(700);
+    let again = see(&panel, "9-again")?;
+    assert_eq!(panel.view.tall(), HEIGHT);
+    let changed = differ(&folded, &again);
+    assert!(changed < 60, "{changed} pixels are not as before");
+    Ok(())
+}
+
+#[test]
+fn a_symbol_should_lie_in_the_middle_of_its_button() {
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0_f32] {
+        for (side, room) in [(15.0, 28.0), (14.0, 28.0), (17.0, 28.0), (20.0, 46.0)] {
+            let [side, room] = [side, room].map(|v: f32| (v * scale).round());
+            let drawn = middling(side, room);
+            assert!((room - drawn) % 2.0 == 0.0 && (0.0..=1.0).contains(&(drawn - side)));
+        }
+    }
+}
+
 #[test]
 #[ignore = "shows a window past the edge of the displays"]
 fn native_panel_shows_every_state_dark() -> Result<()> {
@@ -237,6 +378,18 @@ fn native_panel_shows_every_state_light_and_large() -> Result<()> {
     every_state(2.0, true, "light")
 }
 
+#[test]
+#[ignore = "shows a window past the edge of the displays"]
+fn native_panel_shows_every_control_dark() -> Result<()> {
+    every_control(1.0, false, "dark")
+}
+
+#[test]
+#[ignore = "shows a window past the edge of the displays"]
+fn native_panel_shows_every_control_light_and_large() -> Result<()> {
+    every_control(2.0, true, "light")
+}
+
 /// Every word on a button, in full, in all eight languages.
 #[test]
 fn native_buttons_should_have_room_for_their_words() -> Result<()> {
@@ -245,22 +398,35 @@ fn native_buttons_should_have_room_for_their_words() -> Result<()> {
         let words = Words::of(t);
         let time = format!("120 {}", t.timer_unit);
         let widths = [
-            (words.tabs[0], 0.0, 80.0),
-            (words.tabs[1], 0.0, 80.0),
-            (words.tabs[2], 0.0, 80.0),
+            (words.tabs[0], 0.0, 93.0),
+            (words.tabs[1], 0.0, 93.0),
+            (words.tabs[2], 0.0, 93.0),
             (words.done, 18.0, 89.0),
             (words.not_now, 0.0, 89.0),
             (&time, 18.0, 89.0),
+            // Beside its two round buttons.
+            (words.start, 0.0, 70.0),
         ];
         for (word, beside, room) in widths {
             let width = gfx.text_width(word, 12.5, true)? + beside + 8.0;
             assert!(width <= room, "{word}: {width}");
         }
-        let closed = [t.desk_closed, t.desk_missing];
-        let start = gfx.text_width(words.start, 12.5, true)? + 26.0 + 9.0;
-        for (why, beside) in closed.into_iter().zip([start, 0.0]) {
-            let width = gfx.text_width(why, 12.5, false)? + beside;
-            assert!(width <= 282.0, "{why}: {width}");
+        let quiet = [
+            (words.minutes, 11.0, 60.0),
+            (words.working, 12.0, 124.0),
+            (words.play_on, 12.0, 282.0),
+            (words.no_apps, 12.5, 282.0),
+        ];
+        for (word, size, room) in quiet {
+            let width = gfx.text_width(word, size, false)?;
+            assert!(width <= room, "{word}: {width}");
+        }
+        let over = gfx.text_width(words.over, 12.0, true)?;
+        assert!(over <= 124.0, "{}: {over}", words.over);
+        // Between a cover and the dot.
+        for why in [t.desk_closed, t.desk_missing] {
+            let width = gfx.text_width(why, 12.5, false)?;
+            assert!(width <= 194.0, "{why}: {width}");
         }
     }
     Ok(())

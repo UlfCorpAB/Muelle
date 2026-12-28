@@ -3,7 +3,7 @@
 use super::*;
 use windows::Win32::{
     Graphics::{
-        Direct2D::{ID2D1DeviceContext5, ID2D1SolidColorBrush},
+        Direct2D::{ID2D1DeviceContext5, ID2D1LinearGradientBrush, ID2D1SolidColorBrush},
         DirectWrite::{DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_RANGE},
     },
     UI::Shell::SHCreateMemStream,
@@ -12,6 +12,11 @@ use windows::Win32::{
 /// Strokes and shapes on a square of 24 units, as SVG writes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelSymbol {
+    Next,
+    Recent,
+    Note,
+    /// The "+" on the dot.
+    Add,
     Tick,
     Play,
     Stop,
@@ -19,11 +24,30 @@ pub enum PanelSymbol {
     Cross,
     Back,
     Undo,
+    Minus,
+    Dark,
+    Lyrics,
+    Clock,
+    Night,
+    Sun,
+    Speaker,
+    Muted,
+    Output,
+    Headphones,
+    Unfold,
 }
 
 impl PanelSymbol {
     fn svg(self) -> &'static str {
         match self {
+            Self::Next => r##"<path d="M3 12h17M13 5l7 7-7 7" stroke-width="3"/>"##,
+            Self::Recent => {
+                r##"<path d="M3.5 12a8.5 8.5 0 1 0 2.7-6.2L3.5 8.3M3.5 3.7v4.6h4.6M12 7.3V12l3.3 2" stroke-width="2"/>"##
+            }
+            Self::Note => {
+                r##"<path d="M6 3h8.5L19 7.5V21H6zM14 3v5h5M9.3 12.5h6.2M9.3 16.3h4.2" stroke-width="2"/>"##
+            }
+            Self::Add => r##"<path d="M5.5 12h13M12 5.5v13" stroke-width="3.2"/>"##,
             Self::Tick => r##"<path d="M5 12.5l4.5 4.5L19 7.5" stroke-width="2.4"/>"##,
             Self::Play => r##"<path d="M8 5.5v13l10.5-6.5z" fill="#fff"/>"##,
             Self::Stop => {
@@ -35,6 +59,33 @@ impl PanelSymbol {
             Self::Undo => {
                 r##"<path d="M8.5 5.5l-4 4 4 4M5 9.5h9a4.75 4.75 0 0 1 0 9.5h-3.5" stroke-width="2.2"/>"##
             }
+            Self::Minus => r##"<path d="M5 12h14" stroke-width="2.6"/>"##,
+            Self::Dark => {
+                r##"<path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="#fff"/>"##
+            }
+            Self::Lyrics => {
+                r##"<path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4.5 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7.5 9.5h9M7.5 12.8h5.5"/>"##
+            }
+            Self::Clock => {
+                r##"<path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7v5l3.3 2"/>"##
+            }
+            Self::Night => r##"<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>"##,
+            Self::Sun => {
+                r##"<path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6zM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>"##
+            }
+            Self::Speaker => {
+                r##"<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="#fff"/><path d="M15 9.2a4 4 0 0 1 0 5.6M17.6 6.7a7.5 7.5 0 0 1 0 10.6"/>"##
+            }
+            Self::Muted => {
+                r##"<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="#fff"/><path d="M4 3.5l16.5 17" stroke-width="2.2"/>"##
+            }
+            Self::Output => {
+                r##"<path d="M9 3h6a2.5 2.5 0 0 1 2.5 2.5v13A2.5 2.5 0 0 1 15 21H9a2.5 2.5 0 0 1-2.5-2.5v-13A2.5 2.5 0 0 1 9 3zM12 11.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 7.2v.1"/>"##
+            }
+            Self::Headphones => {
+                r##"<path d="M4 15v-2.5a8 8 0 0 1 16 0V15M5.1 14h.8a1.6 1.6 0 0 1 1.6 1.6v2.8A1.6 1.6 0 0 1 5.9 20h-.8a1.6 1.6 0 0 1-1.6-1.6v-2.8A1.6 1.6 0 0 1 5.1 14zM18.1 14h.8a1.6 1.6 0 0 1 1.6 1.6v2.8a1.6 1.6 0 0 1-1.6 1.6h-.8a1.6 1.6 0 0 1-1.6-1.6v-2.8A1.6 1.6 0 0 1 18.1 14z"/>"##
+            }
+            Self::Unfold => r##"<path d="M6 9.5l6 6 6-6"/>"##,
         }
     }
 }
@@ -50,6 +101,9 @@ pub struct Block<'a> {
     /// What does not fit on these ends in "…".
     pub lines: u32,
 }
+
+/// How much larger than the green dot its picture is, for the rings around it.
+pub const DOT_ROOM: f32 = 4.0;
 
 /// A small rounded square with a few letters. All in pixels, but the
 /// gradient's ends, which are shares of the side.
@@ -111,26 +165,48 @@ impl Gfx {
         })
     }
 
-    /// Session Desk's own sign.
-    pub fn desk_sign(&self, side: f32, scale: f32) -> Result<CompositionSurfaceBrush> {
-        let byte = |r: u8, g: u8, b: u8| {
-            color_float(Color {
-                A: 255,
-                R: r,
-                G: g,
-                B: b,
-            })
+    /// The round light at the end of the control center's bottom shelf, on or
+    /// off: `side` pixels across, and `DOT_ROOM` more around it.
+    pub fn dot(
+        &self,
+        on: bool,
+        light: bool,
+        side: f32,
+        scale: f32,
+    ) -> Result<CompositionSurfaceBrush> {
+        let whole = side + 2.0 * (DOT_ROOM * scale).round();
+        let middle = Vector2::new(whole / 2.0, whole / 2.0);
+        let circle = |radius: f32| D2D1_ELLIPSE {
+            point: middle,
+            radiusX: radius,
+            radiusY: radius,
         };
-        self.badge(&Badge {
-            text: "Cd",
-            text_size: 12.0 * scale,
-            side: side.round(),
-            radius: 9.0 * scale,
-            from: ((0.0, 0.0), byte(5, 7, 5)),
-            to: ((0.0, 1.0), byte(11, 48, 6)),
-            edge: byte(75, 224, 22),
-            line: 1.5 * scale,
-            ink: byte(108, 240, 34),
+        let radius = side / 2.0;
+        self.draw(whole as u32, whole as u32, |dc| {
+            // SAFETY: Everything passed lives through each call.
+            unsafe {
+                // Sunk into the shelf: a dark ring, and the light on its rim.
+                let rings = if light { (0.2, 0.7) } else { (0.36, 0.14) };
+                let dark = dc.CreateSolidColorBrush(&rgb(0.0, 0.0, 0.0, rings.0), None)?;
+                let rim = dc.CreateSolidColorBrush(&rgb(1.0, 1.0, 1.0, rings.1), None)?;
+                let line = 2.0 * scale;
+                dc.DrawEllipse(&circle(radius + line / 2.0), &dark, line, None);
+                let thin = 0.6 * scale;
+                dc.DrawEllipse(&circle(radius + line + thin / 2.0), &rim, thin, None);
+                if !on {
+                    let grey = if light { 0.0 } else { 1.0 };
+                    let off = dc.CreateSolidColorBrush(&rgb(grey, grey, grey, 0.1), None)?;
+                    dc.FillEllipse(&circle(radius), &off);
+                    return Ok(());
+                }
+                // Straight down and faint: anything rounder makes a ball of it.
+                let ends = [middle.Y - radius, middle.Y + radius];
+                let [from, to] = ends.map(|y| Vector2::new(middle.X, y));
+                let shades = [rgb(0.373, 0.929, 0.486, 1.0), rgb(0.173, 0.765, 0.290, 1.0)];
+                let lit = shaded(dc, (from, to), shades)?;
+                dc.FillEllipse(&circle(radius), &lit);
+            }
+            Ok(())
         })
     }
 
@@ -150,20 +226,8 @@ impl Gfx {
             // SAFETY: Everything passed lives through each call.
             unsafe {
                 let [(from, light), (to, dark)] = [badge.from, badge.to];
-                let stop = |position, color| D2D1_GRADIENT_STOP { position, color };
-                let stops = dc.CreateGradientStopCollection(
-                    &[stop(0.0, light), stop(1.0, dark)],
-                    D2D1_COLOR_SPACE_SRGB,
-                    D2D1_COLOR_SPACE_SRGB,
-                    D2D1_BUFFER_PRECISION_8BPC_UNORM,
-                    D2D1_EXTEND_MODE_CLAMP,
-                    D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-                )?;
-                let along = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                    startPoint: Vector2::new(side * from.0, side * from.1),
-                    endPoint: Vector2::new(side * to.0, side * to.1),
-                };
-                let fill = dc.CreateLinearGradientBrush(&along, None, &stops)?;
+                let [from, to] = [from, to].map(|(x, y)| Vector2::new(side * x, side * y));
+                let fill = shaded(dc, (from, to), [light, dark])?;
                 dc.FillRoundedRectangle(&shape(0.0), &fill);
                 let edge = dc.CreateSolidColorBrush(&badge.edge, None)?;
                 dc.DrawRoundedRectangle(&shape(badge.line / 2.0), &edge, badge.line, None);
@@ -328,6 +392,31 @@ impl Gfx {
             )?;
         }
         Ok(layout)
+    }
+}
+
+/// From one colour to another, between two points.
+fn shaded(
+    dc: &ID2D1DeviceContext,
+    (from, to): (Vector2, Vector2),
+    [first, last]: [D2D1_COLOR_F; 2],
+) -> Result<ID2D1LinearGradientBrush> {
+    let stop = |position, color| D2D1_GRADIENT_STOP { position, color };
+    // SAFETY: The stops live through the calls.
+    unsafe {
+        let stops = dc.CreateGradientStopCollection(
+            &[stop(0.0, first), stop(1.0, last)],
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_BUFFER_PRECISION_8BPC_UNORM,
+            D2D1_EXTEND_MODE_CLAMP,
+            D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
+        )?;
+        let along = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: from,
+            endPoint: to,
+        };
+        Ok(dc.CreateLinearGradientBrush(&along, None, &stops)?)
     }
 }
 

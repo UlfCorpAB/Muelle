@@ -10,14 +10,29 @@ macOS control center: a glass panel under the menu bar's control center icon.
 
 ## What it is
 
-A panel about 330 × 485 px under the icon, top to bottom:
+A panel about 330 × 531 px under the icon, top to bottom:
 
-1. **Session Desk** (this comes first): tabs *Next up*, *Recent*, *Notes*, and a field to add a card.
+1. **Session Desk** (this comes first), on three shelves like its app icon: tabs *Next up*, *Recent*, *Notes*;
+   what they show; and a field to add a card.
 2. Four round switches, two by two as on iOS: dark mode, lyrics, clock, night light. Beside them the work timer.
 3. Volume, with the output and each app's own volume folded away.
 4. Brightness of the HDR screen (Windows' "SDR content brightness").
 
-A left click on the icon opens it; a right click opens Windows' own quick settings, as a left click did before.
+A left click on the icon opens it, and another closes it; a right click opens Windows' own quick settings, as a left click did before.
+
+### The shelves
+
+Chosen by the owner on 2026-12-28 out of three concepts ("A. Shelves", with the outer shelves a little darker as in
+"B. Keys", and with clock and note symbols):
+
+- Two engraved cuts go across the whole tile. All of it is the panel's glass; the top and bottom shelves are a little
+  darker than the middle one.
+- Top: an arrow, a clock and a note above *Next up*, *Recent*, *Notes*, with a small bar under each that lights up for
+  the chosen one.
+- Bottom, on every tab: the song's cover, the text field, and a round green dot with a "+" in a darker green. It is green
+  while Session Desk runs and dark when it is not; then a click starts it. No glow, and only a gentle shade from top to
+  bottom (the owner found the first one too much like a ball).
+- No Session Desk logo.
 
 ### Next up
 
@@ -41,7 +56,7 @@ A left click on the icon opens it; a right click opens Windows' own quick settin
 
 ### When Session Desk is not running
 
-The last cards seen stay, greyed out, with *Start*, which starts only its helper (`--quiet`).
+The last cards seen stay, greyed out, and the light is dark: a click on it starts only its helper (`--quiet`).
 
 ## The link
 
@@ -54,7 +69,8 @@ not have to: a card's `next` and `size`, a song's `files`, and `recent`.
 - Nothing runs while the panel is closed: no connection, no timer, no polling. Open, it waits for news.
 - The panel never freezes the dock: the pipe is read and written on threads of its own, with time limits.
 - Song names, cards and notes are never logged and never written to disk by Muelle.
-- The notch stays as it is. Caffeine and the timer stay in the menu bar for now.
+- The notch stays as it is, and so does Caffeine. The work timer's place is here: the menu bar shows it only while
+  it is under way, unless "Work timer always in the Notch" is on in Settings.
 - Not in it: Wi-Fi, Bluetooth, wallpapers, screenshots, now playing, lock, sleep, Do Not Disturb.
 
 ## Approaches

@@ -105,6 +105,8 @@
   "audioOutputsCurrent": "এখন বাজছে",
   "accessoryBattery": "আনুষঙ্গিক ডিভাইসের ব্যাটারি",
   "accessoryBatteryHint": "সমর্থিত মাউস ও হেডসেটের চার্জ দেখায়।",
+  "menuBarTimer": "কাজের টাইমার সবসময় Notch-এ",
+  "menuBarTimerHint": "এটি কন্ট্রোল সেন্টারে আছে। বন্ধ থাকলে এখানে শুধু চলার সময় দেখা যায়।",
   "menuBarSystemMonitor": "সিস্টেম মনিটর",
   "menuBarSystemMonitorHint": "CPU, মেমরি ও নেটওয়ার্কের গতি। ক্লিকে টাস্ক ম্যানেজার খোলে।",
   "menuBarNotifications": "বিজ্ঞপ্তি বোতাম",

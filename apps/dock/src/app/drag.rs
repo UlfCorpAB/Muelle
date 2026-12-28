@@ -78,7 +78,9 @@ impl App {
         // where it was last placed, wherever it is released.
         drag.removing = pinned && above && !group && !drag.from_group;
         drag.merge = None;
-        if drag.removing || (above && drag.from_group) {
+        let explorer = explorer_id();
+        // Explorer can be taken out, but its place is always the first.
+        if drag.removing || (above && drag.from_group) || id == explorer {
             return self.render();
         }
 
@@ -88,7 +90,6 @@ impl App {
             self.amount.value,
             &stage.magnifier,
         );
-        let explorer = explorer_id();
         let rise = stage.icon * (stage.magnifier.max_scale - 1.0);
         let in_dock = across >= -rise;
         if !group && in_dock {
@@ -503,6 +504,8 @@ impl App {
         };
         if let Some(target) = &drag.merge {
             self.roster.group_with(&drag.id, target);
+        } else if drag.removing && drag.id == explorer_id() {
+            self.set_explorer_pin(false)?;
         } else if drag.removing {
             self.roster.unpin(&drag.id);
         }

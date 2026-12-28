@@ -273,15 +273,15 @@ impl App {
         self.render()
     }
 
-    /// Only running or pinned apps, and groups, can be dragged. Explorer's
-    /// built-in pin is managed by Settings; the other fixed items stay put too.
+    /// Only running or pinned apps, and groups, can be dragged; Explorer only
+    /// while pinned, to take it out. The other fixed items stay put.
     /// On another display than the main one, nothing can: the pins and the
     /// order are the main dock's, which is not there to see it.
     pub(super) fn is_draggable(&self, entry: &Entry) -> bool {
         matches!(entry.role, Role::App | Role::Group)
             && (self.stage.as_ref()).is_some_and(|stage| self.is_main_dock(stage.key.screen))
             && entry.id.as_ref().is_some_and(|id| {
-                *id != explorer_id() && (self.roster.is_pinned(id) || self.roster.is_running(id))
+                self.roster.is_pinned(id) || *id != explorer_id() && self.roster.is_running(id)
             })
     }
 

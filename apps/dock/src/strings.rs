@@ -85,6 +85,13 @@ pub struct Strings {
     pub timer_start: &'static str,
     pub timer_unit: &'static str,
     pub timer_over: &'static str,
+    /// Under the time left in the control center, short: a timer for nothing
+    /// in particular.
+    pub control_working: &'static str,
+    /// Above the speakers and headphones to choose from.
+    pub control_play_on: &'static str,
+    /// Where the volume of each app would be.
+    pub control_no_apps: &'static str,
     /// The tabs of Session Desk's part of the control center, short: the next
     /// card, what happened lately, and the songs' notes.
     pub desk_next: &'static str,

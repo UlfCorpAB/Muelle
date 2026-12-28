@@ -105,6 +105,8 @@
   "audioOutputsCurrent": "قيد التشغيل الآن",
   "accessoryBattery": "بطارية الملحقات",
   "accessoryBatteryHint": "يعرض شحن الماوس وسماعات الرأس المتوافقة.",
+  "menuBarTimer": "مؤقت العمل دائمًا في Notch",
+  "menuBarTimerHint": "موجود في مركز التحكم. عند الإيقاف يظهر هنا أثناء عمله فقط.",
   "menuBarSystemMonitor": "مراقب النظام",
   "menuBarSystemMonitorHint": "المعالج والذاكرة وسرعة الشبكة. انقر لفتح إدارة المهام.",
   "menuBarNotifications": "زر الإشعارات",

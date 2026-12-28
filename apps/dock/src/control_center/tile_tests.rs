@@ -139,7 +139,7 @@ fn a_refusal_should_put_things_back() -> Result<()> {
     assert_eq!(desk.shown(), "Drums 1/2");
     desk.answer(no());
     assert_eq!(
-        (desk.shown().as_str(), desk.tile.refused()),
+        (desk.shown().as_str(), desk.tile.counts().refused),
         ("Bass 1/3", 1)
     );
     assert_eq!(desk.tile.alive(), Alive::Here);
@@ -149,7 +149,7 @@ fn a_refusal_should_put_things_back() -> Result<()> {
     desk.answer(no());
     assert_eq!(desk.shown(), "Bass 1/3");
     let field = desk.tile.field().context("a field")?;
-    assert_eq!((field.text(), desk.tile.refused()), ("New one", 2));
+    assert_eq!((field.text(), desk.tile.counts().refused), ("New one", 2));
     Ok(())
 }
 
@@ -233,7 +233,7 @@ fn a_new_card_should_go_to_the_song_shown_or_chosen() -> Result<()> {
     desk.enter();
     desk.press(Hit::Add);
     assert_eq!(desk.asked.len(), 1, "nothing written, nothing added");
-    assert_eq!(desk.tile.refused(), 2, "and the panel says so");
+    assert_eq!(desk.tile.counts().refused, 2, "and the panel says so");
     desk.answer(Ok(()));
 
     desk.press(Hit::Pick);
@@ -248,6 +248,40 @@ fn a_new_card_should_go_to_the_song_shown_or_chosen() -> Result<()> {
     desk.press(Hit::Add);
     assert_eq!(desk.shown(), "First 1/5", "a song without cards until now");
     assert_eq!(desk.tile.target().map(|song| song.id.as_str()), Some("c"));
+    Ok(())
+}
+
+#[test]
+fn a_card_should_be_added_from_every_tab() -> Result<()> {
+    let mut desk = Try::new()?;
+    let to = |desk: &Try| desk.tile.target().map(|song| song.id.clone());
+    for (at, tab) in TABS.into_iter().enumerate() {
+        desk.press(Hit::Tab(tab));
+        assert_eq!(to(&desk).as_deref(), Some("a"), "{tab:?}");
+        desk.write("Thought of it here")?;
+        desk.press(Hit::Add);
+        assert_eq!(desk.tile.counts().added as usize, at + 1);
+        assert_eq!(desk.tile.tab(), tab, "it stays where it was");
+    }
+    // Choosing another song in the middle of a note, and back to the note.
+    let note = Note {
+        id: "c".into(),
+        name: "Static Garden".into(),
+        text: "about it".into(),
+    };
+    desk.tile.take(News::Notes(vec![note.clone()]), desk.now);
+    desk.press(Hit::Note(0));
+    desk.press(Hit::Pick);
+    assert!(desk.tile.leave());
+    assert_eq!(desk.tile.body(), Body::Note(&note));
+    desk.press(Hit::Pick);
+    desk.press(Hit::Song(1));
+    assert_eq!(desk.tile.body(), Body::Note(&note));
+    assert_eq!(to(&desk).as_deref(), Some("b"));
+    desk.tile.take(News::Gone, desk.now);
+    assert_eq!(to(&desk), None);
+    let shown = desk.tile.goes_to().map(|song| song.id.as_str());
+    assert_eq!(shown, Some("b"), "still on its shelf");
     Ok(())
 }
 
@@ -351,7 +385,6 @@ fn without_session_desk_the_last_cards_should_stay_and_nothing_change() -> Resul
     assert_eq!(desk.shown(), "Bass 1/3");
     assert!(desk.asked.is_empty());
     assert_eq!(desk.press(Hit::Start), Some(Do::Start));
-    assert_eq!(desk.press(Hit::Desk), Some(Do::Start));
     desk.tile.take(News::Desk(super::tests::desk()?), desk.now);
     assert_eq!(desk.tile.alive(), Alive::Here);
 

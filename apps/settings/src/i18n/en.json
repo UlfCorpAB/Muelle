@@ -105,6 +105,8 @@
   "audioOutputsCurrent": "playing now",
   "accessoryBattery": "Accessory battery",
   "accessoryBatteryHint": "Shows the charge of supported mice and headsets.",
+  "menuBarTimer": "Work timer always in the Notch",
+  "menuBarTimerHint": "It is in the control center. Off, it also shows up here, but only while it runs.",
   "menuBarSystemMonitor": "System monitor",
   "menuBarSystemMonitorHint": "CPU, memory and network speed. Click to open Task Manager.",
   "menuBarNotifications": "Notifications button",

@@ -105,6 +105,8 @@
   "audioOutputsCurrent": "अभी चल रहा है",
   "accessoryBattery": "एक्सेसरी की बैटरी",
   "accessoryBatteryHint": "संगत माउस और हेडसेट की बैटरी दिखाता है।",
+  "menuBarTimer": "वर्क टाइमर हमेशा Notch में",
+  "menuBarTimerHint": "यह कंट्रोल सेंटर में है। बंद होने पर यह यहाँ केवल चलते समय दिखता है।",
   "menuBarSystemMonitor": "सिस्टम मॉनिटर",
   "menuBarSystemMonitorHint": "CPU, मेमोरी और नेटवर्क गति। क्लिक करके टास्क मैनेजर खोलें।",
   "menuBarNotifications": "सूचना बटन",

@@ -888,6 +888,15 @@ pub(super) unsafe extern "system" fn wndproc(
         WM_TIMER if w.0 == super::caffeine::TIMER => with_app("cafeína", App::time_caffeine),
         WM_TIMER if w.0 == super::work_timer::TIMER => with_app("temporizador", App::time_work),
         super::control_center::NEWS => with_app("Session Desk", App::control_center_news),
+        super::control_center::SOUND => {
+            with_app("centro de control", App::control_center_sound);
+        }
+        super::control_center::WORKED => {
+            with_app("centro de control", App::control_center_worked);
+        }
+        WM_TIMER if w.0 == super::control_center::VOLUME_TIMER => {
+            with_app("centro de control", App::control_center_volume_due);
+        }
         WM_TIMER if w.0 == super::control_center::TIMER => {
             with_app("centro de control", App::control_center_timer);
         }
@@ -975,6 +984,7 @@ pub(super) unsafe extern "system" fn wndproc(
                     } else {
                         app.refresh()?;
                     }
+                    app.control_center_settings()?;
                     app.sync_desktop();
                     app.update_fullscreen()?;
                     app.power_moment();

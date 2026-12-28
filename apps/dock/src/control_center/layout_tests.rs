@@ -1,12 +1,17 @@
 use super::*;
 use crate::control_center::{face::CardFace, field::Field, tile::Id};
 
-const WORDS: Words<'_> = Words {
+pub const WORDS: Words<'_> = Words {
     tabs: ["Next up", "Recent", "Notes"],
     done: "Done",
     not_now: "Not now",
     open: "Open",
     start: "Start",
+    minutes: "min",
+    working: "Working",
+    over: "Time’s up",
+    play_on: "Play sound on",
+    no_apps: "No app is playing",
 };
 
 fn width(text: &str, size: f32, _bold: bool) -> f32 {
@@ -63,7 +68,8 @@ fn face(page: Page, foot: Foot, field: bool) -> Face {
 }
 
 fn all() -> Vec<Face> {
-    let closed = |start| Foot::Closed {
+    let closed = |start: bool| Foot::Closed {
+        cover: start.then(cover),
         words: "Session Desk isn’t running".into(),
         start,
     };
@@ -79,9 +85,10 @@ fn all() -> Vec<Face> {
         face(Page::Words("Nothing left".into()), Foot::Add(cover()), true),
         face(Page::Words("No song".into()), Foot::None, true),
         face(Page::Songs(rows(9)), Foot::None, true),
-        face(Page::Happened(rows(9)), Foot::None, false),
-        face(Page::Notes(rows(9)), Foot::None, false),
-        face(note, Foot::None, false),
+        face(Page::Happened(rows(9)), Foot::Add(cover()), true),
+        face(Page::Notes(rows(9)), closed(true), false),
+        face(note, Foot::Add(cover()), true),
+        face(Page::Words(String::new()), Foot::None, false),
     ]
 }
 
@@ -108,24 +115,26 @@ fn everything_should_be_in_the_tile_and_apart() {
             let key = one.key;
             assert!(width > 20.0 && height >= 0.0, "{key:?}: {:?}", one.rect);
             assert!(
-                x >= TILE.x + 5.0 && x + width <= TILE.x + TILE.width - 5.0,
+                x >= TILE.x + 4.0 && x + width <= TILE.x + TILE.width - 3.99,
                 "{key:?}"
             );
-            let bottom = if one.listed {
-                1e6
-            } else {
-                TILE.y + TILE.height - 8.0
+            // Nothing lies on a cut; a list goes on under the lower one.
+            let shelf = match key {
+                Key::Tab(_) => SHELVES[0],
+                Key::AddCover | Key::Line | Key::Add | Key::Track | Key::Closed => SHELVES[2],
+                Key::Back if y > SHELVES[2].y => SHELVES[2],
+                _ => SHELVES[1],
             };
             assert!(
-                y >= TILE.y + 8.0 && y + height <= bottom,
+                y >= shelf.y + 4.0 && (one.listed || y + height <= shelf.y + shelf.height - 4.0),
                 "{key:?}: {:?}",
                 one.rect
             );
             if one.listed {
                 assert!(list.is_some_and(|list| one.rect.y >= list.y), "{key:?}");
             }
-            // Only what lies on a row, or on the tabs' track, lies on something.
-            let below = |key: Key| matches!(key, Key::Tabs | Key::Row(_, InRow::Back));
+            // Only what lies on a row, or in the field's place, lies on something.
+            let below = |key: Key| matches!(key, Key::Track | Key::Row(_, InRow::Back));
             for other in &parts[..at] {
                 let swapped = one.when != other.when && one.when != When::Always;
                 if !below(other.key) && !below(key) && one.listed == other.listed && !swapped {
@@ -138,12 +147,48 @@ fn everything_should_be_in_the_tile_and_apart() {
 }
 
 #[test]
+fn the_shelves_should_fill_the_tile_with_a_cut_between_them() {
+    let end = |rect: Rect| rect.y + rect.height;
+    let [top, middle, bottom] = SHELVES;
+    assert_eq!((top.y, end(bottom)), (TILE.y, end(TILE)));
+    assert_eq!((end(top) + CUT, end(middle) + CUT), (middle.y, bottom.y));
+    for face in all() {
+        if let Some(list) = lay_out(&face, &WORDS, &width).list {
+            assert!(list.y >= middle.y && end(list) == end(middle));
+        }
+    }
+}
+
+#[test]
+fn the_dot_should_say_whether_session_desk_runs() {
+    let dot = |face: &Face| {
+        let Layout { parts, .. } = lay_out(face, &WORDS, &width);
+        let dot = parts.into_iter().find(|part| part.key == Key::Add);
+        dot.map(|part| (part.piece, part.hit))
+    };
+    let shown = |on, hit| Some((Piece::Dot { on }, hit));
+    let running = face(card("To do"), Foot::Add(cover()), true);
+    assert_eq!(dot(&running), shown(true, Some(Hit::Add)));
+    let [_, _, installed, missing, ..] = &all()[..] else {
+        panic!("no such faces");
+    };
+    assert_eq!(dot(installed), shown(false, Some(Hit::Start)));
+    assert_eq!(dot(missing), shown(false, None));
+    let looking = face(Page::Songs(rows(2)), Foot::None, true);
+    assert_eq!(
+        dot(&looking),
+        None,
+        "nothing to add while looking for a song"
+    );
+}
+
+#[test]
 fn an_old_card_should_offer_nothing_but_a_start() {
     let old = &all()[2];
     let Layout { parts, .. } = lay_out(old, &WORDS, &width);
     let hits: Vec<Hit> = parts.iter().filter_map(|part| part.hit).collect();
     let tabs = TABS.map(Hit::Tab);
-    assert_eq!(hits, [&[Hit::Desk][..], &tabs, &[Hit::Start]].concat());
+    assert_eq!(hits, [&tabs[..], &[Hit::Start]].concat());
     let faded = |key| parts.iter().any(|part| part.key == key && part.old);
     assert!(faded(Key::Title) && faded(Key::Done) && !faded(Key::Closed));
 }

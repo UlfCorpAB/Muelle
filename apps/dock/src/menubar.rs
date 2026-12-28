@@ -425,6 +425,9 @@ pub struct MenuBarWidgets {
     pub player_lyrics: bool,
     /// The line being sung, in the bar (`Config::menu_bar_lyrics`).
     pub live_lyrics: bool,
+    /// The work timer at all times (`Config::menu_bar_timer`), not only while
+    /// it is under way.
+    pub work_timer: bool,
     /// The notification bell at the right end (`Config::menu_bar_notifications`).
     pub notifications: bool,
     /// CPU, memory and network speed (`Config::menu_bar_system_monitor`).
@@ -445,6 +448,7 @@ impl Default for MenuBarWidgets {
             oled_notch: true,
             player_lyrics: false,
             live_lyrics: false,
+            work_timer: true,
             notifications: false,
             system_monitor: false,
         }

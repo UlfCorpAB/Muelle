@@ -2,30 +2,38 @@
 //! did not change stays as it is, so a second on the timer redraws one text.
 //! All movement runs on the compositor.
 use super::{
+    controls::{Control, Controls},
+    controls_layout,
     face::{Face, Page},
     field::{Field, stops},
     layout::{
-        AFTER, Align, Button, Fill, HEIGHT, InRow, Key, Label, Layout, Part, Piece, RADIUS, TILE,
-        TILE_RADIUS, WIDTH, When, Words, contains, lay_out, row_of, thumb,
+        AFTER, Align, Button, CUT, Fill, InRow, Key, Label, Layout, Part, Piece, RADIUS, SHELVES,
+        TAB_BAR, TAB_NAME, TAB_SIGN, TILE, TILE_RADIUS, WIDTH, When, Words, contains, lay_out,
+        row_of,
     },
-    tile::Hit,
+    live::{self, Live, Outlines},
+    tile::{Counts, Hit},
 };
 use crate::{
     appearance::Look,
-    gfx::{Gfx, control_center::Block},
+    gfx::{
+        Gfx,
+        control_center::{Block, DOT_ROOM, PanelSymbol},
+    },
     scene::Theme,
 };
 use anyhow::Result;
 use muelle_core::layout::Rect;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::{
     Foundation::TimeSpan,
     UI::{
         Color,
         Composition::{
             AnimationIterationBehavior, CompositionAnimation, CompositionBrush,
-            CompositionColorBrush, CompositionObject, CompositionSurfaceBrush, Compositor,
-            ContainerVisual, ShapeVisual, SpriteVisual, Visual,
+            CompositionColorBrush, CompositionColorSpace, CompositionObject,
+            CompositionSurfaceBrush, Compositor, ContainerVisual, ShapeVisual, SpriteVisual,
+            Visual, VisualCollection,
         },
     },
     Win32::UI::WindowsAndMessaging::GetCaretBlinkTime,
@@ -49,21 +57,32 @@ const FIELD_SIZE: f32 = 13.0;
 
 /// The panel's colours on dark or on light glass.
 #[derive(Clone, Copy)]
-struct Palette {
+pub struct Palette {
+    is_light: bool,
     ink: Color,
     soft: Color,
     tile: Color,
     lit: Color,
     brightest: Color,
-    track: Color,
+    pub track: Color,
     edge: Color,
+    /// Over the tile: the outer shelves, and the one between them.
+    outer: Color,
+    middle: Color,
+    /// A cut: its dark upper line, and the light on the lower one.
+    groove: Color,
+    ridge: Color,
     selection: Color,
+    red: Color,
 }
 
 const GREEN: Color = color(48, 209, 88, 255);
 const ON_GREEN: Color = color(4, 36, 13, 255);
-const ORANGE: Color = color(255, 159, 10, 255);
+const ON_DOT: Color = color(11, 98, 36, 255);
+pub const ORANGE: Color = color(255, 159, 10, 255);
 const ON_ORANGE: Color = color(31, 19, 0, 255);
+const BLUE: Color = color(10, 132, 255, 255);
+const WHITE: Color = color(255, 255, 255, 255);
 
 const fn color(r: u8, g: u8, b: u8, a: u8) -> Color {
     Color {
@@ -79,6 +98,7 @@ impl Palette {
         let selection = color(10, 132, 255, 150);
         if light {
             Self {
+                is_light: true,
                 ink: color(23, 23, 26, 255),
                 soft: color(20, 20, 24, 168),
                 tile: color(255, 255, 255, 128),
@@ -86,10 +106,16 @@ impl Palette {
                 brightest: color(255, 255, 255, 230),
                 track: color(0, 0, 0, 33),
                 edge: color(255, 255, 255, 178),
+                outer: color(0, 0, 0, 34),
+                middle: color(255, 255, 255, 38),
+                groove: color(0, 0, 0, 44),
+                ridge: color(255, 255, 255, 150),
                 selection,
+                red: color(215, 0, 21, 255),
             }
         } else {
             Self {
+                is_light: false,
                 ink: color(255, 255, 255, 255),
                 soft: color(255, 255, 255, 168),
                 tile: color(255, 255, 255, 33),
@@ -97,9 +123,19 @@ impl Palette {
                 brightest: color(255, 255, 255, 77),
                 track: color(255, 255, 255, 41),
                 edge: color(255, 255, 255, 56),
+                outer: color(0, 0, 0, 72),
+                middle: color(255, 255, 255, 13),
+                groove: color(0, 0, 0, 107),
+                ridge: color(255, 255, 255, 43),
                 selection,
+                red: color(255, 69, 58, 255),
             }
         }
+    }
+
+    /// A tab at rest.
+    fn tab(&self, chosen: bool) -> Color {
+        if chosen { self.ink } else { self.soft }
     }
 
     /// A fill at rest and under the pointer.
@@ -110,18 +146,30 @@ impl Palette {
             Fill::Bright => (self.lit, self.brightest),
             Fill::Green => (GREEN, GREEN),
             Fill::Orange => (ORANGE, ORANGE),
+            Fill::Switch(true) => (BLUE, BLUE),
+            Fill::Switch(false) => (self.tile, self.lit),
         }
     }
 }
+
+/// A symbol's side, a pixel larger if it takes that to lie right in the middle
+/// of something `room` pixels wide: half pixels blur it or push it aside.
+fn middling(side: f32, room: f32) -> f32 {
+    side + (room - side).abs() % 2.0
+}
+
+/// What is behind a button, or what a tab is drawn with, and its colours: at
+/// rest and under the pointer.
+type FillOf = Option<(CompositionColorBrush, Color, Color)>;
 
 /// A part as it was drawn.
 struct Built {
     part: Part,
     visual: ContainerVisual,
-    /// What is behind a button, and its colours.
-    fill: Option<(CompositionColorBrush, Color, Color)>,
-    /// The tabs' chosen place.
-    thumb: Option<Visual>,
+    fill: FillOf,
+    /// On its way from another colour.
+    turning: bool,
+    live: Live,
     /// In logical pixels; text can be taller than its place.
     height: f32,
 }
@@ -145,10 +193,24 @@ pub struct View {
     root: ContainerVisual,
     /// The panel with its shadow: what grows out of the icon.
     panel: ContainerVisual,
-    /// Everything on the tile, for it to shake.
+    /// Session Desk's tile, for it to shake, and everything on it, which
+    /// ends where the tile does.
     body: ContainerVisual,
-    /// The tile's own shape, what shows of the list in it, and the list.
-    tile: ContainerVisual,
+    inside: ContainerVisual,
+    /// Below it: the tiles, what unfolds in one of them, and the rest.
+    tiles: ContainerVisual,
+    fold: ContainerVisual,
+    controls: ContainerVisual,
+    /// What grows with the panel, and with the tile that unfolds.
+    shadow: SpriteVisual,
+    glass: Outlines,
+    folds: Outlines,
+    /// Folded away, and all but out of sight.
+    folded: Vec<(ContainerVisual, Instant)>,
+    /// The tallest it may be, and how tall it is, in logical pixels.
+    most: f32,
+    tall: f32,
+    /// What shows of the list, and the list.
     opening: ContainerVisual,
     list: ContainerVisual,
     built: Vec<Built>,
@@ -161,7 +223,7 @@ pub struct View {
     pressed: Option<Hit>,
     /// What the page was about, to tell a new one from a changed one.
     about: Option<About>,
-    refused: u32,
+    counts: Counts,
 }
 
 #[derive(Clone, PartialEq)]
@@ -202,16 +264,25 @@ enum Enter {
     Still,
     Fade,
     Rise,
+    /// Out from under the line that it unfolds from.
+    Drop,
 }
 
 impl View {
-    /// An empty panel in a window of `window_size`, to grow out of a point
-    /// `from` logical pixels along its top edge.
-    pub fn new(gfx: &Gfx, look: Look, scale: f32, from: f32, refused: u32) -> Result<Self> {
+    /// An empty panel, to grow out of a point `from` logical pixels along its
+    /// top edge; at most `most` tall.
+    pub fn new(
+        gfx: &Gfx,
+        look: Look,
+        scale: f32,
+        from: f32,
+        counts: Counts,
+        most: f32,
+    ) -> Result<Self> {
         let c = gfx.compositor.clone();
         let palette = Palette::new(look.light);
         let px = |v: f32| (v * scale).round();
-        let size = Vector2::new(px(WIDTH), px(HEIGHT));
+        let size = Vector2::new(px(WIDTH), px(most));
         let radius = RADIUS * scale;
 
         let root = c.CreateContainerVisual()?;
@@ -235,20 +306,36 @@ impl View {
         host.SetSize(size)?;
         host.SetShadow(&shadow)?;
         layers.InsertAtTop(&host)?;
-        layers.InsertAtTop(&Theme::control_center(gfx, look, size, radius, scale)?)?;
+        let (pane, glass) = Theme::control_center(gfx, look, size, radius, scale)?;
+        layers.InsertAtTop(&pane)?;
+
+        let container = || -> Result<ContainerVisual> {
+            let container = c.CreateContainerVisual()?;
+            container.SetSize(size)?;
+            layers.InsertAtTop(&container)?;
+            Ok(container)
+        };
+        let (tiles, fold, controls) = (container()?, container()?, container()?);
+        let opening_shape = c.CreateRoundedRectangleGeometry()?;
+        opening_shape.SetCornerRadius(Vector2::new(TILE_RADIUS * scale, TILE_RADIUS * scale))?;
+        fold.SetClip(&c.CreateGeometricClipWithGeometry(&opening_shape)?)?;
 
         let body = c.CreateContainerVisual()?;
         body.SetSize(size)?;
         layers.InsertAtTop(&body)?;
-        let shape = c.CreateRoundedRectangleGeometry()?;
-        shape.SetOffset(Vector2::new(px(TILE.x), px(TILE.y)))?;
-        shape.SetSize(Vector2::new(px(TILE.width), px(TILE.height)))?;
-        shape.SetCornerRadius(Vector2::new(TILE_RADIUS * scale, TILE_RADIUS * scale))?;
-        let tile = c.CreateContainerVisual()?;
-        tile.SetSize(size)?;
-        tile.SetClip(&c.CreateGeometricClipWithGeometry(&shape)?)?;
+        // In the tile's shape, whatever is on it.
+        let in_tile = || -> Result<ContainerVisual> {
+            let shape = c.CreateRoundedRectangleGeometry()?;
+            shape.SetOffset(Vector2::new(px(TILE.x), px(TILE.y)))?;
+            shape.SetSize(Vector2::new(px(TILE.width), px(TILE.height)))?;
+            shape.SetCornerRadius(Vector2::new(TILE_RADIUS * scale, TILE_RADIUS * scale))?;
+            let layer = c.CreateContainerVisual()?;
+            layer.SetSize(size)?;
+            layer.SetClip(&c.CreateGeometricClipWithGeometry(&shape)?)?;
+            Ok(layer)
+        };
+        let (shelves, inside) = (in_tile()?, in_tile()?);
         let opening = c.CreateContainerVisual()?;
-        tile.Children()?.InsertAtTop(&opening)?;
         opening.SetClip(&c.CreateInsetClip()?)?;
         let list = c.CreateContainerVisual()?;
         opening.Children()?.InsertAtTop(&list)?;
@@ -257,7 +344,16 @@ impl View {
             root,
             panel,
             body,
-            tile,
+            inside,
+            tiles,
+            fold,
+            controls,
+            shadow: host,
+            glass,
+            folds: vec![(opening_shape, 0.0)],
+            folded: Vec::new(),
+            most,
+            tall: 0.0,
             opening,
             list,
             built: Vec::new(),
@@ -269,10 +365,26 @@ impl View {
             hovered: None,
             pressed: None,
             about: None,
-            refused,
+            counts,
         };
-        let (back, _) = view.rounded(TILE, TILE_RADIUS, palette.tile, Some(palette.edge))?;
-        view.body.Children()?.InsertAtTop(&back)?;
+        let (back, _, _) = view.rounded(TILE, TILE_RADIUS, palette.tile, Some(palette.edge))?;
+        let layers = view.body.Children()?;
+        layers.InsertAtTop(&shelves)?;
+        layers.InsertAtTop(&back)?;
+        layers.InsertAtTop(&view.inside)?;
+        for (at, shelf) in SHELVES.into_iter().enumerate() {
+            let shade = if at == 1 {
+                palette.middle
+            } else {
+                palette.outer
+            };
+            view.band(&shelves, shade, px(shelf.y), px(shelf.y + shelf.height))?;
+            if at > 0 {
+                let (top, line) = (px(shelf.y - CUT), px(1.0).max(1.0));
+                view.band(&view.inside, palette.groove, top, top + line)?;
+                view.band(&view.inside, palette.ridge, top + line, px(shelf.y))?;
+            }
+        }
         Ok(view)
     }
 
@@ -284,6 +396,16 @@ impl View {
         (v * self.scale).round()
     }
 
+    /// Colours the tile from `top` to `bottom`, in pixels.
+    fn band(&self, on: &ContainerVisual, ink: Color, top: f32, bottom: f32) -> Result<()> {
+        let band = self.c.CreateSpriteVisual()?;
+        band.SetBrush(&self.c.CreateColorBrushWithColor(ink)?)?;
+        band.SetSize(Vector2::new(self.px(TILE.width), bottom - top))?;
+        band.SetOffset(Vector3::new(self.px(TILE.x), top, 0.0))?;
+        on.Children()?.InsertAtTop(&band)?;
+        Ok(())
+    }
+
     /// From a point in the window to one on the panel.
     pub fn on_panel(&self, x: f32, y: f32) -> (f32, f32) {
         (
@@ -292,14 +414,36 @@ impl View {
         )
     }
 
+    /// How tall the panel is, in logical pixels.
+    pub fn tall(&self) -> f32 {
+        self.tall
+    }
+
+    /// How tall a window it takes, in pixels.
+    pub fn room(&self) -> i32 {
+        (self.px(GAP) + self.px(self.tall) + self.px(BELOW)) as i32
+    }
+
     /// Draws what changed since the last face.
-    pub fn show(&mut self, gfx: &Gfx, face: &Face, words: &Words<'_>, refused: u32) -> Result<()> {
+    pub fn show(
+        &mut self,
+        gfx: &Gfx,
+        face: &Face,
+        controls: &Controls,
+        words: &Words<'_>,
+        counts: Counts,
+    ) -> Result<()> {
         let scale = self.scale;
         let measure = |text: &str, size: f32, bold: bool| {
             gfx.text_width(text, size * scale, bold)
                 .map_or(0.0, |width| width / scale)
         };
-        let Layout { parts, list } = lay_out(face, words, &measure);
+        let Layout { mut parts, list } = lay_out(face, words, &measure);
+        let (below, tall) = controls_layout::lay_out(controls, words, &measure, self.most);
+        parts.extend(below);
+        let first = self.about.is_none();
+        self.grow(tall, first)?;
+        self.sweep()?;
         let about = About::of(face);
         let enter = match &self.about {
             None => Enter::Still,
@@ -318,37 +462,67 @@ impl View {
         for part in parts {
             let before = old.iter().position(|built| built.part.key == part.key);
             let before = before.map(|at| old.swap_remove(at));
+            let enter = match &before {
+                _ if !is_control(part.key) => enter,
+                None if !first && part.folded => Enter::Drop,
+                None if !first => Enter::Fade,
+                _ => Enter::Still,
+            };
             let built = match before {
-                Some(mut built) if is_same(&built.part, &part) => {
-                    self.move_to(&built, &part)?;
-                    built.part = part;
-                    built
+                Some(mut built) if self.update(&built, &part)? => {
+                    if let (Piece::Tab { chosen, .. }, Some((_, rest, _))) =
+                        (&part.piece, &mut built.fill)
+                    {
+                        let ink = self.palette.tab(*chosen);
+                        built.turning = *rest != ink;
+                        *rest = ink;
+                    }
+                    Built { part, ..built }
                 }
-                Some(built) => match (&built.thumb, &part.piece) {
-                    (Some(_), Piece::Tabs(at)) => {
-                        self.slide(&built, *at)?;
-                        Built { part, ..built }
+                Some(built) => {
+                    self.forget(&built)?;
+                    let switched = matches!(
+                        &part.piece,
+                        Piece::Button(Button {
+                            fill: Fill::Switch(_),
+                            ..
+                        })
+                    );
+                    let mut new = self.build(gfx, part, enter)?;
+                    if let (true, Some((_, was, _)), Some((brush, ..))) =
+                        (switched, &built.fill, &new.fill)
+                    {
+                        brush.SetColor(*was)?;
+                        new.turning = true;
                     }
-                    _ => {
-                        self.forget(&built)?;
-                        self.build(gfx, part, enter)?
-                    }
-                },
+                    new
+                }
                 None => self.build(gfx, part, enter)?,
             };
             self.built.push(built);
         }
-        for gone in &old {
-            self.forget(gone)?;
+        for gone in old {
+            if gone.part.folded {
+                live::vanish(&self.c, &gone.visual)?;
+                self.folded.push((gone.visual, Instant::now()));
+            } else {
+                self.forget(&gone)?;
+            }
         }
         if !self.built.iter().any(|built| built.part.key == Key::Line) {
             self.line = None;
         }
         self.write(gfx, face)?;
         self.scroll_to(self.scroll, false)?;
-        if refused != self.refused {
-            self.refused = refused;
+        let before = std::mem::replace(&mut self.counts, counts);
+        if counts.refused != before.refused {
             self.shake()?;
+        } else if counts.added != before.added {
+            for built in &self.built {
+                if let Live::Dot { .. } = &built.live {
+                    live::swell(&self.c, &built.visual)?;
+                }
+            }
         }
         self.light_up(false)
     }
@@ -357,16 +531,16 @@ impl View {
         if self.list_rect == list {
             return Ok(());
         }
-        let layers = self.body.Children()?;
+        let layers = self.inside.Children()?;
         if self.list_rect.is_some() {
-            layers.Remove(&self.tile)?;
+            layers.Remove(&self.opening)?;
         }
         if let Some(rect) = list {
             let offset = Vector3::new(self.px(rect.x), self.px(rect.y), 0.0);
             self.opening.SetOffset(offset)?;
             let size = Vector2::new(self.px(rect.width), self.px(rect.height));
             self.opening.SetSize(size)?;
-            layers.InsertAtTop(&self.tile)?;
+            layers.InsertAtTop(&self.opening)?;
         }
         self.list_rect = list;
         Ok(())
@@ -381,10 +555,129 @@ impl View {
     }
 
     fn move_to(&self, built: &Built, part: &Part) -> Result<()> {
-        if built.part.rect != part.rect {
-            built.visual.SetOffset(self.offset(part))?;
+        if (built.part.rect.x, built.part.rect.y) == (part.rect.x, part.rect.y) {
+            return Ok(());
+        }
+        let to = self.offset(part);
+        if is_control(part.key) && built.part.rect.x == part.rect.x {
+            let motion = live::unfolding(&self.c, to.Y)?;
+            return start(&built.visual, h!("Offset.Y"), &motion);
+        }
+        built.visual.SetOffset(to)?;
+        Ok(())
+    }
+
+    /// Makes the panel so tall, all of it as one.
+    fn grow(&mut self, tall: f32, first: bool) -> Result<()> {
+        if self.tall == tall {
+            return Ok(());
+        }
+        self.tall = tall;
+        let to = self.px(tall);
+        live::grow(&self.c, &self.glass, to, !first)?;
+        if first {
+            let width = self.shadow.Size()?.X;
+            self.shadow.SetSize(Vector2::new(width, to))?;
+            Ok(())
+        } else {
+            let motion = live::unfolding(&self.c, to)?;
+            start(&self.shadow, h!("Size.Y"), &motion)
+        }
+    }
+
+    /// Takes away what has faded.
+    fn sweep(&mut self) -> Result<()> {
+        let fold = self.fold.Children()?;
+        let mut done = Ok(());
+        self.folded.retain(|(visual, since)| {
+            let there = since.elapsed() < Duration::from_millis(150);
+            if !there && done.is_ok() {
+                done = fold.Remove(visual);
+            }
+            there
+        });
+        Ok(done?)
+    }
+
+    /// Whether a part could be brought up to date as it is.
+    fn update(&self, built: &Built, part: &Part) -> Result<bool> {
+        let (c, old) = (&self.c, &built.part);
+        let size = |part: &Part| (part.rect.width, part.rect.height);
+        let alike = size(old) == size(part)
+            && (old.listed, old.when, old.old) == (part.listed, part.when, part.old);
+        match (&built.live, &old.piece, &part.piece) {
+            _ if alike && old.piece == part.piece => {}
+            (
+                Live::Tab { bar, .. },
+                Piece::Tab { name: was, .. },
+                Piece::Tab { name, chosen, .. },
+            ) if alike && was == name => live::turn(c, bar, live::bar(*chosen), 200)?,
+            (Live::Dot { lit, dark }, _, Piece::Dot { on }) if alike => {
+                live::light(c, (lit, dark), *on)?;
+            }
+            (Live::Tile(outlines), Piece::Tile(_), Piece::Tile(_))
+                if old.rect.width == part.rect.width =>
+            {
+                let tall = self.px(part.rect.height);
+                live::grow(c, outlines, tall, true)?;
+                if part.key == Key::Tile(controls_layout::FOLDS) {
+                    live::grow(c, &self.folds, tall, true)?;
+                }
+            }
+            (Live::Ring { arc, outline }, _, Piece::Ring { part, faint }) if alike => {
+                live::turn_ring(c, (arc, outline), *part, *faint, true)?;
+            }
+            (
+                Live::Slider { fill, width },
+                Piece::Slider {
+                    percent: was,
+                    quiet: still,
+                },
+                Piece::Slider { percent, quiet },
+            ) if alike => {
+                if was != percent {
+                    live::fill_slider(c, fill, *width, *percent, true)?;
+                }
+                if still != quiet {
+                    live::quieten(c, &built.visual, *quiet)?;
+                }
+            }
+            (Live::Sign(sign), Piece::Button(was), Piece::Button(now))
+                if alike
+                    && *now
+                        == (Button {
+                            turned: now.turned,
+                            ..was.clone()
+                        }) =>
+            {
+                live::turn_over(c, sign, now.turned, true)?;
+            }
+            _ => return Ok(false),
+        }
+        self.move_to(built, part)?;
+        Ok(true)
+    }
+
+    /// Follows the pointer: drawn at once, and taken as shown.
+    pub fn drag(&mut self, slider: Control, to: u8) -> Result<()> {
+        let hit = Some(Hit::Control(slider));
+        for built in &mut self.built {
+            if let (true, Live::Slider { fill, width }, Piece::Slider { percent, .. }) =
+                (built.part.hit == hit, &built.live, &mut built.part.piece)
+            {
+                live::fill_slider(&self.c, fill, *width, to, false)?;
+                *percent = to;
+            }
         }
         Ok(())
+    }
+
+    /// How far along a slider a point on the panel is.
+    pub fn percent_at(&self, slider: Control, x: f32) -> Option<u8> {
+        let hit = Some(Hit::Control(slider));
+        let built = self.built.iter().find(|built| built.part.hit == hit)?;
+        let rect = built.part.rect;
+        Some((((x - rect.x) / rect.width).clamp(0.0, 1.0) * 100.0).round() as u8)
     }
 
     fn forget(&self, built: &Built) -> Result<()> {
@@ -401,37 +694,87 @@ impl View {
         visual.SetCenterPoint(Vector3::new(size.X / 2.0, size.Y / 2.0, 0.0))?;
         visual.SetOffset(self.offset(&part))?;
         let layers = visual.Children()?;
-        let (mut fill, mut thumb, mut height) = (None, None, part.rect.height);
+        let (mut fill, mut live, mut height) = (None, Live::Nothing, part.rect.height);
+        let whole = Rect {
+            x: 0.0,
+            y: 0.0,
+            ..part.rect
+        };
         match &part.piece {
-            Piece::Logo => {
-                layers.InsertAtTop(&self.sprite(&gfx.desk_sign(size.X, self.scale)?, size)?)?;
-            }
             Piece::Cover(cover) => {
                 let brush = gfx.song_cover(&cover.initials, cover.shade, size.X, self.scale)?;
                 layers.InsertAtTop(&self.sprite(&brush, size)?)?;
             }
-            Piece::Tabs(at) => {
-                let whole = Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    ..part.rect
-                };
-                let (track, _) = self.rounded(whole, 9.0, self.palette.track, None)?;
+            Piece::Tab {
+                symbol,
+                name,
+                chosen,
+            } => (fill, live) = self.tab(gfx, &layers, (*symbol, name, *chosen), size)?,
+            Piece::Dot { on } => {
+                (fill, live) = self.dot(gfx, &layers, *on, size.X)?;
+            }
+            Piece::Track => {
+                let (track, _, _) = self.rounded(whole, 9.0, self.palette.track, None)?;
                 layers.InsertAtTop(&track)?;
-                let (chosen, _) =
-                    self.rounded(self::thumb(whole, *at), 7.0, self.palette.lit, None)?;
-                layers.InsertAtTop(&chosen)?;
-                thumb = Some(chosen.cast()?);
             }
             Piece::Label(label) => height = self.label(gfx, &layers, label, &part)?,
-            Piece::Button(button) => fill = self.button(gfx, &layers, button, &part)?,
-            Piece::Line => {
-                let whole = Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    ..part.rect
+            Piece::Button(button) => (fill, live) = self.button(gfx, &layers, button, &part)?,
+            Piece::Tile(radius) => {
+                let edge = Some(self.palette.edge);
+                let (back, _, outlines) = self.rounded(whole, *radius, self.palette.tile, edge)?;
+                // As tall as it may ever get: only its outlines grow.
+                back.SetSize(Vector2::new(size.X, self.px(self.most)))?;
+                layers.InsertAtTop(&back)?;
+                if part.key == Key::Tile(controls_layout::FOLDS) {
+                    for (outline, _) in &self.folds {
+                        let at = self.offset(&part);
+                        outline.SetOffset(Vector2::new(at.X, at.Y))?;
+                        outline.SetSize(size)?;
+                    }
+                }
+                live = Live::Tile(outlines);
+            }
+            Piece::Ring { part, faint } => {
+                let line = 5.0 * self.scale;
+                let (track, arc, outline) = live::ring(&self.c, &self.palette, size.X, line)?;
+                layers.InsertAtTop(&track)?;
+                layers.InsertAtTop(&arc)?;
+                live::turn_ring(&self.c, (&arc, &outline), *part, *faint, false)?;
+                live = Live::Ring { arc, outline };
+            }
+            Piece::Slider { percent, quiet } => {
+                let inside = self.c.CreateContainerVisual()?;
+                inside.SetSize(size)?;
+                let outline = self.c.CreateRoundedRectangleGeometry()?;
+                outline.SetSize(size)?;
+                outline.SetCornerRadius(Vector2::new(size.Y / 2.0, size.Y / 2.0))?;
+                inside.SetClip(&self.c.CreateGeometricClipWithGeometry(&outline)?)?;
+                let track = self.c.CreateSpriteVisual()?;
+                track.SetSize(size)?;
+                track.SetBrush(&self.c.CreateColorBrushWithColor(self.palette.track)?)?;
+                let fill = self.c.CreateSpriteVisual()?;
+                fill.SetSize(size)?;
+                fill.SetBrush(&self.c.CreateColorBrushWithColor(WHITE)?)?;
+                inside.Children()?.InsertAtTop(&track)?;
+                inside.Children()?.InsertAtTop(&fill)?;
+                layers.InsertAtTop(&inside)?;
+                live::fill_slider(&self.c, &fill, size.X, *percent, false)?;
+                visual.SetOpacity(if *quiet { 0.4 } else { 1.0 })?;
+                live = Live::Slider {
+                    fill,
+                    width: size.X,
                 };
-                let (track, _) = self.rounded(whole, 9.0, self.palette.track, None)?;
+            }
+            Piece::Icon(Some(icon)) => {
+                let brush = gfx.icon_brush(icon, size.X as u32)?;
+                layers.InsertAtTop(&self.sprite(&brush, size)?)?;
+            }
+            Piece::Icon(None) => {
+                let (place, _, _) = self.rounded(whole, 6.0, self.palette.track, None)?;
+                layers.InsertAtTop(&place)?;
+            }
+            Piece::Line => {
+                let (track, _, _) = self.rounded(whole, 9.0, self.palette.track, None)?;
                 layers.InsertAtTop(&track)?;
                 self.line = Some(self.empty_line(&visual, part.rect)?);
             }
@@ -442,14 +785,21 @@ impl View {
         if matches!(part.when, When::Over(_)) {
             visual.SetOpacity(0.0)?;
         }
-        let parent = if part.listed { &self.list } else { &self.body };
+        let parent = match part.key {
+            _ if part.listed => &self.list,
+            Key::Tile(_) => &self.tiles,
+            _ if part.folded => &self.fold,
+            key if is_control(key) => &self.controls,
+            _ => &self.inside,
+        };
         parent.Children()?.InsertAtTop(&visual)?;
         self.enter(&visual, &part, enter)?;
         Ok(Built {
             part,
             visual,
             fill,
-            thumb,
+            turning: false,
+            live,
             height,
         })
     }
@@ -457,7 +807,7 @@ impl View {
     fn enter(&self, visual: &ContainerVisual, part: &Part, enter: Enter) -> Result<()> {
         let still = matches!(
             part.key,
-            Key::Logo | Key::Tabs | Key::Tab(_) | Key::Line | Key::Add
+            Key::Tab(_) | Key::Line | Key::Add | Key::AddCover | Key::Track | Key::Closed
         ) || part.when != When::Always;
         let content = matches!(
             part.key,
@@ -477,6 +827,17 @@ impl View {
                 })?;
                 start(visual, h!("Offset.Y"), &rise)?;
             }
+            Enter::Drop => {
+                let to = match part.piece {
+                    Piece::Slider { quiet: true, .. } => 0.4,
+                    _ => to,
+                };
+                fade(&self.c, visual, 0.0, to, 220)?;
+                let end = self.offset(part);
+                visual.SetOffset(Vector3::new(end.X, end.Y - self.px(8.0), 0.0))?;
+                let drop = live::unfolding(&self.c, end.Y)?;
+                start(visual, h!("Offset.Y"), &drop)?;
+            }
             Enter::Fade => fade(&self.c, visual, 0.0, to, 180)?,
         }
         Ok(())
@@ -485,7 +846,7 @@ impl View {
     fn label(
         &self,
         gfx: &Gfx,
-        layers: &windows::UI::Composition::VisualCollection,
+        layers: &VisualCollection,
         label: &Label,
         part: &Part,
     ) -> Result<f32> {
@@ -500,7 +861,11 @@ impl View {
             width: part.rect.width,
             lines: label.lines,
         };
-        let text = gfx.text_block(block, self.scale)?;
+        let text = if label.even {
+            gfx.counting_brush(&label.text, self.scale, label.size)?
+        } else {
+            gfx.text_block(block, self.scale)?
+        };
         let ink = if label.soft {
             self.palette.soft
         } else {
@@ -524,36 +889,145 @@ impl View {
         Ok(part.rect.height.max(text.height / self.scale))
     }
 
-    #[allow(clippy::type_complexity)]
+    /// A symbol with its name under it, and a bar that is lit for the chosen
+    /// one. All of it lights up under the pointer.
+    fn tab(
+        &self,
+        gfx: &Gfx,
+        layers: &VisualCollection,
+        (symbol, name, chosen): (PanelSymbol, &str, bool),
+        size: Vector2,
+    ) -> Result<(FillOf, Live)> {
+        let c = &self.c;
+        let rest = self.palette.tab(chosen);
+        let ink = c.CreateColorBrushWithColor(rest)?;
+        let place = |(width, height): (f32, f32), y: f32| -> Result<SpriteVisual> {
+            let sprite = c.CreateSpriteVisual()?;
+            sprite.SetSize(Vector2::new(width, height))?;
+            let x = ((size.X - width) / 2.0).round();
+            sprite.SetOffset(Vector3::new(x, y, 0.0))?;
+            layers.InsertAtTop(&sprite)?;
+            Ok(sprite)
+        };
+        let side = self.px(TAB_SIGN.1);
+        let sign = place((side, side), self.px(TAB_SIGN.0))?;
+        sign.SetBrush(&self.inked(&gfx.panel_symbol(symbol, side)?, &ink)?)?;
+        sign.SetCenterPoint(Vector3::new(side / 2.0, side / 2.0, 0.0))?;
+        let block = Block {
+            text: name,
+            size: 12.0,
+            bold: true,
+            struck: false,
+            width: size.X / self.scale - 6.0,
+            lines: 1,
+        };
+        let text = gfx.text_block(block, self.scale)?;
+        let below = ((self.px(TAB_NAME.1) - text.height) / 2.0).round();
+        let words = place((text.width, text.height), self.px(TAB_NAME.0) + below)?;
+        words.SetBrush(&self.inked(&text.brush, &ink)?)?;
+        let width = size.X / self.scale;
+        let under = Rect {
+            x: (width - TAB_BAR.width) / 2.0,
+            ..TAB_BAR
+        };
+        let (bar, _, _) = self.rounded(under, TAB_BAR.height / 2.0, self.palette.ink, None)?;
+        bar.SetOpacity(live::bar(chosen))?;
+        layers.InsertAtTop(&bar)?;
+        let bar = bar.cast()?;
+        Ok((Some((ink, rest, self.palette.ink)), Live::Tab { sign, bar }))
+    }
+
+    /// The round light, `side` pixels across: lit or dark, one over the
+    /// other, with a "+" on each.
+    fn dot(
+        &self,
+        gfx: &Gfx,
+        layers: &VisualCollection,
+        on: bool,
+        side: f32,
+    ) -> Result<(FillOf, Live)> {
+        let (c, scale, is_light) = (&self.c, self.scale, self.palette.is_light);
+        let middle = side / 2.0;
+        let around =
+            |on: &VisualCollection, brush: &CompositionBrush, wide: f32| -> Result<Visual> {
+                let sprite = c.CreateSpriteVisual()?;
+                sprite.SetBrush(brush)?;
+                sprite.SetSize(Vector2::new(wide, wide))?;
+                let at = (middle - wide / 2.0).round();
+                sprite.SetOffset(Vector3::new(at, at, 0.0))?;
+                on.InsertAtTop(&sprite)?;
+                Ok(sprite.cast()?)
+            };
+        let layer = || -> Result<(Visual, VisualCollection)> {
+            let layer = c.CreateContainerVisual()?;
+            layers.InsertAtTop(&layer)?;
+            Ok((layer.cast()?, layer.Children()?))
+        };
+        let whole = side + 2.0 * self.px(DOT_ROOM);
+        let sign = middling(self.px(15.0), side);
+        let plus = gfx.panel_symbol(PanelSymbol::Add, sign)?;
+
+        let (dark, on_dark) = layer()?;
+        let off = gfx.dot(false, is_light, side, scale)?;
+        around(&on_dark, &off.cast()?, whole)?;
+        around(&on_dark, &self.ink(&plus, self.palette.soft)?, sign)?;
+
+        let (lit, on_lit) = layer()?;
+        around(
+            &on_lit,
+            &gfx.dot(true, is_light, side, scale)?.cast()?,
+            whole,
+        )?;
+        around(&on_lit, &self.ink(&plus, ON_DOT)?, sign)?;
+        let seen = |on: bool| if on { 1.0 } else { 0.0 };
+        lit.SetOpacity(seen(on))?;
+        dark.SetOpacity(seen(!on))?;
+
+        // Lighter under the pointer.
+        let clear = Color { A: 0, ..WHITE };
+        let all = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: side / scale,
+            height: side / scale,
+        };
+        let (shine, brush, _) = self.rounded(all, side, clear, None)?;
+        layers.InsertAtTop(&shine)?;
+        let over = Color { A: 38, ..WHITE };
+        Ok((Some((brush, clear, over)), Live::Dot { lit, dark }))
+    }
+
     fn button(
         &self,
         gfx: &Gfx,
-        layers: &windows::UI::Composition::VisualCollection,
+        layers: &VisualCollection,
         button: &Button,
         part: &Part,
-    ) -> Result<Option<(CompositionColorBrush, Color, Color)>> {
+    ) -> Result<(FillOf, Live)> {
         let (rest, over) = self.palette.fill(button.fill);
         let whole = Rect {
             x: 0.0,
             y: 0.0,
             ..part.rect
         };
-        // The tabs have their track, and nothing lights up on it.
-        let plain = matches!(part.key, Key::Tab(_));
-        let mut fill = None;
-        if !plain {
-            let (shape, brush) = self.rounded(whole, button.radius, rest, None)?;
-            layers.InsertAtTop(&shape)?;
-            fill = Some((brush, rest, over));
-        }
+        let edge = matches!(button.fill, Fill::Switch(_)).then_some(self.palette.edge);
+        let (shape, brush, _) = self.rounded(whole, button.radius, rest, edge)?;
+        layers.InsertAtTop(&shape)?;
+        let fill = Some((brush, rest, over));
         let ink = match button.fill {
             Fill::Green => ON_GREEN,
             Fill::Orange => ON_ORANGE,
+            Fill::Switch(true) => WHITE,
+            _ if button.red => self.palette.red,
             _ if button.soft => self.palette.soft,
             _ => self.palette.ink,
         };
         let (width, height) = (self.px(part.rect.width), self.px(part.rect.height));
         let side = button.symbol.map_or(0.0, |(_, side)| self.px(side));
+        let side = match button.text.is_empty() {
+            true if side > 0.0 => middling(side, width),
+            _ => side,
+        };
         let gap = if side > 0.0 && !button.text.is_empty() {
             self.px(4.0)
         } else {
@@ -577,11 +1051,15 @@ impl View {
         };
         let wide = side + gap + text.as_ref().map_or(0.0, |text| text.width);
         let x = ((width - wide) / 2.0).round();
+        let mut live = Live::Nothing;
         if let Some((symbol, _)) = button.symbol {
             let brush = gfx.panel_symbol(symbol, side)?;
             let sprite = self.tinted(&brush, ink, (side, side))?;
             sprite.SetOffset(Vector3::new(x, ((height - side) / 2.0).round(), 0.0))?;
+            sprite.SetCenterPoint(Vector3::new(side / 2.0, side / 2.0, 0.0))?;
+            live::turn_over(&self.c, &sprite, button.turned, false)?;
             layers.InsertAtTop(&sprite)?;
+            live = Live::Sign(sprite);
         }
         if let Some(text) = text {
             let sprite = self.tinted(&text.brush, ink, (text.width, text.height))?;
@@ -589,16 +1067,17 @@ impl View {
             sprite.SetOffset(Vector3::new(x + side + gap, y, 0.0))?;
             layers.InsertAtTop(&sprite)?;
         }
-        Ok(fill)
+        Ok((fill, live))
     }
 
+    /// And its outlines, to make it grow.
     fn rounded(
         &self,
         rect: Rect,
         radius: f32,
         fill: Color,
         edge: Option<Color>,
-    ) -> Result<(ShapeVisual, CompositionColorBrush)> {
+    ) -> Result<(ShapeVisual, CompositionColorBrush, Outlines)> {
         let c = &self.c;
         let size = Vector2::new(self.px(rect.width), self.px(rect.height));
         let radius = (radius * self.scale).min(size.Y / 2.0).min(size.X / 2.0);
@@ -609,6 +1088,7 @@ impl View {
         let shape = c.CreateRoundedRectangleGeometry()?;
         shape.SetSize(size)?;
         shape.SetCornerRadius(Vector2::new(radius, radius))?;
+        let mut outlines = vec![(shape.clone(), 0.0)];
         let shape = c.CreateSpriteShapeWithGeometry(&shape)?;
         shape.SetFillBrush(&brush)?;
         visual.Shapes()?.Append(&shape)?;
@@ -626,12 +1106,13 @@ impl View {
             line.SetSize(Vector2::new(size.X - wide, size.Y - wide))?;
             let corner = radius - wide / 2.0;
             line.SetCornerRadius(Vector2::new(corner, corner))?;
+            outlines.push((line.clone(), wide));
             let line = c.CreateSpriteShapeWithGeometry(&line)?;
             line.SetStrokeBrush(&c.CreateColorBrushWithColor(edge)?)?;
             line.SetStrokeThickness(wide)?;
             visual.Shapes()?.Append(&line)?;
         }
-        Ok((visual, brush))
+        Ok((visual, brush, outlines))
     }
 
     fn sprite(&self, brush: &CompositionSurfaceBrush, size: Vector2) -> Result<SpriteVisual> {
@@ -654,25 +1135,18 @@ impl View {
     }
 
     fn ink(&self, mask: &CompositionSurfaceBrush, ink: Color) -> Result<CompositionBrush> {
-        let brush = self.c.CreateMaskBrush()?;
-        brush.SetSource(&self.c.CreateColorBrushWithColor(ink)?)?;
-        brush.SetMask(mask)?;
-        Ok(brush.cast()?)
+        self.inked(mask, &self.c.CreateColorBrushWithColor(ink)?)
     }
 
-    fn slide(&self, tabs: &Built, to: usize) -> Result<()> {
-        let Some(visual) = &tabs.thumb else {
-            return Ok(());
-        };
-        let track = Rect {
-            x: 0.0,
-            ..tabs.part.rect
-        };
-        let from = visual.Offset()?.X;
-        let to = self.px(thumb(track, to).x);
-        visual.SetOffset(Vector3::new(to, visual.Offset()?.Y, 0.0))?;
-        let slide = sampled(&self.c, 400, |t| from + (to - from) * spring(t, 0.72, 17.0))?;
-        start(visual, h!("Offset.X"), &slide)
+    fn inked(
+        &self,
+        mask: &CompositionSurfaceBrush,
+        ink: &CompositionColorBrush,
+    ) -> Result<CompositionBrush> {
+        let brush = self.c.CreateMaskBrush()?;
+        brush.SetSource(ink)?;
+        brush.SetMask(mask)?;
+        Ok(brush.cast()?)
     }
 
     fn empty_line(&self, visual: &ContainerVisual, rect: Rect) -> Result<Line> {
@@ -842,18 +1316,17 @@ impl View {
         self.light_up(true)
     }
 
-    /// Whether the part for `hit` looks touched.
-    fn is_lit(&self, hit: Option<Hit>) -> bool {
-        let same_row = row_of(hit).is_some() && row_of(hit) == row_of(self.hovered);
-        hit.is_some() && (hit == self.hovered || same_row && !matches!(hit, Some(Hit::Restore(_))))
-    }
-
     /// Colours every button for where the pointer is.
-    fn light_up(&self, slowly: bool) -> Result<()> {
-        let ms = if slowly { 160 } else { 0 };
-        for built in &self.built {
+    fn light_up(&mut self, slowly: bool) -> Result<()> {
+        let hovered = self.hovered;
+        for built in &mut self.built {
+            let ms = if slowly || std::mem::take(&mut built.turning) {
+                160
+            } else {
+                0
+            };
             if let Some((brush, rest, over)) = &built.fill {
-                let to = if self.is_lit(built.part.hit) {
+                let to = if is_lit(built.part.hit, hovered) {
                     *over
                 } else {
                     *rest
@@ -863,6 +1336,8 @@ impl View {
                     brush.SetColor(to)?;
                 } else {
                     let turn = self.c.CreateColorKeyFrameAnimation()?;
+                    // Straight there: the usual way goes round by other hues.
+                    turn.SetInterpolationColorSpace(CompositionColorSpace::Rgb)?;
                     turn.SetDuration(span(ms))?;
                     turn.InsertKeyFrame(1.0, to)?;
                     start(brush, h!("Color"), &turn.cast()?)?;
@@ -870,8 +1345,8 @@ impl View {
             }
             let shown = match built.part.when {
                 When::Always => continue,
-                When::Over(row) => row_of(self.hovered) == Some(row),
-                When::NotOver(row) => row_of(self.hovered) != Some(row),
+                When::Over(row) => row_of(hovered) == Some(row),
+                When::NotOver(row) => row_of(hovered) != Some(row),
             };
             let turn = self.c.CreateScalarKeyFrameAnimation()?;
             turn.SetDuration(span(ms.max(1)))?;
@@ -889,12 +1364,35 @@ impl View {
         }
         for built in &self.built {
             let part = &built.part;
-            let sinks = matches!(part.piece, Piece::Button(_) | Piece::Logo | Piece::Cover(_))
-                && !matches!(part.key, Key::Tab(_) | Key::Row(_, InRow::Back));
+            let sinks = match (&part.piece, part.key) {
+                (_, Key::Row(_, InRow::Back) | Key::On(Control::Output(_))) => false,
+                (piece, _) => matches!(
+                    piece,
+                    Piece::Tab { .. }
+                        | Piece::Dot { .. }
+                        | Piece::Button(_)
+                        | Piece::Cover(_)
+                        | Piece::Ring { .. }
+                        | Piece::Slider { .. }
+                ),
+            };
             if part.hit.is_none() || !sinks {
                 continue;
             }
-            let small = if part.rect.width > 40.0 { 0.95 } else { 0.88 };
+            let small = match part.piece {
+                // It swells instead, as on iOS.
+                Piece::Slider { .. } => 1.025,
+                Piece::Tab { .. } => 0.86,
+                _ if matches!(part.key, Key::On(_)) && part.rect.width == part.rect.height => {
+                    if part.rect.width > 60.0 {
+                        0.94
+                    } else {
+                        0.88
+                    }
+                }
+                _ if part.rect.width > 40.0 => 0.95,
+                _ => 0.88,
+            };
             let press = if part.hit == hit {
                 let press = self.c.CreateVector3KeyFrameAnimation()?;
                 press.SetDuration(span(90))?;
@@ -909,7 +1407,10 @@ impl View {
             } else {
                 continue;
             };
-            start(&built.visual, h!("Scale"), &press)?;
+            match &built.live {
+                Live::Tab { sign, .. } => start(sign, h!("Scale"), &press)?,
+                _ => start(&built.visual, h!("Scale"), &press)?,
+            }
         }
         Ok(())
     }
@@ -991,24 +1492,48 @@ impl View {
     }
 }
 
-/// Whether a part can stay as it was drawn, if perhaps somewhere else.
-fn is_same(old: &Part, new: &Part) -> bool {
-    old.piece == new.piece
-        && (old.rect.width, old.rect.height) == (new.rect.width, new.rect.height)
-        && (old.listed, old.when, old.old) == (new.listed, new.when, new.old)
+/// Whether the part for `hit` looks touched.
+fn is_lit(hit: Option<Hit>, hovered: Option<Hit>) -> bool {
+    let same_row = row_of(hit).is_some() && row_of(hit) == row_of(hovered);
+    hit.is_some() && (hit == hovered || same_row && !matches!(hit, Some(Hit::Restore(_))))
 }
 
-fn span(ms: u64) -> TimeSpan {
+/// Whether it is below Session Desk's part.
+fn is_control(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Tile(_)
+            | Key::On(_)
+            | Key::Minutes
+            | Key::Unit
+            | Key::Time
+            | Key::Working
+            | Key::PlayOn
+            | Key::OutputSign(_)
+            | Key::OutputName(_)
+            | Key::OutputTick(_)
+            | Key::NoApps
+            | Key::AppIcon(_)
+            | Key::AppName(_)
+            | Key::Sun
+    )
+}
+
+pub fn span(ms: u64) -> TimeSpan {
     Duration::from_millis(ms).into()
 }
 
-fn start(target: &impl Interface, property: &HSTRING, motion: &CompositionAnimation) -> Result<()> {
+pub fn start(
+    target: &impl Interface,
+    property: &HSTRING,
+    motion: &CompositionAnimation,
+) -> Result<()> {
     let object: CompositionObject = target.cast()?;
     object.StartAnimation(property, motion)?;
     Ok(())
 }
 
-fn fade(c: &Compositor, visual: &ContainerVisual, from: f32, to: f32, ms: u64) -> Result<()> {
+pub fn fade(c: &Compositor, visual: &ContainerVisual, from: f32, to: f32, ms: u64) -> Result<()> {
     let linear = c.CreateLinearEasingFunction()?;
     let fade = c.CreateScalarKeyFrameAnimation()?;
     fade.SetDuration(span(ms))?;
@@ -1060,7 +1585,7 @@ fn scaled(
 }
 
 /// How much of the way a spring has gone after `t` seconds.
-fn spring(t: f32, damping: f32, omega: f32) -> f32 {
+pub fn spring(t: f32, damping: f32, omega: f32) -> f32 {
     let damped = omega * (1.0 - damping * damping).sqrt();
     let decay = (-damping * omega * t).exp();
     1.0 - decay * ((damped * t).cos() + damping * omega / damped * (damped * t).sin())

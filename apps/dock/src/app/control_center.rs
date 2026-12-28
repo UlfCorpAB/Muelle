@@ -1,6 +1,10 @@
 //! The control center's life: it opens under its icon in the menu bar, hears
 //! from Session Desk while it is open, and closes when anything else is
 //! clicked. Closed, nothing of it runs.
+#[path = "control_center/controls.rs"]
+mod controls;
+pub(super) use controls::{SOUND, VOLUME_TIMER, WORKED};
+
 use super::{
     App, Outside,
     desktop::{post, set_timer, stop_timer},
@@ -11,14 +15,16 @@ use crate::{
     control_center::{
         face::face,
         field::Move,
-        layout::{HEIGHT, WIDTH, Words},
+        layout::{WIDTH, Words},
+        live::UNFOLD_MS,
         tile::{Do, Hit, Id, Tile},
-        view::{BELOW, CLOSE_MS, GAP, SIDE, View},
+        view::{CLOSE_MS, GAP, SIDE, View},
         window::{Event, Key, Window},
     },
     work_timer,
 };
 use anyhow::{Context, Result};
+use controls::Hands;
 use muelle_core::work_timer::State as Work;
 use muelle_desk::{Link, News, Place};
 use muelle_shell::{
@@ -86,9 +92,17 @@ struct Open {
     look: Look,
     link: Option<Link>,
     program: Option<PathBuf>,
+    /// The switches, the timer and the sliders.
+    hands: Hands,
     /// The display it is on.
     screen: RECT,
     scale: f32,
+    /// The tallest it may be there, in logical pixels.
+    most: f32,
+    /// How tall its window is, in pixels, and how much less it may be from
+    /// when on.
+    room: i32,
+    shrinks: Option<(i32, Instant)>,
     /// Its icon, in logical pixels from the panel's left end.
     icon: f32,
     /// Where the pointer is on the panel.
@@ -134,6 +148,35 @@ fn place(screen: RECT, scale: f32, x: i32) -> (i32, f32) {
     (left, icon.clamp(0.0, WIDTH))
 }
 
+impl Open {
+    /// Gives the panel a window as tall as it is, before it grows and only
+    /// once it has shrunk.
+    fn make_room(&mut self) {
+        let room = self.view.room();
+        if room >= self.room {
+            self.fit(room);
+        } else if self.shrinks.is_none_or(|(to, _)| to != room) {
+            let rests = Instant::now() + Duration::from_millis(UNFOLD_MS);
+            self.shrinks = Some((room, rests));
+        }
+    }
+
+    fn shrink(&mut self, now: Instant) {
+        if let Some((room, _)) = self.shrinks.filter(|(_, at)| *at <= now) {
+            self.fit(room);
+        }
+    }
+
+    fn fit(&mut self, room: i32) {
+        self.shrinks = None;
+        if self.room != room {
+            let px = |v: f32| (v * self.scale).round() as i32;
+            self.window.resize(px(WIDTH) + 2 * px(SIDE), room);
+            self.room = room;
+        }
+    }
+}
+
 impl App {
     /// The icon was clicked; it is under `anchor`.
     pub(super) fn toggle_control_center(&mut self, anchor: POINT) -> Result<()> {
@@ -175,19 +218,22 @@ impl App {
 
         let (scale, look) = (monitor.scale, appearance::menu_bar());
         let (left, icon) = place(monitor.screen, scale, anchor.x);
-        let refused = self.control.tile.refused();
-        let view = View::new(&self.gfx, look, scale, icon, refused)?;
+        let counts = self.control.tile.counts();
+        let under = (monitor.screen.bottom - anchor.y) as f32 / scale;
+        let most = under - GAP - MARGIN;
+        let view = View::new(&self.gfx, look, scale, icon, counts, most)?;
         let px = |v: f32| (v * scale).round() as i32;
         let left = left - px(SIDE);
+        // As tall as it takes once it is drawn.
         let bounds = RECT {
             left,
             top: anchor.y,
             right: left + px(WIDTH) + 2 * px(SIDE),
-            bottom: anchor.y + px(GAP) + px(HEIGHT) + px(BELOW),
+            bottom: anchor.y + 1,
         };
         let window = Window::new(&self.gfx, bounds, view.root())?;
         let place = Place::find();
-        let link = match Link::open(place.pipe, || post(NEWS, 0, 0)) {
+        let link = match Link::open(&place.pipe, || post(NEWS, 0, 0)) {
             Ok(link) => Some(link),
             Err(error) => {
                 log::line(&format!("centro de control: {error}"));
@@ -201,13 +247,18 @@ impl App {
             look,
             link,
             program: place.program,
+            hands: Hands::new(scale),
             screen: monitor.screen,
             scale,
+            most,
+            room: 0,
+            shrinks: None,
             icon,
             pointer: None,
             pressed: None,
             selecting: false,
         });
+        self.read_controls();
         self.draw_control_center()?;
         match &self.control.open {
             Some(open) => open.view.open(),
@@ -243,9 +294,10 @@ impl App {
     /// `coming`: Session Desk's window is on its way to the front, and only
     /// who has the keyboard can hand it over.
     fn shut_control_center(&mut self, coming: bool) {
-        let Some(open) = self.control.open.take() else {
+        let Some(mut open) = self.control.open.take() else {
             return;
         };
+        open.hands.finish();
         let gone = Instant::now() + Duration::from_millis(CLOSE_MS);
         let until = if coming {
             gone + COMING
@@ -269,20 +321,30 @@ impl App {
     /// Draws what changed, if it is open.
     pub(super) fn draw_control_center(&mut self) -> Result<()> {
         let look = appearance::menu_bar();
+        Self::read_timer(&mut self.control);
         let (tile, t) = (&self.control.tile, crate::strings::text());
         let Some(open) = &mut self.control.open else {
             return Ok(());
         };
         if open.look != look {
-            let view = View::new(&self.gfx, look, open.scale, open.icon, tile.refused())?;
+            let view = View::new(
+                &self.gfx,
+                look,
+                open.scale,
+                open.icon,
+                tile.counts(),
+                open.most,
+            )?;
             open.window.set_root(view.root())?;
             (open.look, open.view) = (look, view);
         }
         let left = work_timer::get().shown(Instant::now());
         let now = chrono::Local::now();
         let face = face(tile, left.as_deref(), open.program.is_some(), now, t);
+        let controls = &open.hands.controls;
         open.view
-            .show(&self.gfx, &face, &Words::of(t), tile.refused())?;
+            .show(&self.gfx, &face, controls, &Words::of(t), tile.counts())?;
+        open.make_room();
         // Something else may be under the pointer now.
         let hit = open.pointer.and_then(|at| open.view.hit(at));
         open.view.hover(hit)?;
@@ -296,7 +358,10 @@ impl App {
         let now = Instant::now();
         let leaving = self.control.leaving.as_ref();
         let closed = leaving.map(|one| if one.gone > now { one.gone } else { one.until });
-        match ticked.into_iter().chain(closed).min() {
+        let open = self.control.open.as_ref();
+        let shrinks = open.and_then(|open| Some(open.shrinks?.1));
+        let next = ticked.into_iter().chain(closed).chain(shrinks).min();
+        match next {
             Some(until) => {
                 let wait = until.saturating_duration_since(now);
                 set_timer(TIMER, wait.as_millis() as u32 + 1);
@@ -312,6 +377,9 @@ impl App {
             Some(one) if one.until <= now => self.control.leaving = None,
             Some(one) if one.gone <= now => one.open.window.shrink(),
             _ => {}
+        }
+        if let Some(open) = &mut self.control.open {
+            open.shrink(now);
         }
         if self.control.open.is_some() && self.control.tile.on_time(now) {
             return self.draw_control_center();
@@ -341,12 +409,8 @@ impl App {
         let runs = !matches!(work_timer::get().state(), Work::Idle | Work::Over);
         if !runs && self.control.card.take().is_some() {
             self.control.tile.set_timed(None);
-            return self.draw_control_center();
         }
-        if self.control.tile.is_timed() {
-            return self.draw_control_center();
-        }
-        Ok(())
+        self.draw_control_center()
     }
 
     fn control_event(&mut self, event: Event) -> Result<Option<Outside>> {
@@ -360,10 +424,19 @@ impl App {
                 open.pointer = None;
                 open.view.hover(None)?;
             }
-            Event::Move(x, y) => {
+            Event::Move(x, y, down) => {
                 let at = open.view.on_panel(x, y);
                 open.pointer = Some(at);
-                if open.selecting {
+                if !down && (open.pressed.is_some() || open.is_dragging()) {
+                    // Windows took the pointer away: no release will come.
+                    open.selecting = false;
+                    open.pressed = None;
+                    open.view.press(None)?;
+                    open.drop_slider();
+                }
+                if open.is_dragging() {
+                    open.drag(at.0)?;
+                } else if open.selecting {
                     if let (Some(to), Some(field)) =
                         (open.view.text_at(at.0), control.tile.field_mut())
                     {
@@ -379,7 +452,8 @@ impl App {
             }
             Event::Press(x, y) | Event::DoublePress(x, y) => {
                 let at = open.view.on_panel(x, y);
-                let inside = (0.0..WIDTH).contains(&at.0) && (0.0..HEIGHT).contains(&at.1);
+                let inside =
+                    (0.0..WIDTH).contains(&at.0) && (0.0..open.view.tall()).contains(&at.1);
                 if !inside {
                     self.close_control_center();
                     return Ok(None);
@@ -387,6 +461,12 @@ impl App {
                 let hit = open.view.hit(at);
                 open.pressed = hit;
                 open.view.press(hit)?;
+                if let Some(Hit::Control(control)) = hit.filter(|_| !open.is_dragging())
+                    && control.is_slider()
+                {
+                    open.hold(control, at.0)?;
+                    return self.draw_control_center().map(|()| None);
+                }
                 if let (Some(Hit::Field), Some(to), Some(field)) =
                     (hit, open.view.text_at(at.0), control.tile.field_mut())
                 {
@@ -402,13 +482,24 @@ impl App {
             Event::Release(x, y) => {
                 open.selecting = false;
                 open.view.press(None)?;
-                let hit = open.view.hit(open.view.on_panel(x, y));
+                let at = open.view.on_panel(x, y);
+                let hit = open.view.hit(at);
                 let pressed = open.pressed.take();
+                if self.let_go(at.0)? {
+                    return Ok(None);
+                }
                 if let Some(hit) = hit.filter(|hit| Some(*hit) == pressed) {
                     return self.press_control_center(hit);
                 }
             }
             Event::Wheel(notches) => {
+                let at = open.pointer.and_then(|at| open.view.hit(at));
+                if let Some(Hit::Control(control)) = at {
+                    if open.turn(control, notches) {
+                        self.draw_control_center()?;
+                    }
+                    return Ok(None);
+                }
                 open.view.scroll(-notches * NOTCH)?;
                 let hit = open.pointer.and_then(|at| open.view.hit(at));
                 open.view.hover(hit)?;
@@ -426,6 +517,9 @@ impl App {
 
     /// Does what a click on `hit` does.
     fn press_control_center(&mut self, hit: Hit) -> Result<Option<Outside>> {
+        if let Hit::Control(control) = hit {
+            return self.press_control(control);
+        }
         let State { tile, open, .. } = &mut self.control;
         let Some(open) = open else {
             return Ok(None);
@@ -452,7 +546,10 @@ impl App {
                 self.draw_control_center()?;
             }
             Some(Do::StopTime) => {
-                work_timer::change(|timer| timer.cancel());
+                work_timer::change(|timer| {
+                    timer.cancel();
+                    timer.open();
+                });
                 self.control.card = None;
                 self.time_work()?;
                 self.draw_control_center()?;
@@ -583,19 +680,22 @@ mod tests {
     /// The whole way: messages to a window past the edge of the displays, and
     /// Session Desk's test copy at the other end. Its cards end as they were.
     #[test]
-    #[ignore = "needs Session Desk's test copy running, and MUELLE_DESK_TEST"]
+    #[ignore = "needs Session Desk's test copy or a stand-in, and MUELLE_DESK_TEST"]
     fn native_panel_should_work_from_the_window_to_session_desk() -> Result<()> {
         use crate::{
             app::{APP, visibility::tests::Fixture},
-            control_center::tile::{Alive, Body},
+            control_center::{
+                controls::Control,
+                tile::{Alive, Body},
+            },
             gfx::lock_clock::private_gfx,
             lock_clock::tests::pump,
         };
         use windows::Win32::{
             Foundation::{LPARAM, WPARAM},
             UI::WindowsAndMessaging::{
-                GetForegroundWindow, IsWindow, PostMessageW, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE,
+                GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsWindow,
+                PostMessageW, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
             },
         };
         anyhow::ensure!(
@@ -617,13 +717,12 @@ mod tests {
                 pump(Duration::from_millis(20));
                 on(&mut |app| {
                     app.control_center_news()?;
+                    app.control_center_worked()?;
                     app.control_center_timer()
                 })?;
             }
             Ok(())
         };
-        // SAFETY: Reads which window is in front.
-        let front = unsafe { GetForegroundWindow() };
         let monitor = Monitor {
             screen: RECT {
                 left: 20_000,
@@ -696,7 +795,7 @@ mod tests {
         wait(300)?;
         click(Hit::Tab(crate::control_center::tile::Tab::Next))?;
         on(&mut |app| {
-            assert_eq!(app.control.tile.refused(), 0, "everything was done");
+            assert_eq!(app.control.tile.counts().refused, 0, "everything was done");
             Ok(())
         })?;
 
@@ -736,7 +835,7 @@ mod tests {
         })?;
         click(Hit::Add)?;
         on(&mut |app| {
-            assert_eq!(app.control.tile.refused(), 1, "it asks for words");
+            assert_eq!(app.control.tile.counts().refused, 1, "it asks for words");
             Ok(())
         })?;
         for sign in "From the plus".encode_utf16() {
@@ -746,7 +845,7 @@ mod tests {
         click(Hit::Add)?;
         wait(300)?;
         on(&mut |app| {
-            assert_eq!(app.control.tile.refused(), 1, "Session Desk took it");
+            assert_eq!(app.control.tile.counts().refused, 1, "Session Desk took it");
             let Body::Card(shown) = app.control.tile.body() else {
                 anyhow::bail!("no card");
             };
@@ -755,6 +854,47 @@ mod tests {
         })?;
         click(Hit::Done)?;
         wait(1200)?;
+
+        // The timer of the panel's own.
+        click(Hit::Control(Control::More))?;
+        assert_eq!(work_timer::get().minutes(), 30);
+        click(Hit::Control(Control::Start))?;
+        let started = work_timer::get();
+        assert!(matches!(started.state(), Work::Running { .. }));
+        click(Hit::Control(Control::Ring))?;
+        let stopped = work_timer::get();
+        assert_eq!((stopped.state(), stopped.minutes()), (Work::Idle, 25));
+
+        // The lists: the window grows for them, and shrinks after them.
+        let room = || -> Result<(i32, i32)> {
+            let (mut rect, mut wanted) = (RECT::default(), 0);
+            // SAFETY: Our own window.
+            unsafe { GetWindowRect(hwnd, &raw mut rect)? };
+            on(&mut |app| {
+                let open = app.control.open.as_ref().context("not open")?;
+                wanted = open.view.room();
+                Ok(())
+            })?;
+            Ok((rect.bottom - rect.top, wanted))
+        };
+        let folded = room()?;
+        assert_eq!(folded.0, folded.1);
+        click(Hit::Control(Control::Outputs))?;
+        click(Hit::Control(Control::Apps))?;
+        wait(2500)?;
+        on(&mut |app| {
+            let open = app.control.open.as_ref().context("not open")?;
+            assert!(open.hands.controls.apps.is_some(), "the apps are listed");
+            Ok(())
+        })?;
+        let unfolded = room()?;
+        assert!(unfolded.0 == unfolded.1 && unfolded.0 > folded.0);
+        click(Hit::Control(Control::Outputs))?;
+        click(Hit::Control(Control::Apps))?;
+        let folding = room()?;
+        assert!(folding.0 > folding.1, "not before it has folded");
+        wait(800)?;
+        assert_eq!(room()?, folded);
 
         // The icon: the panel may be gone by the time the click comes.
         on(&mut |app| {
@@ -791,12 +931,11 @@ mod tests {
             !unsafe { IsWindow(Some(hwnd)) }.as_bool(),
             "its window is gone"
         );
-        // SAFETY: As above.
-        assert_eq!(
-            unsafe { GetForegroundWindow() },
-            front,
-            "it took the keyboard"
-        );
+        // Whoever is at the computer may have changed windows meanwhile.
+        let mut front = 0;
+        // SAFETY: Reads whose window is in front.
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&raw mut front)) };
+        assert_ne!(front, std::process::id(), "it took the keyboard");
         APP.with(|cell| cell.borrow_mut().take());
         Ok(())
     }

@@ -122,6 +122,9 @@ pub struct Config {
     pub player_lyrics: bool,
     /// The line being sung, in the menu bar beside the island.
     pub menu_bar_lyrics: bool,
+    /// The work timer's icon in the menu bar at all times. Off by default:
+    /// it is in the control center, and in the bar while it runs.
+    pub menu_bar_timer: bool,
     /// A bell at the right end of the menu bar that opens the Windows
     /// notification center (issue #55). Off by default, so the bar looks as
     /// it always did; the clock opens notifications either way unless
@@ -837,6 +840,7 @@ impl Default for Config {
             menu_bar_hidden_outputs: Vec::new(),
             player_lyrics: true,
             menu_bar_lyrics: true,
+            menu_bar_timer: false,
             menu_bar_notifications: false,
             menu_bar_system_monitor: false,
             menu_bar_all_displays: true,
@@ -1781,13 +1785,13 @@ mod tests {
     fn the_clock_opens_notifications_and_the_bell_is_off_unless_chosen()
     -> Result<(), serde_json::Error> {
         let older: Config = serde_json::from_str(r#"{"iconSize":56}"#)?;
-        assert!(!older.menu_bar_notifications);
+        assert!(!older.menu_bar_notifications && !older.menu_bar_timer);
         assert!(older.menu_bar_lyrics && older.player_lyrics);
         assert_eq!(older.menu_bar_clock_target, None);
         let chosen: Config = serde_json::from_str(
-            r#"{"menuBarNotifications":true,"menuBarClockTarget":"C:\\Apps\\Calendar.lnk"}"#,
+            r#"{"menuBarNotifications":true,"menuBarTimer":true,"menuBarClockTarget":"C:\\Apps\\Calendar.lnk"}"#,
         )?;
-        assert!(chosen.menu_bar_notifications);
+        assert!(chosen.menu_bar_notifications && chosen.menu_bar_timer);
         assert_eq!(
             chosen.menu_bar_clock_target.as_deref(),
             Some(r"C:\Apps\Calendar.lnk")

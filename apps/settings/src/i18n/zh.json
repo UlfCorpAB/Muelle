@@ -105,6 +105,8 @@
   "audioOutputsCurrent": "正在播放",
   "accessoryBattery": "配件电量",
   "accessoryBatteryHint": "显示兼容鼠标和耳机的电量。",
+  "menuBarTimer": "工作计时器始终显示在 Notch 中",
+  "menuBarTimerHint": "它位于控制中心。关闭后，仅在计时期间显示在这里。",
   "menuBarSystemMonitor": "系统监视器",
   "menuBarSystemMonitorHint": "CPU、内存和网速。点击打开任务管理器。",
   "menuBarNotifications": "通知按钮",

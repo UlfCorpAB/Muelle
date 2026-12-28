@@ -105,6 +105,8 @@
   "audioOutputsCurrent": "sonando ahora",
   "accessoryBattery": "Batería de accesorios",
   "accessoryBatteryHint": "Muestra la carga de ratones y auriculares compatibles.",
+  "menuBarTimer": "Temporizador siempre en el Notch",
+  "menuBarTimerHint": "Está en el centro de control. Si lo desactivas, aquí solo aparece mientras está en marcha.",
   "menuBarSystemMonitor": "Monitor del sistema",
   "menuBarSystemMonitorHint": "CPU, memoria y red. Clic para abrir el Administrador de tareas.",
   "menuBarNotifications": "Botón de notificaciones",

@@ -23,7 +23,8 @@ use windows::{
 /// What happened in the window. Points are in its pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Move(f32, f32),
+    /// And whether the button is down.
+    Move(f32, f32, bool),
     Leave,
     Press(f32, f32),
     DoublePress(f32, f32),
@@ -43,6 +44,8 @@ pub struct Key {
     pub ctrl: bool,
 }
 
+/// `MK_LBUTTON`, in what comes with a move of the pointer.
+const LEFT_DOWN: usize = 1;
 /// Sent to itself: closing may not happen in the middle of an activation.
 const AWAY: u32 = WM_APP + 1;
 
@@ -108,11 +111,16 @@ impl Window {
         let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
     }
 
-    /// Out of the way of every click, with the keyboard still its own.
-    pub fn shrink(&self) {
+    /// Makes it so large, in pixels, from the same corner.
+    pub fn resize(&self, width: i32, height: i32) {
         let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
         // SAFETY: Our own window.
-        let _ = unsafe { SetWindowPos(self.hwnd, None, 0, 0, 0, 0, flags) };
+        let _ = unsafe { SetWindowPos(self.hwnd, None, 0, 0, width, height, flags) };
+    }
+
+    /// Out of the way of every click, with the keyboard still its own.
+    pub fn shrink(&self) {
+        self.resize(0, 0);
     }
 
     /// Gives the keyboard back, unless it went somewhere else already.
@@ -223,7 +231,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 // SAFETY: The request lives through the call.
                 let _ = unsafe { TrackMouseEvent(&raw mut follow) };
             }
-            tell(Event::Move(x, y));
+            tell(Event::Move(x, y, w.0 & LEFT_DOWN != 0));
         }
         WM_MOUSELEAVE => {
             FOLLOWED.set(false);

@@ -105,6 +105,8 @@
   "audioOutputsCurrent": "en cours",
   "accessoryBattery": "Batterie des accessoires",
   "accessoryBatteryHint": "Charge des souris et casques compatibles.",
+  "menuBarTimer": "Minuteur toujours dans le Notch",
+  "menuBarTimerHint": "Il est dans le centre de contrôle. Désactivé, il n’apparaît ici que lorsqu’il tourne.",
   "menuBarSystemMonitor": "Moniteur système",
   "menuBarSystemMonitorHint": "Processeur, mémoire et débit réseau. Un clic ouvre le Gestionnaire des tâches.",
   "menuBarNotifications": "Bouton de notifications",

@@ -12,6 +12,7 @@ use windows::{
         Storage::FileSystem::PIPE_ACCESS_DUPLEX,
         System::Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
+            WaitNamedPipeW,
         },
     },
     core::HSTRING,
@@ -40,6 +41,17 @@ fn accept(name: &str) -> windows::core::Result<File> {
             Err(error) if error.code() != ERROR_PIPE_CONNECTED.to_hresult() => Err(error),
             _ => Ok(file),
         }
+    }
+}
+
+/// Until a stand-in on another thread can be reached: on a busy PC that takes
+/// longer than any fixed pause.
+fn wait_for(name: &str) {
+    let (name, until) = (HSTRING::from(name), Instant::now() + Duration::from_secs(5));
+    // SAFETY: A read-only question about the name.
+    while !unsafe { WaitNamedPipeW(&name, 1) }.as_bool() {
+        assert!(Instant::now() < until, "no stand-in");
+        thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -145,10 +157,10 @@ fn nonsense_should_count_as_not_there() -> Fallible {
 /// A Session Desk that answers every request with `reply`, after noting it.
 fn serve(name: &str, reply: impl Fn(&Value) -> Option<String> + Send + 'static) -> Asked {
     let asked = Asked::default();
-    let (name, noted) = (name.to_owned(), asked.clone());
+    let (pipe, noted) = (name.to_owned(), asked.clone());
     thread::spawn(move || {
         let reply = Arc::new(Mutex::new(reply));
-        while let Ok(server) = accept(&name) {
+        while let Ok(server) = accept(&pipe) {
             let (reply, noted) = (reply.clone(), noted.clone());
             thread::spawn(move || {
                 while let Ok(ask) = heard(&server) {
@@ -165,6 +177,7 @@ fn serve(name: &str, reply: impl Fn(&Value) -> Option<String> + Send + 'static) 
             });
         }
     });
+    wait_for(name);
     asked
 }
 
@@ -195,7 +208,6 @@ fn fine(ask: &Value) -> Option<String> {
 fn requests_should_be_written_as_agreed_and_answered_in_turn() -> Fallible {
     let name = name("ask");
     let asked = serve(&name, fine);
-    thread::sleep(Duration::from_millis(50));
     let mut link = Listener::open(&name)?;
     link.desk()?;
     let words = |text: &str| text.to_owned();
@@ -240,7 +252,6 @@ fn requests_should_be_written_as_agreed_and_answered_in_turn() -> Fallible {
 fn a_stuck_session_desk_should_not_be_waited_for() -> Fallible {
     let name = name("stuck");
     serve(&name, |ask| fine(ask).filter(|_| ask["do"] == "watch"));
-    thread::sleep(Duration::from_millis(50));
     let mut link = Listener::open(&name)?;
     link.desk()?;
     let started = Instant::now();
@@ -274,7 +285,7 @@ fn a_connection_left_from_before_a_restart_should_be_made_again() -> Fallible {
             Ok(())
         })
     };
-    thread::sleep(Duration::from_millis(50));
+    wait_for(&name);
     let mut link = Listener::open(&name)?;
     thread::sleep(Duration::from_millis(50));
     link.0.ask(Ask::Notes);
@@ -285,7 +296,6 @@ fn a_connection_left_from_before_a_restart_should_be_made_again() -> Fallible {
     );
     first.join().map_err(|_| "the first")??;
     serve(&name, fine);
-    thread::sleep(Duration::from_millis(50));
     link.0.ask(Ask::Notes);
     loop {
         match link.next()? {
@@ -300,7 +310,6 @@ fn a_connection_left_from_before_a_restart_should_be_made_again() -> Fallible {
 fn closing_should_end_the_watching_and_still_send_what_was_asked() -> Fallible {
     let name = name("close");
     let asked = serve(&name, fine);
-    thread::sleep(Duration::from_millis(50));
     let alive = Arc::new(());
     let (weak, held) = (Arc::downgrade(&alive), alive);
     let link = Link::open(&name, move || drop(held.clone()))?;

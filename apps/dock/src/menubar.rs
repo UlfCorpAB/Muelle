@@ -3309,13 +3309,6 @@ impl MenuBar {
         let volume_was_open = self.panel == Some(Island::Volume);
         self.dismiss_island(gfx)?;
         let hit = zone(&self.zones);
-        // Where a flyout opened from this item should hang: under its centre.
-        let anchor = hit.map_or((0, 0), |(left, right, _)| {
-            (
-                self.bounds.left + ((left + right) / 2.0) as i32,
-                self.bounds.bottom,
-            )
-        });
         match hit.map(|(_, _, action)| action) {
             Some(Action::TrayIcon(id)) => {
                 if let Some(tray) = &self.tray {
@@ -3356,7 +3349,8 @@ impl MenuBar {
             Some(Action::SystemMonitor) => {
                 let _ = launcher::open("taskmgr.exe");
             }
-            Some(Action::HiddenIcons) => launcher::toggle_hidden_icons(anchor),
+            // The same (`app_tray_anchor`).
+            Some(Action::HiddenIcons) => {}
             Some(Action::InputLanguage) => {} // Opened outside the app borrow.
             // Windows' own pages list which apps use each device.
             Some(Action::Microphone) => {
@@ -3444,6 +3438,17 @@ impl MenuBar {
     /// lower edge under it. The bar's own words and panels make room.
     pub fn control_center_anchor(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<Option<POINT>> {
         let anchor = self.menu_anchor(Action::QuickSettings, x, y);
+        if anchor.is_some() {
+            self.dismiss_island(gfx)?;
+            self.hover_tip(gfx, -1.0, -1.0)?;
+        }
+        let edge = self.bounds.bottom;
+        Ok(anchor.map(|at| POINT { y: edge, ..at }))
+    }
+
+    /// Where the app tray opens, if (x, y) is on its arrow: as above.
+    pub fn app_tray_anchor(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<Option<POINT>> {
+        let anchor = self.menu_anchor(Action::HiddenIcons, x, y);
         if anchor.is_some() {
             self.dismiss_island(gfx)?;
             self.hover_tip(gfx, -1.0, -1.0)?;

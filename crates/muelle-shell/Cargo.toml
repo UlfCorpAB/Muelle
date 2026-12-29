@@ -58,4 +58,4 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
-windows = { workspace = true, features = ["Win32_System_LibraryLoader"] }
+windows = { workspace = true, features = ["Win32_System_LibraryLoader", "Win32_System_StationsAndDesktops"] }

@@ -11,10 +11,15 @@ pub mod clock;
 pub mod control_center;
 #[path = "gfx/lock_clock.rs"]
 pub mod lock_clock;
+#[path = "gfx/menu.rs"]
+pub mod menu;
 #[path = "gfx/numerals.rs"]
 pub mod numerals;
 #[path = "gfx/timer.rs"]
 pub mod timer;
+#[cfg(test)]
+#[path = "gfx/trial.rs"]
+pub mod trial;
 #[path = "gfx/vibrancy.rs"]
 mod vibrancy;
 #[path = "gfx/weather.rs"]

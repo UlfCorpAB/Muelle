@@ -1,5 +1,6 @@
-//! The panel's window: it takes the keyboard while it is open, and tells the
-//! app what the pointer and the keys do.
+//! The window of a glass panel (the control center's and the app tray's): it
+//! takes the keyboard while it is open, and tells the app what the pointer and
+//! the keys do.
 use crate::gfx::Gfx;
 use anyhow::Result;
 use std::{cell::Cell, sync::OnceLock};
@@ -29,6 +30,8 @@ pub enum Event {
     Press(f32, f32),
     DoublePress(f32, f32),
     Release(f32, f32),
+    /// The right button, let go.
+    Context(f32, f32),
     /// Notches of the wheel, up being positive.
     Wheel(f32),
     Key(Key),
@@ -58,8 +61,11 @@ pub struct Window {
 
 impl Window {
     /// Hidden until `show`. `bounds` include the room for the shadow.
-    pub fn new(gfx: &Gfx, bounds: RECT, root: &ContainerVisual) -> Result<Self> {
+    /// `tell` hears what happens in it.
+    pub fn new(gfx: &Gfx, bounds: RECT, root: &ContainerVisual, tell: fn(Event)) -> Result<Self> {
         let hwnd = create(bounds)?;
+        // SAFETY: Our own window; the function is there for the whole process.
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, tell as usize as isize) };
         // SAFETY: Our own live window; it is destroyed if this fails.
         let target = unsafe {
             gfx.compositor
@@ -102,6 +108,17 @@ impl Window {
             let _ = SetForegroundWindow(self.hwnd);
             let _ = SetFocus(Some(self.hwnd));
         }
+    }
+
+    /// Takes the keyboard again, to hand it on.
+    pub fn take(&self) {
+        // SAFETY: Our own window.
+        let _ = unsafe { SetForegroundWindow(self.hwnd) };
+    }
+
+    pub fn is_in_front(&self) -> bool {
+        // SAFETY: Read-only.
+        unsafe { GetForegroundWindow() == self.hwnd }
     }
 
     /// Shows it without taking the keyboard from anyone.
@@ -188,8 +205,15 @@ fn create(bounds: RECT) -> Result<HWND> {
     }
 }
 
-fn tell(event: Event) {
-    crate::app::control_center_event(event);
+fn tell(hwnd: HWND, event: Event) {
+    // SAFETY: Our own window, with the function from `new` or nothing.
+    let told = unsafe {
+        let told = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const ();
+        std::mem::transmute::<*const (), Option<fn(Event)>>(told)
+    };
+    if let Some(told) = told {
+        told(event);
+    }
 }
 
 fn is_down(key: u16) -> bool {
@@ -200,8 +224,8 @@ fn is_down(key: u16) -> bool {
 thread_local! {
     /// The first half of a character that comes in two messages.
     static HALF: Cell<Option<u16>> = const { Cell::new(None) };
-    /// Windows will say when the pointer leaves.
-    static FOLLOWED: Cell<bool> = const { Cell::new(false) };
+    /// The window that Windows will say the pointer has left.
+    static FOLLOWED: Cell<isize> = const { Cell::new(0) };
 }
 
 /// The text of a WM_CHAR, once it is whole; nothing for control codes.
@@ -221,7 +245,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
     let (x, y) = (f32::from(x), f32::from(y));
     match msg {
         WM_MOUSEMOVE => {
-            if !FOLLOWED.replace(true) {
+            if FOLLOWED.replace(hwnd.0 as isize) != hwnd.0 as isize {
                 let mut follow = TRACKMOUSEEVENT {
                     cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                     dwFlags: TME_LEAVE,
@@ -231,38 +255,45 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 // SAFETY: The request lives through the call.
                 let _ = unsafe { TrackMouseEvent(&raw mut follow) };
             }
-            tell(Event::Move(x, y, w.0 & LEFT_DOWN != 0));
+            tell(hwnd, Event::Move(x, y, w.0 & LEFT_DOWN != 0));
         }
         WM_MOUSELEAVE => {
-            FOLLOWED.set(false);
-            tell(Event::Leave);
+            FOLLOWED.set(0);
+            tell(hwnd, Event::Leave);
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             // SAFETY: Our own window: the release has to come here too.
             unsafe { SetCapture(hwnd) };
-            tell(if msg == WM_LBUTTONDOWN {
-                Event::Press(x, y)
-            } else {
-                Event::DoublePress(x, y)
-            });
+            tell(
+                hwnd,
+                if msg == WM_LBUTTONDOWN {
+                    Event::Press(x, y)
+                } else {
+                    Event::DoublePress(x, y)
+                },
+            );
         }
         WM_LBUTTONUP => {
             // SAFETY: Taken above.
             let _ = unsafe { ReleaseCapture() };
-            tell(Event::Release(x, y));
+            tell(hwnd, Event::Release(x, y));
         }
+        WM_RBUTTONUP => tell(hwnd, Event::Context(x, y)),
         WM_MOUSEWHEEL => {
             let notches = f32::from((w.0 as u32 >> 16) as i16) / WHEEL_DELTA as f32;
-            tell(Event::Wheel(notches));
+            tell(hwnd, Event::Wheel(notches));
         }
         WM_KEYDOWN => {
             let ctrl = is_down(VK_CONTROL.0);
-            tell(Event::Key(Key {
-                code: w.0 as u16,
-                shift: is_down(VK_SHIFT.0),
-                // AltGr is Ctrl and Alt: it writes, it is no shortcut.
-                ctrl: ctrl && !is_down(VK_MENU.0),
-            }));
+            tell(
+                hwnd,
+                Event::Key(Key {
+                    code: w.0 as u16,
+                    shift: is_down(VK_SHIFT.0),
+                    // AltGr is Ctrl and Alt: it writes, it is no shortcut.
+                    ctrl: ctrl && !is_down(VK_MENU.0),
+                }),
+            );
             let msg = MSG {
                 hwnd,
                 message: msg,
@@ -276,14 +307,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         }
         WM_CHAR => {
             if let Some(text) = typed(w.0 as u16) {
-                tell(Event::Text(text));
+                tell(hwnd, Event::Text(text));
             }
         }
         WM_ACTIVATE if w.0 & 0xffff == WA_INACTIVE as usize => {
             // SAFETY: A message to our own window.
             let _ = unsafe { PostMessageW(Some(hwnd), AWAY, WPARAM(0), LPARAM(0)) };
         }
-        AWAY | WM_CLOSE => tell(Event::Away),
+        AWAY | WM_CLOSE => tell(hwnd, Event::Away),
         WM_SETCURSOR => {
             // SAFETY: One of Windows' own cursors.
             unsafe {

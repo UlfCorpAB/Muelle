@@ -314,6 +314,9 @@ pub fn run() -> Result<()> {
             lock_clock: super::lock_clock::State::default(),
             slideshow: super::slideshow::State::default(),
             control: super::control_center::State::default(),
+            app_tray: super::app_tray::State::default(),
+            ahead: None,
+            ahead_aim: None,
             // Initial registration notifications establish the baseline after
             // the queue starts, without playing a startup charging/saver act.
             power_seen: None,
@@ -660,7 +663,7 @@ impl App {
         if rebuild {
             self.appbar = None;
             self.appbar = AppBar::register(self.visual, APPBAR_CALLBACK);
-            self.drop_control_center();
+            self.drop_panels();
             self.menubar = None;
             self.apply_menu_bar_setting();
         }

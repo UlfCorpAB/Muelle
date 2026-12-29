@@ -570,6 +570,7 @@ impl App {
                 x: (r.left + r.right) / 2,
                 y: r.top,
             },
+            style: menu::MenuStyle::Phone,
             placement: menu::Placement::Above,
             look: card.key.look,
         })))

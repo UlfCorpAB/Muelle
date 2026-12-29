@@ -13,6 +13,7 @@
 
 mod accessories;
 mod app;
+mod app_tray;
 mod appearance;
 mod assets;
 mod bluetooth;

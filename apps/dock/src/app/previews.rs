@@ -8,7 +8,7 @@ use windows::Win32::{
 };
 
 use crate::{
-    menu::{self, MenuItem},
+    menu::{self, MenuItem, MenuStyle, Sign},
     multi_window_view::{self, MultiWindowView},
     scene::Theme,
     strings::text,
@@ -48,6 +48,7 @@ impl App {
     }
 
     pub(super) fn aim_preview(&mut self) {
+        self.aim_jump_list();
         if self.just_opened_drawer() {
             return;
         }
@@ -173,11 +174,13 @@ impl App {
         Ok(Some(Outside::Menu(MenuRequest {
             gfx: self.gfx.clone(),
             target: MenuTarget::Preview { hwnd, at },
-            items: vec![MenuItem::action(
+            items: vec![MenuItem::signed(
                 CMD_MOVE_TO_SCREEN,
                 text().move_to_this_screen,
+                Sign::ToScreen,
             )],
             anchor: at,
+            style: MenuStyle::Phone,
             placement,
             look: crate::appearance::current(),
         })))

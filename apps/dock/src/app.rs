@@ -15,6 +15,7 @@
 //! registered as an AppBar, reserving a strip along its configured screen edge.
 
 mod activation;
+mod app_tray;
 mod assets;
 mod caffeine;
 mod caffeine_box;
@@ -24,7 +25,6 @@ mod control_center;
 mod desktop;
 pub(crate) use clock::signal as clock_signal;
 pub(crate) use companion::companion_poke;
-pub(crate) use control_center::control_center_event;
 mod displays;
 mod drag;
 mod drawer;
@@ -32,6 +32,7 @@ mod events;
 mod feedback;
 mod groups;
 mod input;
+mod jump_ahead;
 mod lifecycle;
 mod lock_clock;
 mod menus;
@@ -94,7 +95,7 @@ use crate::{
     gfx::{Gfx, LabelBrush},
     group_view::{DragGhost, GroupView},
     mascot,
-    menu::{self, MenuItem},
+    menu::{self, MenuItem, MenuStyle},
     menubar::MenuBar,
     multi_window_view::MultiWindowView,
     peek::Peek,
@@ -107,10 +108,10 @@ use menus::run_outside;
 
 pub use events::{
     drag_enter, drag_leave, drag_over, drop_files, group_view_menu, group_view_moved,
-    group_view_press, group_view_press_lost, group_view_release, group_view_tick,
-    menu_bar_accessories_changed, menu_bar_accessories_reset, menu_bar_audio_changed,
-    menu_bar_bluetooth_changed, menu_bar_check_pointer, menu_bar_clicked, menu_bar_context,
-    menu_bar_dismiss_island, menu_bar_finish_hide, menu_bar_finish_panel_close,
+    group_view_press, group_view_press_lost, group_view_release, group_view_right_press,
+    group_view_tick, menu_bar_accessories_changed, menu_bar_accessories_reset,
+    menu_bar_audio_changed, menu_bar_bluetooth_changed, menu_bar_check_pointer, menu_bar_clicked,
+    menu_bar_context, menu_bar_dismiss_island, menu_bar_finish_hide, menu_bar_finish_panel_close,
     menu_bar_leave_grace_over, menu_bar_lyrics_tick, menu_bar_media_changed, menu_bar_mirror_event,
     menu_bar_monitor_tick, menu_bar_music_focus_lost, menu_bar_music_key, menu_bar_pointer_moved,
     menu_bar_progress_tick, menu_bar_registry_changed, menu_bar_scrolled, menu_bar_slider_press,
@@ -515,6 +516,7 @@ pub(crate) struct MenuRequest {
     target: MenuTarget,
     items: Vec<MenuItem>,
     anchor: POINT,
+    style: MenuStyle,
     placement: menu::Placement,
     look: crate::appearance::Look,
 }
@@ -569,6 +571,13 @@ enum MenuTarget {
         at: POINT,
     },
     Dock,
+    /// The menu of an app in the tray, right-clicked at `at`.
+    Tray {
+        icon: muelle_shell::tray_icons::TrayIcon,
+        at: (i32, i32),
+        /// What each command stands for, from the first on.
+        ways: Vec<app_tray::Way>,
+    },
 }
 
 struct Asset {
@@ -894,6 +903,10 @@ pub(crate) struct App {
     lock_clock: lock_clock::State,
     slideshow: slideshow::State,
     control: control_center::State,
+    app_tray: app_tray::State,
+    /// A jump list read before it is asked for, and the app to read next.
+    ahead: Option<jump_ahead::Ahead>,
+    ahead_aim: Option<String>,
     /// Charging and energy saver at the last power change.
     power_seen: Option<(Option<bool>, bool)>,
     /// When the charger act last played.

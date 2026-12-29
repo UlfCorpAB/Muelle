@@ -19,8 +19,8 @@ use windows::Win32::{
             SPI_SETDESKWALLPAPER, SetTimer, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE,
             WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_INITMENUPOPUP, WM_LBUTTONDOWN,
             WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-            WM_RBUTTONUP, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE,
-            WS_CHILD, WS_EX_TOPMOST, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+            WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER,
+            WM_WTSSESSION_CHANGE, WS_CHILD, WS_EX_TOPMOST, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
         },
     },
 };
@@ -191,7 +191,12 @@ pub fn menu_bar_clicked(x: f32, y: f32) {
                 app.toggle_control_center(anchor)?;
                 return Ok(None);
             }
-            app.close_control_center();
+            if let Some(anchor) = bar.app_tray_anchor(&app.gfx, x, y)? {
+                app.close_control_center();
+                app.toggle_app_tray(anchor);
+                return Ok(None);
+            }
+            app.close_panels();
         }
         if let Some(bar) = &mut app.menubar {
             if let Some(anchor) = bar.input_switcher_anchor(x, y) {
@@ -222,10 +227,15 @@ pub fn menu_bar_tray_changed(registry: bool) {
 }
 pub fn menu_bar_context(x: f32, y: f32) {
     with_app_then("menú de la barra superior", |app| {
-        app.close_control_center();
+        app.close_panels();
         if let Some(bar) = &mut app.menubar {
             if bar.control_center_anchor(&app.gfx, x, y)?.is_some() {
                 launcher::open_quick_settings();
+                return Ok(None);
+            }
+            if let Some(anchor) = bar.app_tray_anchor(&app.gfx, x, y)? {
+                // Windows' own, as the arrow opened before.
+                launcher::toggle_hidden_icons((anchor.x, anchor.y));
                 return Ok(None);
             }
             if let Some(anchor) = bar.caffeine_menu_anchor(&app.gfx, x, y)? {
@@ -243,7 +253,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
     use crate::menubar::MirrorEvent;
     let mut used = false;
     with_app_then("barra superior en otra pantalla", |app| {
-        let menu_open = app.menu_open || app.control_center_is_open();
+        let menu_open = app.menu_open || app.panel_is_open();
         let gfx = app.gfx.clone();
         if matches!(event, MirrorEvent::Press(..)) {
             app.note_bar_press();
@@ -251,7 +261,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
         let Some(primary) = app.menubar.as_mut() else {
             return Ok(None);
         };
-        let (mut playing, mut control) = (None, None);
+        let (mut playing, mut control, mut tray) = (None, None, None);
         let clicked = matches!(event, MirrorEvent::Release(..));
         let leaves = clicked || matches!(event, MirrorEvent::Context(..));
         let outside = primary.with_bar(&gfx, hwnd.0 as isize, |bar| {
@@ -259,6 +269,10 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                 MirrorEvent::Context(x, y) => {
                     if bar.control_center_anchor(&gfx, x, y)?.is_some() {
                         launcher::open_quick_settings();
+                        return Ok(None);
+                    }
+                    if let Some(anchor) = bar.app_tray_anchor(&gfx, x, y)? {
+                        launcher::toggle_hidden_icons((anchor.x, anchor.y));
                         return Ok(None);
                     }
                     if let Some(anchor) = bar.caffeine_menu_anchor(&gfx, x, y)? {
@@ -279,7 +293,10 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                     }
                     if !seek && !volume {
                         control = bar.control_center_anchor(&gfx, x, y)?;
-                        if control.is_some() {
+                        if control.is_none() {
+                            tray = bar.app_tray_anchor(&gfx, x, y)?;
+                        }
+                        if control.is_some() || tray.is_some() {
                             return Ok(None);
                         }
                         if let Some(anchor) = bar.input_switcher_anchor(x, y) {
@@ -320,8 +337,13 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
             app.toggle_control_center(anchor)?;
             return Ok(None);
         }
-        if leaves {
+        if let Some(anchor) = tray {
             app.close_control_center();
+            app.toggle_app_tray(anchor);
+            return Ok(None);
+        }
+        if leaves {
+            app.close_panels();
         }
         if let Some(click) = playing {
             return app.open_playing(Some(hwnd), click);
@@ -565,6 +587,19 @@ pub fn group_view_release() {
     with_app_then("abrir desde un grupo", App::group_view_released);
 }
 
+pub fn group_view_right_press() {
+    with_app("menú de un grupo", |app| {
+        let hit = match &app.group_view {
+            Some(view) => view.item_at_cursor()?,
+            None => None,
+        };
+        if let Some((id, _)) = hit {
+            app.read_jump_list_of(id);
+        }
+        Ok(())
+    });
+}
+
 pub fn group_view_menu() {
     with_app_then("menú de un grupo", App::group_view_menu);
 }
@@ -580,7 +615,7 @@ pub fn group_view_press_lost() {
 
 pub fn menu_bar_check_pointer() {
     with_app("barra superior", |app| {
-        if app.menu_open || app.control_center_is_open() {
+        if app.menu_open || app.panel_is_open() {
             Ok(())
         } else {
             match &mut app.menubar {
@@ -737,6 +772,7 @@ pub(super) unsafe extern "system" fn wndproc(
         }
         WM_TIMER if w.0 == DRAG_TIMER => with_app_then("arrastre", App::poll_drag),
         DROP_RUN => with_app_then("soltar archivos", |app| Ok(app.pending_drop.take())),
+        WM_RBUTTONDOWN => with_app("menú", App::read_jump_list),
         WM_RBUTTONUP => with_app_then("menú", App::on_right_click),
         BIN_STATE => with_app("papelera", |app| app.set_bin_full(w.0 != 0)),
         TASKBAR_PREFS_CHANGED => {
@@ -772,7 +808,7 @@ pub(super) unsafe extern "system" fn wndproc(
             if matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED) {
                 DISPLAYS_CHANGED.store(true, Ordering::Relaxed);
                 with_app("pantalla de la mascota", |app| {
-                    app.drop_control_center();
+                    app.drop_panels();
                     app.stop_mascot();
                     Ok(())
                 });
@@ -887,6 +923,29 @@ pub(super) unsafe extern "system" fn wndproc(
         }),
         WM_TIMER if w.0 == super::caffeine::TIMER => with_app("cafeína", App::time_caffeine),
         WM_TIMER if w.0 == super::work_timer::TIMER => with_app("temporizador", App::time_work),
+        super::app_tray::READ => with_app("bandeja de aplicaciones", App::app_tray_read),
+        super::app_tray::ANSWERED => {
+            with_app_then("bandeja de aplicaciones", App::app_tray_answered);
+        }
+        WM_TIMER if w.0 == super::jump_ahead::TIMER => {
+            with_app("lista de accesos", App::read_jump_list);
+        }
+        WM_TIMER if w.0 == super::app_tray::TIMER => with_app("bandeja de aplicaciones", |app| {
+            app.app_tray_timer();
+            Ok(())
+        }),
+        WM_TIMER if w.0 == super::app_tray::READ_TIMER => {
+            with_app("bandeja de aplicaciones", |app| {
+                app.app_tray_read_due();
+                Ok(())
+            });
+        }
+        WM_TIMER if w.0 == super::app_tray::GUEST_TIMER => {
+            with_app("bandeja de aplicaciones", App::app_tray_guest);
+        }
+        WM_TIMER if w.0 == super::app_tray::TIP_TIMER => {
+            with_app("bandeja de aplicaciones", App::app_tray_tip);
+        }
         super::control_center::NEWS => with_app("Session Desk", App::control_center_news),
         super::control_center::SOUND => {
             with_app("centro de control", App::control_center_sound);
@@ -926,7 +985,7 @@ pub(super) unsafe extern "system" fn wndproc(
         WM_WTSSESSION_CHANGE if w.0 == WTS_SESSION_LOCK as usize => {
             with_app("pausar mascota", |app| {
                 app.companion_locked(true);
-                app.drop_control_center();
+                app.drop_panels();
                 app.weather_locked(true);
                 app.desktop_locked(true)
             });

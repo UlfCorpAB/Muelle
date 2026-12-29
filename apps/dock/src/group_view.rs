@@ -33,9 +33,9 @@ use windows::{
                 HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE, PostMessageW,
                 RegisterClassW, SM_CXDRAG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer, SetWindowPos,
                 WM_APP, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-                WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-                WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-                WS_POPUP, WindowFromPoint,
+                WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
+                WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_EX_TRANSPARENT, WS_POPUP, WindowFromPoint,
             },
         },
     },
@@ -881,6 +881,7 @@ unsafe extern "system" fn group_view_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LP
         WM_LBUTTONDOWN => app::group_view_press(),
         WM_MOUSEMOVE => app::group_view_moved(),
         WM_LBUTTONUP => app::group_view_release(),
+        WM_RBUTTONDOWN => app::group_view_right_press(),
         WM_RBUTTONUP => app::group_view_menu(),
         // Posted: it also comes while the dock is busy closing this window.
         // SAFETY: Posting to our own window; dropped if it is gone by then.

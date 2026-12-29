@@ -411,6 +411,7 @@ cd apps\settings; pnpm test; pnpm build
       Such a menu needs its owner to be the active window, and that was the dock, itself always on
       top. Recorded five times of five: menu, then a new window right behind the dock's, marked. The
       same app opened without that menu was not.
+    - Since item 32 the drawn menus are used there too; this still holds for `folder_menu.rs` and real screen readers.
     - Why Windows marks it is not known: about 90 tries with stand-in windows or the same app,
       and six on the real dock, never did it. What all five had in common is gone:
       `menu::track_native` gives native menus (also `folder_menu.rs`) a hidden, ordinary owner
@@ -534,7 +535,8 @@ cd apps\settings; pnpm test; pnpm build
       is, for a stand-in, when a test copy of the owner's is open. `MUELLE_PANEL_FRAMES=<folder>` makes
       `native_panel_shows_every_state_*` write pictures of every state.
     - Session Desk older than 1.2.0 has no pipe: the panel then says it is not running.
-    - Below Session Desk: four round switches (dark mode, lyrics, lock-screen clock, night light), the work timer,
+    - Below Session Desk: four round switches (dark mode, lyrics, lock-screen clock, night light) in a square tile
+      (126 px, 12 px from the switches to all four sides, as the owner asked), the work timer in the rest of that row,
       volume (its output and each app's own unfold), and the HDR display's brightness. `controls.rs` (what they
       show), `controls_layout.rs` (where), `live.rs` (what moves without being drawn again), `worker.rs` (its
       thread, only once needed), `app/control_center/controls.rs` (what they do).
@@ -554,6 +556,38 @@ cd apps\settings; pnpm test; pnpm build
 31. **File Explorer can be taken out of the dock** (2026-12-28; the owner uses RustyFiles): right-click → Keep in Dock,
     or drag it off, as any other app. It is the switch in Settings → Dock (`Config::pin_explorer`,
     `App::set_explorer_pin`); unpinned, it shows only while one of its windows is open. Its place stays the first.
+
+32. **App tray and two named menus** (2026-12-29; design: `docs/superpowers/specs/2026-12-28-app-tray-and-menus-design.md`).
+    - **Menus** (`apps/dock/src/menu/`): a menu takes a `MenuStyle`. **Mac menu** (`Mac`: blue highlight, compact) for the
+      tray's apps, the menu bar and the desktop clock; **Phone menu** (`Phone`: tall rows, symbols at the right end,
+      dividers of 3.5 px) for the dock, app icons, groups, previews and the weather. All their numbers are in
+      `style.rs`; `plan.rs` says where rows go, `sheet.rs` draws (one picture a menu), `popup.rs` has keys, pointer
+      and submenus. To use one elsewhere: `menu::show(..., MenuStyle::Mac, Placement::Pointer)`. Symbols: `Sign` in
+      `gfx/menu.rs`. The shortcuts folder's menu (`folder_menu.rs`) is still Windows' own.
+    - The owner had only ever seen Windows' own menus: Windows' screen reader switch is on there with none running
+      (item 24). Now `needs_native_menu` also looks for a real one (`muelle-shell/src/screen_reader.rs`).
+    - Opening takes about 10 ms. An app's jump list takes Windows 20 to 250 ms, so it is read ahead
+      (`app/jump_ahead.rs`): when the pointer has rested on the icon for 70 ms, or from the press of the right button.
+    - **Tray**: the bar's arrow opens a small sheet of glass with the icons of Windows' hidden flyout (`app/app_tray.rs`
+      its life, `app_tray/` its looks; `muelle-shell/src/tray_icons.rs` reads Explorer's toolbar, once a second while
+      it is open). A right click on the arrow opens Windows' own, and so does a click where that toolbar does not
+      exist (newer Windows 11).
+    - An app's menu is opened unseen, read, closed, and shown as a Mac menu; the choice is made in the app's own menu,
+      opened unseen again (`muelle-shell/src/app_menu.rs`). Menus an app draws itself (Qt, Windows Forms) are read
+      as screen readers do (`app_menu/drawn.rs`), never those of browser engines (it would slow them down).
+      Programs running as administrator (Task Manager, NVIDIA's) and Steam show theirs, over the open tray
+      (`Guest`); the log says why ("menú propio").
+    - Every blank white menu on the PC, the desktop's too (2026-12-29): all programs share one surface to fade
+      menus in, and it was gone until the next sign-in. Most likely from taking a menu away in the middle of its
+      fade. So whatever touches another program's menu holds an `Unfading` (`muelle-shell/src/unfading.rs`).
+    - Parsec and Tauri apps (Session Desk) open nothing unless Windows says where their icon is, which it only does
+      with its flyout open: `tray_icons::Ready` has it open unseen, with the icon under the pointer.
+      Windows has only one flyout: tests that open it take turns (`wait_for_turn`), or one puts back the other's
+      see-through state as if it were normal.
+    - The control center and the tray share `control_center/window.rs`; `App::close_panels`, `drop_panels` and
+      `is_panel` cover both.
+    - No test clicks the owner's real tray apps: `native_tray_should_work...` and `app_menu/tests.rs` have a stand-in
+      on a desktop that is not shown. `MUELLE_TRAY_REAL=1` only pictures the real icons (`MUELLE_TRAY_FRAMES`).
 
 ## Open items
 

@@ -148,6 +148,9 @@ impl Fixture {
             lock_clock: super::super::lock_clock::State::default(),
             slideshow: super::super::slideshow::State::default(),
             control: super::super::control_center::State::default(),
+            app_tray: super::super::app_tray::State::default(),
+            ahead: None,
+            ahead_aim: None,
             // Initial registration notifications establish the baseline after
             // the queue starts, without playing a startup charging/saver act.
             power_seen: None,

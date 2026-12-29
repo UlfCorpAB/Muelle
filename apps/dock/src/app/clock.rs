@@ -376,7 +376,8 @@ impl App {
                 MenuItem::action(REMOVE, t.clock_remove),
             ],
             anchor: at,
-            placement: menu::Placement::Below,
+            style: menu::MenuStyle::Mac,
+            placement: menu::Placement::Pointer,
             look: crate::appearance::current(),
         })
     }

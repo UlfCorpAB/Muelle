@@ -86,4 +86,8 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
-windows = { workspace = true, features = ["Win32_System_Pipes", "Win32_System_ProcessStatus"] }
+windows = { workspace = true, features = [
+    "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
+    "Win32_System_StationsAndDesktops",
+] }

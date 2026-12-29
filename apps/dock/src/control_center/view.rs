@@ -294,17 +294,7 @@ impl View {
         root.Children()?.InsertAtTop(&panel)?;
         let layers = panel.Children()?;
 
-        let shadow = c.CreateDropShadow()?;
-        let mask = c.CreateNineGridBrush()?;
-        mask.SetSource(&gfx.rounded_mask(radius)?)?;
-        mask.SetInsets(radius.ceil() + 1.0)?;
-        shadow.SetMask(&mask)?;
-        shadow.SetBlurRadius(30.0 * scale)?;
-        shadow.SetOffset(Vector3::new(0.0, 12.0 * scale, 0.0))?;
-        shadow.SetColor(color(0, 0, 0, if look.light { 82 } else { 115 }))?;
-        let host = c.CreateSpriteVisual()?;
-        host.SetSize(size)?;
-        host.SetShadow(&shadow)?;
+        let host = crate::scene::shadow(gfx, size, radius, scale, look.light)?;
         layers.InsertAtTop(&host)?;
         let (pane, glass) = Theme::control_center(gfx, look, size, radius, scale)?;
         layers.InsertAtTop(&pane)?;

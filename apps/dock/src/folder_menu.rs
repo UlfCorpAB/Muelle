@@ -202,7 +202,7 @@ fn add_item(menu: HMENU, item: FolderItem) {
 fn room(placement: Placement, anchor: POINT, work: RECT) -> u32 {
     let height = match placement {
         Placement::Above => anchor.y - work.top,
-        Placement::Below => work.bottom - anchor.y,
+        Placement::Below | Placement::Pointer => work.bottom - anchor.y,
         Placement::Left | Placement::Right => work.bottom - work.top,
     };
     u32::try_from(height).unwrap_or(0)

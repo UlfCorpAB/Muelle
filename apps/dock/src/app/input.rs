@@ -203,6 +203,7 @@ impl App {
     /// the pointer went meanwhile. Settle the magnifier on where it is now.
     pub(super) fn after_menu(&mut self) -> Result<()> {
         self.menu_open = false;
+        self.app_tray_after_menu()?;
         let mut point = POINT::default();
         // SAFETY: Read-only queries.
         let pointer = unsafe {
@@ -260,6 +261,7 @@ impl App {
             return Ok(());
         }
         self.hovering = false;
+        self.forget_jump_aim();
         if self.preview.is_none() {
             self.close_preview();
         }
@@ -287,7 +289,7 @@ impl App {
 
     pub(super) fn on_press(&mut self) -> Result<()> {
         self.close_preview();
-        self.close_control_center();
+        self.close_panels();
         // Any press on the dock closes an unfolded group; on the group
         // itself, `on_click` then leaves it closed.
         self.group_was_open = self.group_view.as_ref().map(|view| view.group_id.clone());

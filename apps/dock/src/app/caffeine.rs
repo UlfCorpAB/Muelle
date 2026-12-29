@@ -115,6 +115,7 @@ pub(super) fn menu(gfx: &Gfx, anchor: POINT) -> Outside {
         target: MenuTarget::Caffeine(anchor),
         items: items(caffeine::is_on(), caffeine::time()),
         anchor,
+        style: menu::MenuStyle::Mac,
         placement: menu::Placement::Below,
         look: crate::appearance::menu_bar(),
     })

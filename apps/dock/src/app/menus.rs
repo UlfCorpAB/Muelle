@@ -13,7 +13,7 @@ use windows::Win32::Foundation::{HWND, POINT};
 
 use crate::{
     folder_menu,
-    menu::{self, MenuItem},
+    menu::{self, MenuItem, MenuStyle, Picture, Placement, Sign},
     shell_work::{self, Action as ShellAction},
     strings::{self, text},
 };
@@ -109,7 +109,15 @@ pub(super) fn run_outside(outside: Outside) {
                 app.suspend_companion();
                 Ok(())
             });
-            let chosen = menu::show_below(&gfx, owner, &items, anchor, look);
+            let chosen = menu::show(
+                &gfx,
+                owner,
+                &items,
+                anchor,
+                look,
+                MenuStyle::Mac,
+                Placement::Below,
+            );
             with_app("cerrar selector de teclado", App::after_menu);
             if chosen == Some(SETTINGS) {
                 submit(ShellAction::Open {
@@ -154,6 +162,7 @@ pub(super) fn run_outside(outside: Outside) {
                 &request.items,
                 request.anchor,
                 request.look,
+                request.style,
                 request.placement,
             );
             with_app("menú cerrado", App::after_menu);
@@ -230,7 +239,7 @@ impl App {
         let placement = self
             .stage
             .as_ref()
-            .map_or(menu::Placement::Above, Stage::menu_placement);
+            .map_or(Placement::Above, Stage::menu_placement);
         self.close_preview();
         self.close_group_view();
         self.hovered = None;
@@ -364,15 +373,15 @@ impl App {
                     items.push(MenuItem::Separator);
                 }
                 items.extend([
-                    MenuItem::action(CMD_TOGGLE_HIDING, hiding),
-                    MenuItem::action(CMD_SHOW_DESKTOP, text().show_desktop),
+                    MenuItem::signed(CMD_TOGGLE_HIDING, hiding, Sign::Hiding),
+                    MenuItem::signed(CMD_SHOW_DESKTOP, text().show_desktop, Sign::Desktop),
                     MenuItem::Separator,
-                    MenuItem::action(CMD_TASK_MANAGER, text().task_manager),
-                    MenuItem::action(CMD_TASKBAR_SETTINGS, text().taskbar_settings),
+                    MenuItem::signed(CMD_TASK_MANAGER, text().task_manager, Sign::Tasks),
+                    MenuItem::signed(CMD_TASKBAR_SETTINGS, text().taskbar_settings, Sign::Sliders),
                     MenuItem::Separator,
-                    MenuItem::action(CMD_SETTINGS, text().settings),
+                    MenuItem::signed(CMD_SETTINGS, text().settings, Sign::Gear),
                     MenuItem::Separator,
-                    MenuItem::action(CMD_QUIT_DOCK, text().quit_dock),
+                    MenuItem::signed(CMD_QUIT_DOCK, text().quit_dock, Sign::Power),
                 ]);
                 (MenuTarget::Dock, items, anchor)
             }
@@ -383,6 +392,7 @@ impl App {
             target,
             items,
             anchor,
+            style: MenuStyle::Phone,
             placement: stage_placement,
             look: crate::appearance::current(),
         })))
@@ -413,7 +423,7 @@ impl App {
             Role::App => {
                 // The app's jump list first, as on the taskbar.
                 let groups = if self.config.jump_lists {
-                    jumplist::for_dock_item(id, windows)
+                    self.jump_list(id, windows)
                 } else {
                     Vec::new()
                 };
@@ -437,7 +447,7 @@ impl App {
                                     label: shorten(&label, MENU_TITLE_CHARS).replace('&', "&&"),
                                     checked: false,
                                     enabled: true,
-                                    icon,
+                                    icon: icon.map(Picture::Image),
                                 });
                                 jump.push(target);
                             }
@@ -452,93 +462,133 @@ impl App {
                 for (index, &hwnd) in windows.iter().take(MENU_WINDOWS).enumerate() {
                     let title = tracker::title(hwnd);
                     if !title.is_empty() {
-                        items.push(MenuItem::action(
+                        items.push(MenuItem::signed(
                             CMD_WINDOW + index as u32,
                             shorten(&title, MENU_TITLE_CHARS).replace('&', "&&"),
+                            Sign::Window,
                         ));
                     }
                 }
                 if items.len() > jump_rows {
                     items.push(MenuItem::Separator);
                 }
-                let open = if windows.is_empty() {
-                    t.open
+                items.push(if windows.is_empty() {
+                    MenuItem::signed(CMD_OPEN, t.open, Sign::Open)
                 } else {
-                    t.new_window
-                };
-                items.push(MenuItem::action(CMD_OPEN, open));
+                    MenuItem::signed(CMD_OPEN, t.new_window, Sign::NewWindow)
+                });
                 items.push(MenuItem::Action {
                     command: CMD_TOGGLE_PIN,
                     label: t.keep_in_dock.into(),
                     checked: self.roster.is_pinned(id),
                     enabled: true,
-                    icon: None,
+                    icon: Some(Picture::Sign(Sign::Pin)),
                 });
                 // A recent app can be dismissed while recent apps stay on.
                 if windows.is_empty() && self.roster.recent().iter().any(|recent| recent == id) {
-                    items.push(MenuItem::action(CMD_FORGET_RECENT, t.remove_from_dock));
+                    items.push(MenuItem::signed(
+                        CMD_FORGET_RECENT,
+                        t.remove_from_dock,
+                        Sign::Remove,
+                    ));
                 }
                 if is_file {
-                    items.push(MenuItem::action(CMD_RUN_AS_ADMIN, t.run_as_admin));
-                    items.push(MenuItem::action(CMD_REVEAL, t.show_in_explorer));
+                    items.push(MenuItem::signed(
+                        CMD_RUN_AS_ADMIN,
+                        t.run_as_admin,
+                        Sign::Shield,
+                    ));
+                    items.push(MenuItem::signed(
+                        CMD_REVEAL,
+                        t.show_in_explorer,
+                        Sign::Folder,
+                    ));
                 }
-                items.push(MenuItem::action(CMD_CHANGE_ICON, t.change_icon));
+                items.push(MenuItem::signed(
+                    CMD_CHANGE_ICON,
+                    t.change_icon,
+                    Sign::Picture,
+                ));
                 if self.config.custom_icons.contains_key(id) {
-                    items.push(MenuItem::action(CMD_RESTORE_ICON, t.restore_icon));
+                    items.push(MenuItem::signed(
+                        CMD_RESTORE_ICON,
+                        t.restore_icon,
+                        Sign::Undo,
+                    ));
                 }
                 if !windows.is_empty() {
                     items.push(MenuItem::Separator);
-                    items.push(MenuItem::action(CMD_QUIT_APP, t.quit_app));
+                    items.push(MenuItem::signed(CMD_QUIT_APP, t.quit_app, Sign::Quit));
                     if id != explorer_id() {
                         items.push(MenuItem::Action {
                             command: CMD_END_TASK,
                             label: t.end_task.into(),
                             checked: false,
                             enabled: end_task.is_some(),
-                            icon: None,
+                            icon: Some(Picture::Sign(Sign::Stop)),
                         });
                     }
                 }
             }
             Role::Group => {
-                items.push(MenuItem::action(CMD_OPEN, t.open));
+                items.push(MenuItem::signed(CMD_OPEN, t.open, Sign::Open));
                 items.push(MenuItem::Separator);
-                items.push(MenuItem::action(CMD_UNGROUP, t.ungroup));
+                items.push(MenuItem::signed(CMD_UNGROUP, t.ungroup, Sign::Apart));
             }
-            Role::Start => items.push(MenuItem::action(CMD_OPEN, t.open)),
+            Role::Start => items.push(MenuItem::signed(CMD_OPEN, t.open, Sign::Open)),
             // A right-click there puts the drawer away instead.
             Role::Away => {}
             Role::Window => {
-                items.push(MenuItem::action(CMD_OPEN, t.open));
+                items.push(MenuItem::signed(CMD_OPEN, t.open, Sign::Open));
                 items.push(MenuItem::Separator);
-                items.push(MenuItem::action(CMD_CLOSE_WINDOW, t.close_window));
+                items.push(MenuItem::signed(
+                    CMD_CLOSE_WINDOW,
+                    t.close_window,
+                    Sign::CloseWindow,
+                ));
             }
             Role::Folder => {
-                items.push(MenuItem::action(CMD_OPEN, t.open));
-                items.push(MenuItem::action(CMD_REVEAL, t.show_in_explorer));
+                items.push(MenuItem::signed(CMD_OPEN, t.open, Sign::Open));
+                items.push(MenuItem::signed(
+                    CMD_REVEAL,
+                    t.show_in_explorer,
+                    Sign::Folder,
+                ));
             }
             // The folder is chosen in Settings, so changing it opens them.
             Role::Shortcuts => {
-                items.push(MenuItem::action(CMD_OPEN, t.open));
-                items.push(MenuItem::action(CMD_SETTINGS, t.change_folder));
+                items.push(MenuItem::signed(CMD_OPEN, t.open, Sign::Open));
+                items.push(MenuItem::signed(
+                    CMD_SETTINGS,
+                    t.change_folder,
+                    Sign::Folder,
+                ));
                 items.push(MenuItem::Separator);
-                items.push(MenuItem::action(CMD_REMOVE_FOLDER, t.remove_from_dock));
+                items.push(MenuItem::signed(
+                    CMD_REMOVE_FOLDER,
+                    t.remove_from_dock,
+                    Sign::Remove,
+                ));
             }
             Role::Trash => {
-                items.push(MenuItem::action(CMD_OPEN, t.open));
+                items.push(MenuItem::signed(CMD_OPEN, t.open, Sign::Open));
                 items.push(MenuItem::Separator);
                 items.push(MenuItem::Action {
                     command: CMD_EMPTY_BIN,
                     label: t.empty_bin.into(),
                     checked: false,
                     enabled: self.bin_full,
-                    icon: None,
+                    icon: Some(Picture::Sign(Sign::Bin)),
                 });
             }
         }
         if fixed_item_preference(role).is_some() {
             items.push(MenuItem::Separator);
-            items.push(MenuItem::action(CMD_HIDE_FIXED, t.remove_from_dock));
+            items.push(MenuItem::signed(
+                CMD_HIDE_FIXED,
+                t.remove_from_dock,
+                Sign::Remove,
+            ));
         }
         (items, end_task, jump)
     }
@@ -553,6 +603,10 @@ impl App {
         }
         if matches!(&target, MenuTarget::Clock) {
             return self.clock_command(command);
+        }
+        if let MenuTarget::Tray { icon, at, ways } = target {
+            self.app_tray_command(icon, at, &ways, command);
+            return Ok(None);
         }
         if let MenuTarget::Caffeine(anchor) = target {
             return self.caffeine_command(command, anchor);

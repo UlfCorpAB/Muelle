@@ -69,7 +69,7 @@ impl Panel {
             right: 20_000 + size.0,
             bottom: 100 + size.1,
         };
-        let window = Window::new(&gfx, bounds, view.root())?;
+        let window = Window::new(&gfx, bounds, view.root(), |_| {})?;
         window.show_quietly();
         let mut tile = Tile::default();
         tile.open(Some("Paper Boats 4.flp".into()), None);

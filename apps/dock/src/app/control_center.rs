@@ -112,7 +112,7 @@ struct Open {
     selecting: bool,
 }
 
-pub(crate) fn control_center_event(event: Event) {
+fn control_center_event(event: Event) {
     with_app_then("centro de control", |app| app.control_event(event));
 }
 
@@ -184,6 +184,7 @@ impl App {
         if self.icon_closes(monitor.screen) {
             return Ok(());
         }
+        self.close_app_tray();
         self.close_preview();
         self.close_group_view();
         self.open_control_center(anchor, &monitor)?;
@@ -195,6 +196,7 @@ impl App {
 
     /// The button went down on a menu bar; its click comes when it is let go.
     pub(super) fn note_bar_press(&mut self) {
+        self.note_app_tray_press();
         self.control.at_press = self.control.open.as_ref().map(|open| open.screen);
     }
 
@@ -231,7 +233,7 @@ impl App {
             right: left + px(WIDTH) + 2 * px(SIDE),
             bottom: anchor.y + 1,
         };
-        let window = Window::new(&self.gfx, bounds, view.root())?;
+        let window = Window::new(&self.gfx, bounds, view.root(), control_center_event)?;
         let place = Place::find();
         let link = match Link::open(&place.pipe, || post(NEWS, 0, 0)) {
             Ok(link) => Some(link),
@@ -272,12 +274,27 @@ impl App {
         open.find_map(|window| project_in(&tracker::title(window.hwnd)))
     }
 
-    pub(super) fn control_center_is_open(&self) -> bool {
-        self.control.open.is_some()
+    /// Whether the control center or the app tray is.
+    pub(super) fn panel_is_open(&self) -> bool {
+        self.control.open.is_some() || self.app_tray_is_open()
     }
 
-    /// Whether a window is the panel's.
-    pub(super) fn is_control_center(&self, hwnd: isize) -> bool {
+    /// Whether a window is that of one of them.
+    pub(super) fn is_panel(&self, hwnd: isize) -> bool {
+        self.is_control_center(hwnd) || self.is_app_tray(hwnd)
+    }
+
+    pub(super) fn close_panels(&mut self) {
+        self.close_control_center();
+        self.close_app_tray();
+    }
+
+    pub(super) fn drop_panels(&mut self) {
+        self.drop_control_center();
+        self.drop_app_tray();
+    }
+
+    fn is_control_center(&self, hwnd: isize) -> bool {
         let is = |open: &Open| open.window.hwnd() == HWND(hwnd as *mut _);
         self.control.open.as_ref().is_some_and(is)
             || self
@@ -313,7 +330,7 @@ impl App {
     }
 
     /// At once, with nothing to see: the display it is on may be gone.
-    pub(super) fn drop_control_center(&mut self) {
+    fn drop_control_center(&mut self) {
         (self.control.open, self.control.leaving) = (None, None);
         stop_timer(TIMER);
     }
@@ -424,6 +441,7 @@ impl App {
                 open.pointer = None;
                 open.view.hover(None)?;
             }
+            Event::Context(..) => {}
             Event::Move(x, y, down) => {
                 let at = open.view.on_panel(x, y);
                 open.pointer = Some(at);

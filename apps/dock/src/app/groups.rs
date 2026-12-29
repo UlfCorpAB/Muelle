@@ -218,6 +218,7 @@ impl App {
             },
             items,
             anchor,
+            style: menu::MenuStyle::Phone,
             placement: menu::Placement::Above,
             look: crate::appearance::current(),
         })))

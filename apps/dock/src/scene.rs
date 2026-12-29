@@ -395,23 +395,42 @@ impl Theme {
         ContainerVisual,
         Vec<(CompositionRoundedRectangleGeometry, f32)>,
     )> {
-        let theme = Self::new(look);
-        let tint = match (look.glass, look.light) {
-            (true, true) => rgba(246, 246, 250, 153),
-            (true, false) => rgba(26, 26, 28, 132),
-            (false, _) => theme.panel_tint,
+        let tint = if look.light {
+            rgba(246, 246, 250, 153)
+        } else {
+            rgba(26, 26, 28, 132)
         };
-        let theme = Self {
-            tint,
-            sheen: 0,
-            frost: 255,
-            vibrancy: 180,
-            ..theme
-        };
+        let theme = Self::dense(look, tint);
         let (root, material) = theme.slab(gfx, size, radius, scale.max(1.0))?;
         let mut outlines = material.edges.0;
         outlines.push((material.outline, 0.0));
         Ok((root, outlines))
+    }
+
+    /// The glass of a right-click menu, `tint` being its style's.
+    pub fn menu(
+        gfx: &Gfx,
+        look: Look,
+        tint: Color,
+        size: Vector2,
+        radius: f32,
+        scale: f32,
+    ) -> Result<ContainerVisual> {
+        let theme = Self::dense(look, tint);
+        Ok(theme.slab(gfx, size, radius, scale.max(1.0))?.0)
+    }
+
+    /// Glass of a density of its own, whatever the slider says; solid
+    /// without transparency.
+    fn dense(look: Look, tint: Color) -> Self {
+        let theme = Self::new(look);
+        Self {
+            tint: if look.glass { tint } else { theme.panel_tint },
+            sheen: 0,
+            frost: 255,
+            vibrancy: 180,
+            ..theme
+        }
     }
 
     fn slab(
@@ -432,6 +451,29 @@ impl Theme {
         root.Children()?.InsertAtTop(&material.rim)?;
         Ok((root, material))
     }
+}
+
+/// The shadow of a panel or a menu that is `size` large.
+pub fn shadow(
+    gfx: &Gfx,
+    size: Vector2,
+    radius: f32,
+    scale: f32,
+    light: bool,
+) -> Result<SpriteVisual> {
+    let c = &gfx.compositor;
+    let shadow = c.CreateDropShadow()?;
+    let mask = c.CreateNineGridBrush()?;
+    mask.SetSource(&gfx.rounded_mask(radius)?)?;
+    mask.SetInsets(radius.ceil() + 1.0)?;
+    shadow.SetMask(&mask)?;
+    shadow.SetBlurRadius(30.0 * scale)?;
+    shadow.SetOffset(Vector3::new(0.0, 12.0 * scale, 0.0))?;
+    shadow.SetColor(rgba(0, 0, 0, if light { 82 } else { 115 }))?;
+    let host = c.CreateSpriteVisual()?;
+    host.SetSize(size)?;
+    host.SetShadow(&shadow)?;
+    Ok(host)
 }
 
 /// The rounded lines drawn along the glass's edge, each inset from it: they

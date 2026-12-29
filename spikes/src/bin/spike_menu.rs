@@ -175,6 +175,7 @@ fn main() -> anyhow::Result<()> {
                 glass: muelle_shell::system::transparency_enabled(),
                 transparency: 50,
             },
+            menu::MenuStyle::Phone,
             menu::Placement::Above,
         );
         println!("chosen: {chosen:?}");

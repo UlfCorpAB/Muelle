@@ -11,24 +11,26 @@ use crate::gfx::control_center::PanelSymbol;
 use muelle_core::layout::Rect;
 
 const GAP: f32 = 10.0;
-const HALF: f32 = (TILE.width - GAP) / 2.0;
 /// Above and below what is in a tile, and beside it.
 const PAD: f32 = 9.0;
 const SIDE: f32 = 12.0;
 const LEFT: f32 = TILE.x + SIDE;
 const INNER: f32 = TILE.width - 2.0 * SIDE;
 
-/// The switches and the timer.
-const HALVES: f32 = TILE.y + TILE.height + GAP;
-const HALVES_TALL: f32 = 126.0;
+/// The switches, in a square, and the timer in what is left of the row.
+const ROW: f32 = TILE.y + TILE.height + GAP;
+const SQUARE: f32 = 126.0;
+const TIMER: f32 = TILE.width - SQUARE - GAP;
 const SWITCH: f32 = 46.0;
+/// From one switch to the next. To the tile's four sides it is alike.
+const APART: f32 = 10.0;
 const RING: f32 = 78.0;
 /// The buttons under the ring.
 const SMALL: f32 = 25.0;
 
 /// The line of a slider.
 const TALL: f32 = 28.0;
-const SOUND: f32 = HALVES + HALVES_TALL + GAP;
+const SOUND: f32 = ROW + SQUARE + GAP;
 const SLIDER: f32 = 22.0;
 const SPACE: f32 = 9.0;
 
@@ -97,10 +99,8 @@ fn slider(control: Control, rect: Rect, percent: u8, quiet: bool) -> Part {
 }
 
 fn switches(controls: &Controls) -> Vec<Part> {
-    let mut parts = vec![tile(0, rect(TILE.x, HALVES, HALF, HALVES_TALL))];
-    let (across, down) = (14.0, 10.0);
-    let x = TILE.x + (HALF - 2.0 * SWITCH - across) / 2.0;
-    let y = HALVES + (HALVES_TALL - 2.0 * SWITCH - down) / 2.0;
+    let mut parts = vec![tile(0, rect(TILE.x, ROW, SQUARE, SQUARE))];
+    let side = (SQUARE - 2.0 * SWITCH - APART) / 2.0;
     let all = [
         (Control::Dark, PanelSymbol::Dark, controls.dark),
         (Control::Lyrics, PanelSymbol::Lyrics, controls.lyrics),
@@ -110,8 +110,8 @@ fn switches(controls: &Controls) -> Vec<Part> {
     for (at, (control, sign, lit)) in all.into_iter().enumerate() {
         let (column, row) = ((at % 2) as f32, (at / 2) as f32);
         let place = rect(
-            x + column * (SWITCH + across),
-            y + row * (SWITCH + down),
+            TILE.x + side + column * (SWITCH + APART),
+            ROW + side + row * (SWITCH + APART),
             SWITCH,
             SWITCH,
         );
@@ -126,16 +126,16 @@ fn switches(controls: &Controls) -> Vec<Part> {
 }
 
 fn timer(timer: &Timer, words: &Words<'_>, measure: &impl Measure) -> Vec<Part> {
-    let left = TILE.x + HALF + GAP;
-    let mut parts = vec![tile(1, rect(left, HALVES, HALF, HALVES_TALL))];
-    let ring = rect(left + (HALF - RING) / 2.0, HALVES + PAD, RING, RING);
+    let left = TILE.x + SQUARE + GAP;
+    let mut parts = vec![tile(1, rect(left, ROW, TIMER, SQUARE))];
+    let ring = rect(left + (TIMER - RING) / 2.0, ROW + PAD, RING, RING);
     let row = ring.y + RING + 5.0;
     let ring_part = |part: Option<f32>, faint| {
         let ring_of = Piece::Ring { part, faint };
         on(Control::Ring, ring, ring_of)
     };
     let middle = |text: Label| Piece::Label(text.at(Align::Middle));
-    let line = rect(left + SIDE, row, HALF - 2.0 * SIDE, SMALL);
+    let line = rect(left + SIDE, row, TIMER - 2.0 * SIDE, SMALL);
     let time = |text: &str| {
         let time = Label {
             even: true,
@@ -428,6 +428,22 @@ mod tests {
         assert_eq!(tall, HEIGHT);
         let (_, without) = lay_out(&Controls::default(), &WORDS, &width, 1000.0);
         assert_eq!(without, HEIGHT - 56.0, "no display in HDR");
+    }
+
+    #[test]
+    fn the_switches_should_be_a_square_in_a_square() {
+        let parts = switches(&Controls::default());
+        let tile = parts[0].rect;
+        assert_eq!((tile.width, tile.height), (126.0, 126.0));
+        let (first, last) = (parts[1].rect, parts[4].rect);
+        let sides = [
+            first.x - tile.x,
+            first.y - tile.y,
+            tile.x + tile.width - last.x - last.width,
+            tile.y + tile.height - last.y - last.height,
+        ];
+        assert_eq!(sides, [12.0; 4]);
+        assert_eq!(last.x - first.x, last.y - first.y);
     }
 
     #[test]

@@ -37,6 +37,7 @@ impl App {
             target: MenuTarget::Weather,
             items,
             anchor,
+            style: menu::MenuStyle::Phone,
             placement,
             look: context.look,
         })))

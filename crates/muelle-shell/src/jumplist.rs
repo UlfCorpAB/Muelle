@@ -1027,6 +1027,36 @@ mod tests {
         assert_eq!(expand_variables(r"C:\plain.exe"), r"C:\plain.exe");
     }
 
+    /// What the dock has to know before an app's menu can open, for every app
+    /// with a window. Their names are not printed.
+    #[test]
+    #[ignore = "measures time with the apps open on this PC"]
+    fn native_a_menu_should_not_wait_for_its_jump_list() {
+        use crate::{end_task::PreparedEndTask, tracker::WindowTracker};
+        use std::{collections::BTreeMap, time::Instant};
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        // SAFETY: COM for this test thread.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let windows = WindowTracker::default().list();
+        let mut apps: BTreeMap<&str, Vec<isize>> = BTreeMap::new();
+        for window in &windows {
+            apps.entry(&window.app_id).or_default().push(window.hwnd);
+        }
+        for (at, (id, own)) in apps.iter().enumerate() {
+            for round in ["first", "again"] {
+                let started = Instant::now();
+                let end = PreparedEndTask::capture(id, own, &windows).is_some();
+                let captured = started.elapsed();
+                let started = Instant::now();
+                let rows: usize = (for_dock_item(id, own).iter())
+                    .map(|group| group.entries.len())
+                    .sum();
+                let read = started.elapsed();
+                println!("app {at}, {round}: end task {captured:?} ({end}), {rows} rows {read:?}");
+            }
+        }
+    }
+
     /// Prints the jump lists of the dock's usual apps, to check the
     /// undocumented interfaces against a new Windows build.
     #[test]

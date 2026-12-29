@@ -397,7 +397,7 @@ impl App {
             system_monitor: self.config.menu_bar_system_monitor,
         };
         if !self.config.menu_bar {
-            self.drop_control_center();
+            self.drop_panels();
             self.menubar = None;
             // Without its button there would be no way to turn it off.
             let _ = muelle_shell::caffeine::set(false);
@@ -464,7 +464,7 @@ impl App {
         }
         let front = tracker::foreground_window();
         // The app it opened over is still the one in use.
-        if self.is_control_center(front) {
+        if self.is_panel(front) {
             return Ok(());
         }
         let id = self

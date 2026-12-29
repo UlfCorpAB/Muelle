@@ -69,6 +69,26 @@ fn dock_origin(
     }
 }
 
+/// Which of the icons drawn before the app or item `id` comes from: its own
+/// or, just out of a group, the group's.
+fn came_from(before: &[Entry], id: &str) -> Option<usize> {
+    before
+        .iter()
+        .position(|entry| entry.id.as_deref() == Some(id))
+        .or_else(|| {
+            before
+                .iter()
+                .position(|entry| entry.members.iter().any(|app| app == id))
+        })
+}
+
+/// Whether the group `id` still has exactly `apps` in it.
+fn shows_apps(entries: &[Entry], id: &str, apps: &[String]) -> bool {
+    entries
+        .iter()
+        .any(|entry| entry.id.as_deref() == Some(id) && entry.members == apps)
+}
+
 impl App {
     /// The items of a dock on the display `screen`: apps, recents, Downloads,
     /// and recycle bin, separated into sections as in macOS. On another
@@ -96,15 +116,17 @@ impl App {
         let mut entries: Vec<Entry> = self
             .roster
             .apps_on(main, |id| self.app_is_on(id, screen))
-            .iter()
-            .map(|app| Entry {
-                away: app.away,
-                ..match self.roster.group(&app.id) {
-                    Some(group) => Entry {
-                        members: group.apps.clone(),
-                        ..icon(&app.id, Role::Group, app.running)
-                    },
-                    None => icon(&app.id, Role::App, app.running),
+            .into_iter()
+            .map(|app| {
+                let role = if self.roster.is_group(&app.id) {
+                    Role::Group
+                } else {
+                    Role::App
+                };
+                Entry {
+                    away: app.away,
+                    members: app.members,
+                    ..icon(&app.id, role, app.running)
                 }
             })
             .collect();
@@ -267,10 +289,7 @@ impl App {
         if let Some(view) = &self.group_view
             && (popup_context_changed
                 || !view.matches_context(Theme::new(key.look), key.scale, key.edge)
-                || self
-                    .roster
-                    .group(&view.group_id)
-                    .is_none_or(|group| group.apps.as_slice() != view.apps()))
+                || !shows_apps(&key.entries, &view.group_id, view.apps()))
         {
             self.close_group_view();
         }
@@ -518,12 +537,7 @@ impl App {
                     {
                         return 0.0;
                     }
-                    let Some(index) = previous
-                        .key
-                        .entries
-                        .iter()
-                        .position(|entry| entry.id.as_deref() == Some(id))
-                    else {
+                    let Some(index) = came_from(&previous.key.entries, id) else {
                         return 0.0;
                     };
                     // Start from the currently drawn icon, including any earlier
@@ -809,6 +823,41 @@ impl App {
 #[cfg(test)]
 mod placement_tests {
     use super::*;
+
+    fn icon(id: &str, members: &[&str]) -> Entry {
+        Entry {
+            kind: ItemKind::Icon,
+            id: Some(id.into()),
+            role: if members.is_empty() {
+                Role::App
+            } else {
+                Role::Group
+            },
+            running: false,
+            away: false,
+            members: members.iter().map(|&app| app.into()).collect(),
+        }
+    }
+
+    #[test]
+    fn an_app_that_opens_should_come_from_its_group() {
+        let before = [icon("web", &[]), icon("group", &["chat", "mail"])];
+        assert_eq!(came_from(&before, "web"), Some(0));
+        assert_eq!(came_from(&before, "chat"), Some(1));
+        assert_eq!(came_from(&before, "game"), None);
+        // Already out, with another of the same name in the group's icon.
+        let before = [icon("group", &["chat"]), icon("chat", &[])];
+        assert_eq!(came_from(&before, "chat"), Some(1));
+    }
+
+    #[test]
+    fn an_unfolded_group_should_be_stale_once_its_apps_change() {
+        let entries = [icon("web", &[]), icon("group", &["chat", "mail"])];
+        let apps = |apps: &[&str]| -> Vec<String> { apps.iter().map(|&app| app.into()).collect() };
+        assert!(shows_apps(&entries, "group", &apps(&["chat", "mail"])));
+        assert!(!shows_apps(&entries, "group", &apps(&["chat"])));
+        assert!(!shows_apps(&entries, "gone", &apps(&["chat", "mail"])));
+    }
 
     #[test]
     fn the_docks_window_should_lie_along_the_whole_edge_of_its_screen() {

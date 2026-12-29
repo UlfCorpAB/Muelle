@@ -589,6 +589,17 @@ cd apps\settings; pnpm test; pnpm build
     - No test clicks the owner's real tray apps: `native_tray_should_work...` and `app_menu/tests.rs` have a stand-in
       on a desktop that is not shown. `MUELLE_TRAY_REAL=1` only pictures the real icons (`MUELLE_TRAY_FRAMES`).
 
+33. **Open apps come out of their group** (2026-12-29): an app of a group stands in the dock with the other open
+    apps while it is open, gliding out of the group's icon (`came_from`, `app/rendering.rs`), and is back in the
+    group once closed. All of the rule is in `crates/muelle-core/src/roster.rs` (`Roster::extra`, `apps_on`); the
+    saved groups never change by it. `DockApp::members` is what the group's icon has in it now, `Roster::group`
+    what belongs to it.
+    - A group with every app out is not shown until one closes. Open only on another display, an app stays in its
+      group on the main dock, with the hollow dot.
+    - Put in a group by hand while open (a new group of two open apps too), an app stays in it until it next opens.
+    - Dragged among the open apps it still belongs to its group; among the pins it gets a place of its own and
+      leaves the group for good (`has_own_pin`, not `is_pinned`, tells the two apart).
+
 ## Open items
 
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never

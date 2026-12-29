@@ -1,6 +1,7 @@
 //! Which apps appear in the dock and in what order:
 //! 1. pinned apps, some of them gathered in groups;
-//! 2. unpinned open apps, initially in opening order;
+//! 2. the other open apps, initially in opening order: unpinned ones, and
+//!    those of a group, which are out of it while they are open;
 //! 3. recently closed unpinned apps, as in macOS.
 
 pub const MAX_RECENT: usize = 3;
@@ -20,6 +21,9 @@ pub struct DockApp {
     /// Open, but with no window on the dock's display (see
     /// [`Roster::apps_on`]).
     pub away: bool,
+    /// The apps in a group's icon, in order: its own but for those out in
+    /// the dock. Empty for an app.
+    pub members: Vec<String>,
 }
 
 /// Pinned apps gathered in one dock icon. The group's id stands in the
@@ -34,6 +38,7 @@ pub struct Group {
 pub struct Roster {
     pinned: Vec<String>,
     groups: Vec<Group>,
+    /// The open apps shown after the pinned ones.
     extra: Vec<String>,
     running: Vec<String>,
     recent: Vec<String>,
@@ -114,8 +119,11 @@ impl Roster {
             .collect();
         self.extra.retain(|id| now.contains(id));
         for id in &now {
-            // Apps in a group are pinned: they stay in their group.
-            if !self.is_pinned(id) && !self.extra.contains(id) {
+            // An app comes out of its group when it opens, and is back in it
+            // once closed. One the user put in a group while it was open
+            // stays there until it next opens.
+            let put_in = self.is_running(id) && self.group_of(id).is_some();
+            if !self.has_own_pin(id) && !put_in && !self.extra.contains(id) {
                 self.extra.push(id.clone());
             }
         }
@@ -137,7 +145,14 @@ impl Roster {
     /// `true` for a pinned app, on its own or in a group, and for a group.
     #[must_use]
     pub fn is_pinned(&self, id: &str) -> bool {
-        self.pinned.iter().any(|pinned| pinned == id) || self.group_of(id).is_some()
+        self.has_own_pin(id) || self.group_of(id).is_some()
+    }
+
+    /// `true` for an app or a group with a place of its own among the pinned
+    /// ones. An app of a group has none, in it or out of it.
+    #[must_use]
+    pub fn has_own_pin(&self, id: &str) -> bool {
+        self.pinned.iter().any(|pinned| pinned == id)
     }
 
     /// Refine a generic pin into its known default browser profile, preserving
@@ -213,7 +228,8 @@ impl Roster {
         self.tidy_groups();
     }
 
-    /// Moves an unpinned open app before another unpinned app, or to the end.
+    /// Moves one of the open apps after the pinned ones before another of
+    /// them, or to the end.
     /// Returns whether the displayed order changed.
     pub fn move_running_before(&mut self, id: &str, before: Option<&str>) -> bool {
         let Some(from) = self.extra.iter().position(|app| app == id) else {
@@ -257,22 +273,25 @@ impl Roster {
         self.pinned.retain(|pinned| pinned != id);
         self.leave_group(id);
         self.tidy_groups();
-        if self.is_running(id) {
+        if self.is_running(id) && !self.extra.iter().any(|extra| extra == id) {
             self.extra.insert(0, id.to_owned());
         }
     }
 
     /// Puts `app` in a group with `target`, a pinned app or group in the
     /// dock: into `target` if it is a group, or else into a new group that
-    /// takes `target`'s place, `target` first. Returns the group, or `None`
-    /// (and changes nothing) if they cannot be grouped.
+    /// takes `target`'s place, `target` first. An app out of `target` goes
+    /// back to its place in it. Returns the group, or `None` (and changes
+    /// nothing) if they cannot be grouped.
     pub fn group_with(&mut self, app: &str, target: &str) -> Option<String> {
-        if app == target || self.is_group(app) || !self.pinned.iter().any(|pinned| pinned == target)
-        {
+        if app == target || self.is_group(app) || !self.has_own_pin(target) {
             return None;
         }
-        self.pinned.retain(|pinned| pinned != app);
         self.extra.retain(|extra| extra != app);
+        if self.group_of(app).is_some_and(|group| group.id == target) {
+            return Some(target.to_owned());
+        }
+        self.pinned.retain(|pinned| pinned != app);
         self.recent.retain(|recent| recent != app);
         self.leave_group(app);
         let id = if self.is_group(target) {
@@ -327,6 +346,7 @@ impl Roster {
             }
             None => self.pinned.extend(group.apps),
         }
+        self.settle_pinned();
     }
 
     /// Top-level pinned items in display order: apps and groups.
@@ -364,58 +384,66 @@ impl Roster {
     }
 
     /// Pinned items and open apps in display order, with pinned items first.
-    /// A group is running when any of its apps is.
     #[must_use]
     pub fn apps(&self) -> Vec<DockApp> {
-        self.pinned
-            .iter()
-            .chain(&self.extra)
-            .map(|id| DockApp {
-                id: id.clone(),
-                running: match self.group(id) {
-                    Some(group) => group.apps.iter().any(|app| self.is_running(app)),
-                    None => self.is_running(id),
-                },
-                away: false,
-            })
-            .collect()
+        self.apps_on(true, |_| true)
     }
 
     /// The apps of a dock on one of several displays, in display order. `here`
     /// tells whether an app has a window on it.
     ///
     /// The `main` display's dock keeps every pin, and the open apps with a
-    /// window on it; a pin open only elsewhere is `away`. On any other
-    /// display there are just the apps with a window there, those of a group
-    /// on their own.
+    /// window on it; a pin open only elsewhere is `away`. An app of a group
+    /// is out of it, with the open apps, while it is open here; a group with
+    /// every app out is not shown. On any other display there are just the
+    /// apps with a window there, those of a group on their own.
     #[must_use]
     pub fn apps_on(&self, main: bool, here: impl Fn(&str) -> bool) -> Vec<DockApp> {
+        let out = self.extra.iter().filter(|id| here(id));
         if !main {
-            return self
-                .pinned_apps()
-                .into_iter()
-                .chain(self.extra.iter().cloned())
-                .filter(|id| self.is_running(id) && here(id))
-                .map(|id| DockApp {
-                    id,
-                    running: true,
-                    away: false,
-                })
+            let pinned = self.pinned_apps();
+            return pinned
+                .iter()
+                .filter(|id| !self.extra.contains(id) && self.is_running(id) && here(id))
+                .chain(out)
+                .map(|id| self.shown(id, Vec::new(), &here))
                 .collect();
         }
-        self.apps()
-            .into_iter()
-            .filter_map(|app| {
-                let is_here = match self.group(&app.id) {
-                    Some(group) => group.apps.iter().any(|member| here(member)),
-                    None => here(&app.id),
+        self.pinned
+            .iter()
+            .filter_map(|id| {
+                let Some(group) = self.group(id) else {
+                    return Some(self.shown(id, Vec::new(), &here));
                 };
-                (is_here || self.pinned.contains(&app.id)).then_some(DockApp {
-                    away: app.running && !is_here,
-                    ..app
-                })
+                let inside: Vec<String> = group
+                    .apps
+                    .iter()
+                    .filter(|app| !(self.extra.contains(app) && here(app)))
+                    .cloned()
+                    .collect();
+                (!inside.is_empty()).then(|| self.shown(id, inside, &here))
             })
+            .chain(out.map(|id| self.shown(id, Vec::new(), &here)))
             .collect()
+    }
+
+    /// The dock's icon of the app `id`, or of a group with `members` in it:
+    /// a group is running when any of those is, and here when one of them is.
+    fn shown(&self, id: &str, members: Vec<String>, here: impl Fn(&str) -> bool) -> DockApp {
+        let mut open = members
+            .iter()
+            .map(String::as_str)
+            .chain(members.is_empty().then_some(id))
+            .filter(|app| self.is_running(app))
+            .peekable();
+        let running = open.peek().is_some();
+        let away = running && !open.any(here);
+        DockApp {
+            id: id.to_owned(),
+            running,
+            away,
+            members,
+        }
     }
 
     /// Removes `app` from any group, leaving the group where it is (see
@@ -451,6 +479,13 @@ impl Roster {
                 (None, None) => {}
             }
         }
+        self.settle_pinned();
+    }
+
+    /// An open app that got a pin of its own is shown there only.
+    fn settle_pinned(&mut self) {
+        let pinned = &self.pinned;
+        self.extra.retain(|id| !pinned.contains(id));
     }
 
     fn new_group_id(&self) -> String {
@@ -508,16 +543,31 @@ mod tests {
                 ("game".into(), true, false),
             ]
         );
-        // One window of a group's app is enough for the group to be here.
+        // An app of a group is out of it on the display it is open on.
         let here = |id: &str| id == "chat" || id == "web";
         assert_eq!(
             shown(roster.apps_on(true, here)),
             [
                 ("files".into(), false, false),
-                ("muelle:group:1".into(), true, false),
+                ("muelle:group:1".into(), false, false),
                 ("web".into(), true, false),
+                ("chat".into(), true, false),
             ]
         );
+    }
+
+    #[test]
+    fn a_grouped_app_open_only_elsewhere_should_stay_in_its_group() {
+        let roster = two_displays();
+        // An app that is not open has no window anywhere: it says nothing
+        // about where the group's open ones are.
+        let main = roster.apps_on(true, |id| id != "chat");
+        let group = main.iter().find(|app| app.id == "muelle:group:1");
+        assert_eq!(
+            group.map(|app| (app.members.clone(), app.running, app.away)),
+            Some((vec!["chat".into(), "mail".into()], true, true))
+        );
+        assert!(!main.iter().any(|app| app.id == "chat"));
     }
 
     #[test]
@@ -527,8 +577,8 @@ mod tests {
         assert_eq!(
             shown(roster.apps_on(false, here)),
             [
-                ("chat".into(), true, false),
                 ("web".into(), true, false),
+                ("chat".into(), true, false),
                 ("notes".into(), true, false),
             ]
         );
@@ -828,15 +878,122 @@ mod tests {
         assert_eq!(roster, before);
     }
 
+    /// What the group's icon has in it.
+    fn inside(roster: &Roster, group: &str) -> Vec<String> {
+        roster
+            .apps()
+            .into_iter()
+            .find(|app| app.id == group)
+            .map(|app| app.members)
+            .unwrap_or_default()
+    }
+
     #[test]
-    fn grouped_apps_should_stay_in_their_group_while_running() {
+    fn a_grouped_app_should_be_out_of_its_group_while_open() {
+        let (mut roster, group) = grouped();
+        roster.sync(["editor"]);
+        assert!(roster.sync(["editor", "c"]));
+        assert_eq!(ids(&roster), [group.as_str(), "b", "editor", "c"]);
+        assert_eq!(inside(&roster, &group), ["a"]);
+        assert!(!roster.apps()[0].running, "nothing open is left in it");
+        // What is saved does not change: it still belongs there.
+        assert_eq!(members(&roster, &group), ["a", "c"]);
+        assert!(roster.is_pinned("c") && !roster.has_own_pin("c"));
+
+        assert!(roster.sync(["editor"]));
+        assert_eq!(ids(&roster), [group.as_str(), "b", "editor"]);
+        assert_eq!(inside(&roster, &group), ["a", "c"]);
+        assert!(roster.recent().is_empty());
+    }
+
+    #[test]
+    fn a_group_with_every_app_open_should_leave_until_one_closes() {
+        let (mut roster, group) = grouped();
+        roster.sync(["c", "a"]);
+        assert_eq!(ids(&roster), ["b", "c", "a"]);
+        assert_eq!(roster.pinned(), [group.as_str(), "b"]);
+        roster.sync(["c"]);
+        assert_eq!(ids(&roster), [group.as_str(), "b", "c"]);
+        assert_eq!(inside(&roster, &group), ["a"]);
+    }
+
+    #[test]
+    fn an_app_put_in_a_group_while_open_should_stay_until_it_next_opens() {
+        let (mut roster, group) = grouped();
+        roster.sync(["editor", "c"]);
+        // `editor` is dropped on the group, and `c` back on it.
+        assert_eq!(roster.group_with("editor", &group), Some(group.clone()));
+        assert_eq!(roster.group_with("c", &group), Some(group.clone()));
+        roster.sync(["editor", "c"]);
+        assert_eq!(ids(&roster), [group.as_str(), "b"]);
+        assert_eq!(inside(&roster, &group), ["a", "c", "editor"]);
+        assert!(roster.apps()[0].running);
+        // Another display's dock has no groups: it shows them all the same.
+        let other: Vec<String> = roster
+            .apps_on(false, |_| true)
+            .into_iter()
+            .map(|app| app.id)
+            .collect();
+        assert_eq!(other, ["c", "editor"]);
+
+        roster.sync(["c"]);
+        roster.sync(["c", "editor"]);
+        assert_eq!(ids(&roster), [group.as_str(), "b", "editor"]);
+        assert_eq!(inside(&roster, &group), ["a", "c"]);
+    }
+
+    #[test]
+    fn a_group_made_of_open_apps_should_have_them_in_it() {
+        let mut roster = roster();
+        roster.sync(["browser", "editor"]);
+        let group = roster.group_with("editor", "browser").unwrap_or_default();
+        roster.sync(["browser", "editor"]);
+        assert_eq!(ids(&roster), ["explorer", group.as_str()]);
+        assert_eq!(inside(&roster, &group), ["browser", "editor"]);
+    }
+
+    #[test]
+    fn an_app_out_of_its_group_should_move_among_the_open_ones_and_stay_its() {
+        let (mut roster, group) = grouped();
+        roster.sync(["editor", "c"]);
+        assert!(roster.move_running_before("c", Some("editor")));
+        assert_eq!(ids(&roster), [group.as_str(), "b", "c", "editor"]);
+        assert_eq!(members(&roster, &group), ["a", "c"]);
+        // Among the pins it gets a place of its own, and leaves the group.
+        roster.pin_before("c", Some("b"));
+        assert_eq!(ids(&roster), ["a", "c", "b", "editor"]);
+    }
+
+    #[test]
+    fn an_app_that_gets_a_pin_of_its_own_should_not_be_there_twice() {
+        // Its group is taken apart.
         let (mut roster, group) = grouped();
         roster.sync(["c"]);
-        assert_eq!(ids(&roster), [group.as_str(), "b"]);
-        assert!(roster.apps()[0].running);
-        roster.sync([]);
-        assert!(roster.recent().is_empty());
-        assert!(!roster.apps()[0].running);
+        roster.dissolve(&group);
+        roster.sync(["c"]);
+        assert_eq!(ids(&roster), ["a", "c", "b"]);
+        // It is the last one left in its group.
+        let (mut roster, _) = grouped();
+        roster.sync(["c"]);
+        roster.unpin("a");
+        roster.sync(["c"]);
+        assert_eq!(ids(&roster), ["c", "b"]);
+        // It is dragged out of the unfolded group, open on another display.
+        let (mut roster, group) = grouped();
+        roster.group_with("b", &group);
+        roster.sync(["c"]);
+        assert!(roster.ungroup("c"));
+        roster.sync(["c"]);
+        assert_eq!(ids(&roster), [group.as_str(), "c"]);
+        // It is unpinned while out, or its whole group is.
+        let (mut roster, group) = grouped();
+        roster.sync(["editor", "c"]);
+        roster.unpin("c");
+        assert_eq!(ids(&roster), ["a", "b", "editor", "c"]);
+        let (mut other, _) = grouped();
+        other.sync(["editor", "c"]);
+        other.unpin(&group);
+        assert_eq!(ids(&other), ["b", "editor", "c"]);
     }
 
     #[test]

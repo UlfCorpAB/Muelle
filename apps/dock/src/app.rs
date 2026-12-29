@@ -418,8 +418,9 @@ struct Entry {
     running: bool,
     /// Running, but only on another display.
     away: bool,
-    /// A group's apps, in order; empty for anything else. Part of the
-    /// scene's key: the group's tile shows them.
+    /// The apps in a group, in order, without those out in the dock while
+    /// open; empty for anything else. Part of the scene's key: the group's
+    /// tile shows them.
     members: Vec<String>,
 }
 

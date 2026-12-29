@@ -68,7 +68,9 @@ impl App {
             ghost.move_to(point);
         }
         let id = drag.id.clone();
-        let pinned = self.roster.is_pinned(&id);
+        // An app out of its group while it is open moves as the other open
+        // ones do: only a place among the pins takes it out for good.
+        let pinned = self.roster.has_own_pin(&id);
         let group = self.roster.is_group(&id);
         // How far the pointer is from the dock, away from the screen edge.
         let (_, across) = stage.to_dock(point);
@@ -100,7 +102,7 @@ impl App {
                 .find(|(entry, rect)| {
                     matches!(entry.role, Role::App | Role::Group)
                         && entry.id.as_ref().is_some_and(|other| {
-                            *other != id && *other != explorer && self.roster.is_pinned(other)
+                            *other != id && *other != explorer && self.roster.has_own_pin(other)
                         })
                         && group_drop_contains(rect, self.cursor, across)
                 })
@@ -122,7 +124,7 @@ impl App {
                 continue;
             }
             let ahead = rect.x + rect.width / 2.0 > self.cursor;
-            if self.roster.is_pinned(other) {
+            if self.roster.has_own_pin(other) {
                 if other != id {
                     pinned_end = rect.x + rect.width;
                     if other != explorer && ahead && before.is_none() {
@@ -258,7 +260,7 @@ impl App {
             .find(|(entry, rect)| {
                 matches!(entry.role, Role::App | Role::Group)
                     && entry.id.as_ref().is_some_and(|other| {
-                        *other != explorer && *other != id && self.roster.is_pinned(other)
+                        *other != explorer && *other != id && self.roster.has_own_pin(other)
                     })
                     && rect.x + rect.width / 2.0 > self.cursor
             })

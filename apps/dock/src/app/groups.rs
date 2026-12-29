@@ -67,12 +67,13 @@ impl App {
         self.render()
     }
 
-    /// The apps of the group `id`, drawn `side` pixels wide.
-    pub(super) fn group_items(&mut self, id: &str, side: u32) -> Vec<GroupItem> {
+    /// The apps in the icon of the group `id`, drawn `side` pixels wide.
+    fn group_items(&mut self, id: &str, side: u32) -> Vec<GroupItem> {
         let apps = self
-            .roster
-            .group(id)
-            .map(|group| group.apps.clone())
+            .entries
+            .iter()
+            .find(|entry| entry.id.as_deref() == Some(id))
+            .map(|entry| entry.members.clone())
             .unwrap_or_default();
         let screen = self.stage.as_ref().map(|stage| stage.key.screen);
         let mut items = Vec::with_capacity(apps.len());

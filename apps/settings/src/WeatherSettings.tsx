@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Config, type LocatedWeather, type WeatherCity, type WeatherLocationMode, locateWeather, searchWeatherCities, cancelWeatherLocation, openWeatherLocationSettings } from "./config";
-import { Card, Row, SubRow, Toggle, Select } from "./controls";
+import { Row, SubRow, Toggle, Select } from "./controls";
 import type { Texts } from "./i18n";
 
 /** Location consent belongs to this foreground process. Enabled weather obtains
@@ -149,7 +149,7 @@ export function WeatherSettings({ config, texts: t, onChange }: {
   const autoCity = config.weatherAutoCity && config.weatherAutoCity.latitudeE2 === config.weatherLocation?.latitudeE2
     && config.weatherAutoCity.longitudeE2 === config.weatherLocation?.longitudeE2 ? config.weatherAutoCity.label : "";
 
-  return <Card title={t.weatherTitle}>
+  return <>
     <Row label={t.weatherShow} hint={t.weatherHint}>
       <Toggle label={t.weatherShow} checked={!!config.weather} onChange={toggle} />
     </Row>
@@ -190,6 +190,5 @@ export function WeatherSettings({ config, texts: t, onChange }: {
         </li>)}
       </ul> : null}
     </SubRow>
-
-  </Card>;
+  </>;
 }

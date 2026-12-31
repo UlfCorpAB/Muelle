@@ -5,61 +5,39 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type AppearanceMode,
   type AudioOutput,
-  type ClockSize,
   type Config,
-  type DockPosition,
-  type DockDensity,
-  type DockAutoHideSpeed,
-  type DockHidingMode,
-  type GenieSpeed,
-  type Glass,
-  type MascotCharacter,
-  type IslandMaterial,
-  type IslandStyle,
-  type LockClockFont,
-  type LockClockPlacement,
-  type LockClockStyle,
   type SpotifyStatus,
   type UpdateInfo,
   type WindowsPreferences,
-  ICON_SIZE,
-  DOCK_EDGE_GAP,
-  SLIDESHOW_MINUTES,
-  TRANSPARENCY,
-  CORNER_RADIUS,
-  glassOf,
-  MAX_MAGNIFIED_SIZE,
   checkUpdate,
   connectSpotify,
-  disconnectSpotify,
   defaultConfig,
+  disconnectSpotify,
   getAutostart,
-  openAnimationSettings,
-  loadWindowsPreferences,
   installUpdate,
   loadAudioOutputs,
-  loadSpotifyStatus,
   loadConfig,
+  loadSpotifyStatus,
   loadWallpaperPreview,
-  takeSettingsTarget,
+  loadWindowsPreferences,
   openReleaseNotes,
   openRepository,
   pickClockTarget,
   pickFolder,
   saveConfig,
   setAutostart,
+  takeSettingsTarget,
 } from "./config";
-import { Card, FeatureTile, FeatureTiles, Row, Segmented, Select, Slider, SubRow, Toggle, VisualChoices } from "./controls";
-import {
-  AccessoriesTilePreview, DisplaysTilePreview, DockDensityPreview, DockItemPreview, DockPreview, HidingPreview,
-  IslandPreview, LockClockPreview, LockClockStylePreview, MascotPreview, MonitorTilePreview, MusicTilePreview, NotificationsTilePreview, SettingIcon,
-  SpeedPreview, ThemePreview, UsageTilePreview,
-} from "./visuals";
-import { type SectionId, SectionIcon } from "./icons";
-import { UpdateBanner } from "./UpdateBanner";
-import { WallpaperGallery } from "./WallpaperGallery";
-import { WeatherSettings } from "./WeatherSettings";
+import { Card } from "./controls";
+import { Desktop } from "./Desktop";
 import { type Texts, texts as t } from "./i18n";
+import { PAGES } from "./pages";
+import type { Page } from "./pages/page";
+import { find, matches } from "./search";
+import { type PartId, type TopicId, TOPIC_IDS, TOPICS, placeOf, topicOf } from "./topics";
+import { UpdateBanner } from "./UpdateBanner";
+import { TopicIcon } from "./icons";
+import { WeatherSettings } from "./WeatherSettings";
 
 type UpdateState =
   | { kind: "off" }
@@ -88,6 +66,8 @@ interface ProgressEvent {
 const SAVE_DELAY_MS = 60;
 /** How long the reset button stays armed after the first click. */
 const RESET_CONFIRM_MS = 4000;
+/** What search finds the weather's settings by. */
+const WEATHER_WORDS = [t.weatherTitle, t.weatherShow, t.weatherHint, t.weatherLocation, t.weatherCity, t.weatherUpdateLocation].join(" ");
 
 export function App() {
   const [config, setConfig] = useState<Config | null>(null);
@@ -99,8 +79,10 @@ export function App() {
   const [spotify, setSpotify] = useState<SpotifyStatus | "waiting" | "failed" | null>(null);
   // Keep the animation notice from flashing while the initial system read is pending.
   const animations = windowsPreferences?.animations ?? true;
-  const [section, setSection] = useState<SectionId>("dock");
-  const [weatherTarget, setWeatherTarget] = useState(0);
+  const [part, setPart] = useState<PartId>("dock");
+  /** The tab each topic was left on. */
+  const [tabs, setTabs] = useState<Partial<Record<TopicId, PartId>>>({});
+  const [query, setQuery] = useState("");
   const [failed, setFailed] = useState(false);
   const [version, setVersion] = useState("");
   const [updateState, setUpdateState] = useState<UpdateState>({ kind: "checking" });
@@ -115,6 +97,14 @@ export function App() {
   const writes = useRef(Promise.resolve(true));
   const timer = useRef<number | undefined>(undefined);
   const resetTimer = useRef<number | undefined>(undefined);
+  const body = useRef<HTMLDivElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+
+  const go = useCallback((next: PartId) => {
+    setPart(next);
+    setTabs((current) => ({ ...current, [topicOf(next)]: next }));
+    setQuery("");
+  }, []);
 
   const flushSettings = useCallback(() => {
     window.clearTimeout(timer.current);
@@ -183,7 +173,15 @@ export function App() {
     const onFocus = () => { refreshWallpaper(); readTarget(); void refreshOnFocus().catch(() => { }); };
     readWindowsPreferences();
     refreshWallpaper();
+    // Instead of the browser's own search in the page.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        searchField.current?.select();
+      }
+    };
     window.addEventListener("focus", onFocus);
+    window.addEventListener("keydown", onKeyDown);
     Promise.all([loadConfig(), getAutostart()])
       .then(([loaded, starts]) => {
         if (!alive) return;
@@ -208,10 +206,7 @@ export function App() {
     });
     const readTarget = () => {
       void takeSettingsTarget().then((target) => {
-        if (alive && target === "weather") {
-          setSection("dock");
-          setWeatherTarget((current) => current + 1);
-        }
+        if (alive && target === "weather") go("weather");
       }).catch(() => { });
     };
     // Subscribe before consuming the initial target; the native one-shot state
@@ -244,23 +239,17 @@ export function App() {
     return () => {
       alive = false;
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("keydown", onKeyDown);
       window.clearTimeout(timer.current);
       window.clearTimeout(resetTimer.current);
       progress.then((unlisten) => unlisten()).catch(() => { });
       navigation.then((unlisten) => unlisten()).catch(() => { });
       close.then((unlisten) => unlisten()).catch(() => { });
     };
-  }, [flushSettings]);
+  }, [flushSettings, go]);
 
-  useEffect(() => {
-    if (config && section === "dock" && weatherTarget) {
-      const target = document.getElementById("weather-settings");
-      if (target) {
-        target.scrollIntoView({ block: "start" });
-        setWeatherTarget(0);
-      }
-    }
-  }, [!!config, section, weatherTarget]);
+  const searching = query.trim() !== "";
+  useEffect(() => { body.current?.scrollTo(0, 0); }, [part, searching]);
 
   // Shows the change at once and saves the latest value shortly after, so a
   // slider drag does not write the file on every pixel.
@@ -329,7 +318,6 @@ export function App() {
   }, [appearanceMode]);
 
   if (!config) return <div className="window" />;
-  const durationFormat = new Intl.NumberFormat("en");
   const chooseFolder = () => {
     pickFolder(config.shortcutsFolder)
       .then((folder) => folder && update({ shortcutsFolder: folder }))
@@ -347,47 +335,43 @@ export function App() {
       .then((target) => target && update({ menuBarClockTarget: target }))
       .catch(() => setFailed(true));
   };
-  const ownMenuBarTheme = config.menuBarAppearance != null;
-  const displays = windowsPreferences?.displays ?? [];
-  const selectedDisplay = displays.find((display) => display.id.toLowerCase() === config.dockMonitor?.toLowerCase());
-  const monitorChoices = [
-    { value: "", label: t.dockMonitorAutomatic },
-    ...displays.map((display, index) => ({
-      value: display.id,
-      label: `${index + 1} · ${display.name} · ${display.width} × ${display.height}${display.primary ? ` · ${t.dockMonitorPrimary}` : ""}`,
-    })),
-  ];
-  if (config.dockMonitor && !selectedDisplay) {
-    monitorChoices.push({ value: config.dockMonitor, label: t.dockMonitorDisconnected });
-  }
-  const glass = glassOf(config.appearance);
-  const transparency = config.transparency ?? TRANSPARENCY.usual;
-  const corner = config.dockCornerRadius ?? CORNER_RADIUS.usual;
-  const lockClock = config.lockClock ?? true;
-  const lockClockSize = config.lockClockSize ?? "medium";
-  const lockClockStyle = config.lockClockStyle ?? "glass";
-  const glassNumerals = {
-    font: config.lockClockFont ?? "stencil",
-    weight: config.lockClockWeight ?? 75,
-    translucency: config.lockClockTranslucency ?? 60,
-  };
-  const exampleDate = new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric" })
-    .format(new Date(2026, 3, 23)).replaceAll(",", "");
-  const glassChoices = GLASSES.map((choice) => ({
-    value: choice,
-    label: glassName(t, choice),
-    preview: <ThemePreview glass={choice} mode={appearanceMode} transparency={transparency} corner={corner} wallpaper={wallpaper} />,
-  }));
-  const modeChoices = MODES.map((mode) => ({
-    value: mode,
-    label: modeName(t, mode),
-    preview: <ThemePreview glass={glass} mode={mode} transparency={transparency} corner={corner} wallpaper={wallpaper} />,
-  }));
   const appWindow = getCurrentWindow();
   const waiting = pendingUpdate(updateState);
   // An update the user asked for keeps its banner even after "Later".
   const showBanner =
     waiting !== null && (!bannerDismissed || updateState.kind !== "available");
+
+  const topic = topicOf(part);
+  const open = (id: TopicId) => go(tabs[id] ?? id);
+  const page: Page = {
+    config, update, wallpaper, animations, autostart, spotify, confirmingReset, projectError,
+    displays: windowsPreferences?.displays ?? [],
+    outputs: audioOutputs,
+    onWallpaper: (image) => {
+      wallpaperRevision.current += 1;
+      setWallpaper(image);
+    },
+    onConnectSpotify: connectSpotifyAccount,
+    onDisconnectSpotify: disconnectSpotifyAccount,
+    onChooseFolder: chooseFolder,
+    onChooseClockTarget: chooseClockTarget,
+    onAutostart: changeAutostart,
+    version: {
+      hint: updateHint(t, updateState, version),
+      action: waiting && updateState.kind !== "installing" ? (
+        <button type="button" className="push push-primary" onClick={() => install(waiting)}>{t.updatesInstall}</button>
+      ) : (
+        <button type="button" className="push" disabled={updateState.kind === "checking" || updateState.kind === "installing"}
+          onClick={recheck}>
+          {t.updatesCheck}
+        </button>
+      ),
+    },
+    onReset: reset,
+    onProject: showProject,
+  };
+  const found = searching ? find(query, (id) => PAGES[id](page)) : null;
+  const showWeather = found ? matches(query, WEATHER_WORDS) : part === "weather";
 
   return (
     <div className="window">
@@ -437,34 +421,42 @@ export function App() {
             </svg>
           </button>
         </div>
-        <nav>
-          {SECTIONS.map((id) => (
-            <NavItem
+        <Desktop config={config} wallpaper={wallpaper} topic={searching ? null : topic} onPick={open} />
+        <nav className="topics" aria-label={t.topics}>
+          {TOPIC_IDS.map((id) => (
+            <button
+              type="button"
               key={id}
-              section={id}
-              active={section === id}
-              onSelect={() => setSection(id)}
-              badge={id === "system" && waiting ? t.updateBadge : undefined}
+              className="topic"
+              aria-current={!searching && id === topic ? "page" : undefined}
+              onClick={() => open(id)}
             >
-              {sectionTitle(t, id)}
-            </NavItem>
+              <TopicIcon topic={id} />
+              <span className="topic-name">{TOPICS[id].name}</span>
+              {id === "muelle" && waiting ? <span className="nav-badge" role="img" aria-label={t.updateBadge}>1</span> : null}
+            </button>
           ))}
         </nav>
-        <footer className="sidebar-footer">
-          <button type="button" className="project-link" onClick={showProject}>
-            <SettingIcon name="star" size={20} />
-            <span><strong>{t.githubTitle}</strong><span>{t.githubStar}</span></span>
-            <SettingIcon name="external" size={12} />
-          </button>
-          {projectError ? <p className="project-error" role="alert">{t.githubError}</p> : null}
-          <div className="sidebar-version"><span>Muelle</span><span>{version ? `v${version}` : ""}</span></div>
-        </footer>
+        <label className="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
+          <input ref={searchField} type="search" placeholder={t.search} aria-label={t.searchLabel} value={query}
+            onChange={(event) => setQuery(event.target.value)} />
+        </label>
       </aside>
 
       <main className="content">
         <header className="content-title" data-tauri-drag-region>
-          {sectionTitle(t, section)}
+          {searching ? t.search : TOPICS[topic].name}
         </header>
+        {!searching && TOPICS[topic].tabs ? (
+          <nav className="tabs" aria-label={TOPICS[topic].name}>
+            {TOPICS[topic].tabs.map(([id, name]) => (
+              <button type="button" key={id} className="tab" aria-current={id === part ? "true" : undefined} onClick={() => go(id)}>
+                {name}
+              </button>
+            ))}
+          </nav>
+        ) : null}
         {showBanner && waiting ? (
           <UpdateBanner
             t={t}
@@ -477,637 +469,20 @@ export function App() {
             onNotes={() => showNotes(waiting)}
           />
         ) : null}
-        <div className="content-body" key={section}>
-          {section === "appearance" ? (
-            <>
-              <Card>
-                <VisualChoices<Glass>
-                  label={ownMenuBarTheme ? t.themeDock : t.theme}
-                  columns={2}
-                  value={glass}
-                  options={glassChoices}
-                  onChange={(appearance) => update({ appearance })}
-                />
-                <VisualChoices<AppearanceMode>
-                  label={t.themeMode}
-                  columns={3}
-                  value={appearanceMode}
-                  options={modeChoices}
-                  onChange={(mode) => update({ appearanceMode: mode })}
-                />
-                <Row label={t.transparency} hint={t.transparencyHint}>
-                  <Slider
-                    label={t.transparency}
-                    unit="%"
-                    value={transparency}
-                    min={TRANSPARENCY.min}
-                    max={TRANSPARENCY.max}
-                    onChange={(value) => update({ transparency: value })}
-                  />
-                </Row>
-                <Row label={t.cornerRadius} hint={t.cornerRadiusHint}>
-                  <Slider
-                    label={t.cornerRadius}
-                    unit="%"
-                    value={corner}
-                    min={CORNER_RADIUS.min}
-                    max={CORNER_RADIUS.max}
-                    onChange={(value) => update({ dockCornerRadius: value })}
-                  />
-                </Row>
-                <p className="card-note row-hint">{ownMenuBarTheme ? t.themeDockHint : t.themeHint}</p>
-                <Row icon={<SettingIcon name="menu" />} label={t.menuBarThemeSame} hint={t.menuBarThemeSameHint}>
-                  <Toggle
-                    label={t.menuBarThemeSame}
-                    checked={!ownMenuBarTheme}
-                    // Turning it off starts from the dock's theme, so nothing
-                    // changes on screen until another theme is chosen.
-                    onChange={(same) => update({ menuBarAppearance: same ? null : glass })}
-                  />
-                </Row>
-                <SubRow label={t.menuBarTheme} stacked open={ownMenuBarTheme}>
-                  <VisualChoices<Glass>
-                    label={t.menuBarTheme}
-                    hideLabel
-                    columns={2}
-                    value={glassOf(config.menuBarAppearance ?? config.appearance)}
-                    options={glassChoices}
-                    onChange={(menuBarAppearance) => update({ menuBarAppearance })}
-                  />
-                </SubRow>
-              </Card>
-              <WallpaperGallery texts={t} onApplied={(image) => {
-                wallpaperRevision.current += 1;
-                setWallpaper(image);
-              }}>
-                <Row icon={<SettingIcon name="slideshow" />} label={t.wallpaperSlideshow} hint={t.wallpaperSlideshowHint}>
-                  <Toggle label={t.wallpaperSlideshow} checked={config.wallpaperSlideshow ?? false}
-                    onChange={(wallpaperSlideshow) => update({ wallpaperSlideshow })} />
-                </Row>
-                <SubRow label={t.wallpaperSlideshowInterval} open={config.wallpaperSlideshow ?? false}>
-                  <Segmented<string>
-                    label={t.wallpaperSlideshowInterval}
-                    value={String(config.wallpaperSlideshowMinutes ?? 30)}
-                    options={SLIDESHOW_MINUTES.map((minutes) => ({
-                      value: String(minutes),
-                      label: t.wallpaperSlideshowMinutes.replace("{minutes}", String(minutes)),
-                    }))}
-                    onChange={(minutes) => update({ wallpaperSlideshowMinutes: Number(minutes) })}
-                  />
-                </SubRow>
-              </WallpaperGallery>
-            </>
-          ) : section === "dock" ? (
-            <>
-              <Card title={t.groupAppearance}>
-                <VisualChoices<DockPosition>
-                  label={t.dockPosition}
-                  value={config.dockPosition}
-                  options={[
-                    { value: "left", label: t.dockPositionLeft, preview: <DockPreview position="left" iconSize={config.iconSize} wallpaper={wallpaper} /> },
-                    { value: "bottom", label: t.dockPositionBottom, preview: <DockPreview position="bottom" iconSize={config.iconSize} wallpaper={wallpaper} /> },
-                    { value: "right", label: t.dockPositionRight, preview: <DockPreview position="right" iconSize={config.iconSize} wallpaper={wallpaper} /> },
-                  ]}
-                  onChange={(dockPosition) => update({ dockPosition })}
-                />
-                <Row label={t.dockMonitor}>
-                  <Select label={t.dockMonitor} value={selectedDisplay?.id ?? config.dockMonitor ?? ""}
-                    options={monitorChoices} onChange={(dockMonitor) => update({ dockMonitor: dockMonitor || null })} />
-                </Row>
-                <Row label={t.dockEdgeGap}>
-                  <Slider label={t.dockEdgeGap} value={config.dockEdgeGap ?? 8}
-                    min={DOCK_EDGE_GAP.min} max={DOCK_EDGE_GAP.max}
-                    onChange={(dockEdgeGap) => update({ dockEdgeGap })} />
-                </Row>
-                <Row label={t.size}>
-                  <Slider
-                    label={t.size}
-                    value={config.iconSize}
-                    min={ICON_SIZE.min}
-                    max={ICON_SIZE.max}
-                    onChange={(iconSize) => update({ iconSize })}
-                  />
-                </Row>
-                <VisualChoices<DockDensity>
-                  label={t.dockDensity}
-                  value={config.dockDensity ?? "normal"}
-                  options={[
-                    { value: "compact", label: t.dockDensityCompact, preview: <DockDensityPreview density="compact" /> },
-                    { value: "normal", label: t.dockDensityNormal, preview: <DockDensityPreview density="normal" /> },
-                    { value: "spacious", label: t.dockDensitySpacious, preview: <DockDensityPreview density="spacious" /> },
-                  ]}
-                  onChange={(dockDensity) => update({ dockDensity })}
-                />
-                <Row icon={<SettingIcon name="magnification" />} label={t.magnification} hint={t.magnificationHint}>
-                  <Toggle
-                    label={t.magnification}
-                    checked={config.magnification}
-                    onChange={(magnification) => update({ magnification })}
-                  />
-                </Row>
-                <SubRow label={t.magnifiedSize} open={config.magnification}>
-                  <Slider
-                    label={t.magnifiedSize}
-                    value={config.magnifiedSize}
-                    min={config.iconSize}
-                    max={MAX_MAGNIFIED_SIZE}
-                    onChange={(magnifiedSize) => update({ magnifiedSize })}
-                  />
-                </SubRow>
-              </Card>
-              <Card title={t.groupBehavior}>
-                <VisualChoices<DockHidingMode>
-                  label={t.dockHidingMode}
-                  value={config.autoHide ? "automatic" : config.smartHide ? "intelligent" : "visible"}
-                  options={[
-                    { value: "visible", label: t.dockHidingVisible, hint: t.dockHidingVisibleHint, preview: <HidingPreview mode="visible" target="dock" wallpaper={wallpaper} /> },
-                    { value: "automatic", label: t.dockHidingAutomatic, hint: t.dockHidingAutomaticHint, preview: <HidingPreview mode="automatic" target="dock" wallpaper={wallpaper} /> },
-                    { value: "intelligent", label: t.dockHidingIntelligent, hint: t.dockHidingIntelligentHint, preview: <HidingPreview mode="intelligent" target="dock" wallpaper={wallpaper} /> },
-                  ]}
-                  onChange={(mode) => update({ autoHide: mode === "automatic", smartHide: mode === "intelligent" })}
-                />
-                <SubRow label={t.dockAutoHideSpeed} open={config.autoHide || (config.smartHide ?? false)}>
-                  <Segmented<DockAutoHideSpeed>
-                    label={t.dockAutoHideSpeed}
-                    value={config.dockAutoHideSpeed ?? "normal"}
-                    options={[
-                      { value: "smooth", label: t.dockAutoHideSmooth },
-                      { value: "normal", label: t.dockDensityNormal },
-                      { value: "fast", label: t.genieSpeedFast },
-                    ]}
-                    onChange={(dockAutoHideSpeed) => update({ dockAutoHideSpeed })}
-                  />
-                </SubRow>
-                <Row icon={<SettingIcon name="bounce" />} label={t.bounceOnOpen}>
-                  <Toggle
-                    label={t.bounceOnOpen}
-                    checked={config.bounceOnOpen}
-                    onChange={(bounceOnOpen) => update({ bounceOnOpen })}
-                  />
-                </Row>
-                <Row icon={<SettingIcon name="mascot" />} label={t.mascot} hint={t.mascotHint}>
-                  <Toggle
-                    label={t.mascot}
-                    checked={config.mascot}
-                    onChange={(mascot) => update({ mascot })}
-                  />
-                </Row>
-                <SubRow label={t.mascotCharacter} stacked open={config.mascot}>
-                  <VisualChoices<MascotCharacter>
-                    label={t.mascotCharacter}
-                    hideLabel
-                    columns={3}
-                    value={config.mascotCharacter ?? "crab"}
-                    options={[
-                      { value: "crab", label: t.mascotCrab, preview: <MascotPreview character="crab" /> },
-                      { value: "capybara", label: t.mascotCapybara, preview: <MascotPreview character="capybara" /> },
-                      { value: "olga", label: t.mascotOlga, preview: <MascotPreview character="olga" /> },
-                    ]}
-                    onChange={(mascotCharacter) => update({ mascotCharacter }, true)}
-                    onReselect={(mascotCharacter) => update({ mascotCharacter }, true)}
-                  />
-                </SubRow>
-                <SubRow label={t.mascotAlwaysVisible} hint={t.mascotAlwaysVisibleHint} open={config.mascot}>
-                  <Toggle
-                    label={t.mascotAlwaysVisible}
-                    checked={config.mascotAlwaysVisible ?? true}
-                    onChange={(mascotAlwaysVisible) => update({ mascotAlwaysVisible })}
-                  />
-                </SubRow>
-                <SubRow label={t.mascotBreak} hint={t.mascotBreakHint} open={config.mascot}>
-                  <Toggle
-                    label={t.mascotBreak}
-                    checked={config.mascotBreakReminder ?? false}
-                    onChange={(mascotBreakReminder) => update({ mascotBreakReminder })}
-                  />
-                </SubRow>
-                <Row icon={<SettingIcon name="indicators" />} label={t.showIndicators}>
-                  <Toggle
-                    label={t.showIndicators}
-                    checked={config.showIndicators}
-                    onChange={(showIndicators) => update({ showIndicators })}
-                  />
-                </Row>
-                <Row icon={<SettingIcon name="recents" />} label={t.showRecents} hint={t.showRecentsHint}>
-                  <Toggle
-                    label={t.showRecents}
-                    checked={config.showRecents}
-                    onChange={(showRecents) => update({ showRecents })}
-                  />
-                </Row>
-                <Row icon={<SettingIcon name="jumpList" />} label={t.jumpLists} hint={t.jumpListsHint}>
-                  <Toggle
-                    label={t.jumpLists}
-                    checked={config.jumpLists}
-                    onChange={(jumpLists) => update({ jumpLists })}
-                  />
-                </Row>
-              </Card>
-              <div id="weather-settings">
-                <WeatherSettings config={config} texts={t} onChange={update} />
-              </div>
-              <Card>
-                <Row icon={<SettingIcon name="startMenu" />} label={t.startMenu} hint={t.startMenuHint}>
-                  <Toggle
-                    label={t.startMenu}
-                    checked={config.startMenu ?? true}
-                    onChange={(startMenu) => update({ startMenu })}
-                  />
-                </Row>
-                <SubRow label={t.startMenuKey} hint={t.startMenuKeyHint} open={config.startMenu ?? true}>
-                  <Toggle
-                    label={t.startMenuKey}
-                    checked={config.startMenuKey ?? true}
-                    onChange={(startMenuKey) => update({ startMenuKey })}
-                  />
-                </SubRow>
-              </Card>
-              <Card>
-                <FeatureTiles
-                  label={t.dockItems}
-                  columns={4}
-                >
-                  <FeatureTile key="start" label={t.showStart} preview={<DockItemPreview item="start" />} checked={config.showStart ?? true} onChange={(showStart) => update({ showStart })} />
-                  <FeatureTile key="explorer" label={t.pinExplorer} hint={t.pinExplorerHint} preview={<DockItemPreview item="explorer" />} checked={config.pinExplorer ?? true} onChange={(pinExplorer) => update({ pinExplorer })} />
-                  <FeatureTile key="downloads" label={t.showDownloads} preview={<DockItemPreview item="downloads" />} checked={config.showDownloads ?? true} onChange={(showDownloads) => update({ showDownloads })} />
-                  <FeatureTile key="trash" label={t.showTrash} preview={<DockItemPreview item="trash" />} checked={config.showTrash ?? true} onChange={(showTrash) => update({ showTrash })} />
-                </FeatureTiles>
-              </Card>
-              <Card>
-                <Row icon={<SettingIcon name="folder" />} label={t.shortcutsFolder} hint={config.shortcutsFolder ?? t.shortcutsFolderHint}>
-                  <div className="push-group">
-                    {config.shortcutsFolder ? (
-                      <button type="button" className="push" onClick={() => update({ shortcutsFolder: null })}>
-                        {t.shortcutsFolderRemove}
-                      </button>
-                    ) : null}
-                    <button type="button" className="push" onClick={chooseFolder}>
-                      {t.shortcutsFolderChoose}
-                    </button>
-                  </div>
-                </Row>
-              </Card>
-            </>
-          ) : section === "windows" ? (
-            <>
-              <Card title={t.groupMinimize}>
-                <Row icon={<SettingIcon name="genie" />} label={t.genie} hint={t.genieHint}>
-                  <Toggle
-                    label={t.genie}
-                    checked={config.genie}
-                    onChange={(genie) => update({ genie })}
-                  />
-                </Row>
-                <SubRow label={t.genieSpeed} open={config.genie} stacked>
-                  <VisualChoices<GenieSpeed>
-                    label={t.genieSpeed}
-                    hideLabel
-                    value={config.genieSpeed}
-                    options={[
-                      { value: "normal", label: t.genieSpeedNormal, preview: <SpeedPreview speed="normal" />, detail: `${durationFormat.format(0.5)} s` },
-                      { value: "fast", label: t.genieSpeedFast, preview: <SpeedPreview speed="fast" />, detail: `${durationFormat.format(0.35)} s` },
-                      { value: "faster", label: t.genieSpeedFaster, preview: <SpeedPreview speed="faster" />, detail: `${durationFormat.format(0.25)} s` },
-                    ]}
-                    onChange={(genieSpeed) => update({ genieSpeed })}
-                  />
-                </SubRow>
-                <SubRow label={t.genieOff} hint={t.genieOffHint} open={config.genie && !animations}>
-                  <button type="button" className="push" onClick={() => void openAnimationSettings()}>
-                    {t.genieOffAction}
-                  </button>
-                </SubRow>
-                <Row icon={<SettingIcon name="windows" />} label={t.showMinimized} hint={t.showMinimizedHint}>
-                  <Toggle
-                    label={t.showMinimized}
-                    checked={config.showMinimized}
-                    onChange={(showMinimized) => update({ showMinimized })}
-                  />
-                </Row>
-              </Card>
-              <Card>
-                <Row label={t.showOtherWorkspaces} hint={t.showOtherWorkspacesHint}>
-                  <Toggle
-                    label={t.showOtherWorkspaces}
-                    checked={config.showOtherWorkspaces ?? false}
-                    onChange={(showOtherWorkspaces) => update({ showOtherWorkspaces })}
-                  />
-                </Row>
-              </Card>
-            </>
-          ) : section === "menubar" ? (
-            <>
-              <Card>
-                <Row icon={<SettingIcon name="menu" />} label={t.menuBarShow} hint={t.menuBarHint}>
-                  <Toggle
-                    label={t.menuBarShow}
-                    checked={config.menuBar}
-                    onChange={(menuBar) => update({ menuBar })}
-                  />
-                </Row>
-                <SubRow label={t.menuBarHidingMode} stacked open={config.menuBar}>
-                  <VisualChoices<DockHidingMode>
-                    label={t.menuBarHidingMode}
-                    hideLabel
-                    value={config.menuBarAutoHide ? "automatic" : config.menuBarSmartHide ? "intelligent" : "visible"}
-                    options={[
-                      { value: "visible", label: t.dockHidingVisible, hint: t.menuBarHidingVisibleHint, preview: <HidingPreview mode="visible" target="bar" wallpaper={wallpaper} /> },
-                      { value: "automatic", label: t.dockHidingAutomatic, hint: t.menuBarAutoHideHint, preview: <HidingPreview mode="automatic" target="bar" wallpaper={wallpaper} /> },
-                      { value: "intelligent", label: t.dockHidingIntelligent, hint: t.menuBarHidingIntelligentHint, preview: <HidingPreview mode="intelligent" target="bar" wallpaper={wallpaper} /> },
-                    ]}
-                    onChange={(mode) => update({ menuBarAutoHide: mode === "automatic", menuBarSmartHide: mode === "intelligent" })}
-                  />
-                </SubRow>
-                <SubRow label={t.menuBarContent} stacked open={config.menuBar}>
-                  <FeatureTiles label={t.menuBarContent} hideLabel>
-                    <FeatureTile key="music" label={t.menuBarMusic} hint={t.menuBarMusicHint} preview={<MusicTilePreview />} checked={config.menuBarMusic} onChange={(menuBarMusic) => update({ menuBarMusic })} />
-                    <FeatureTile key="ai" label={t.aiUsage} hint={t.aiUsageHint} preview={<UsageTilePreview />} checked={config.aiUsage} onChange={(aiUsage) => update({ aiUsage })} />
-                    <FeatureTile key="accessories" label={t.accessoryBattery} hint={t.accessoryBatteryHint} preview={<AccessoriesTilePreview />} checked={config.accessoryBattery} onChange={(accessoryBattery) => update({ accessoryBattery })} />
-                    <FeatureTile key="monitor" label={t.menuBarSystemMonitor} hint={t.menuBarSystemMonitorHint} preview={<MonitorTilePreview />} checked={config.menuBarSystemMonitor ?? false} onChange={(menuBarSystemMonitor) => update({ menuBarSystemMonitor })} />
-                    <FeatureTile key="notifications" label={t.menuBarNotifications} hint={t.menuBarNotificationsHint} preview={<NotificationsTilePreview />} checked={config.menuBarNotifications ?? false} onChange={(menuBarNotifications) => update({ menuBarNotifications })} />
-                    <FeatureTile key="displays" label={t.menuBarAllDisplays} hint={t.menuBarAllDisplaysHint} preview={<DisplaysTilePreview />} checked={config.menuBarAllDisplays ?? true} onChange={(menuBarAllDisplays) => update({ menuBarAllDisplays })} />
-                  </FeatureTiles>
-                </SubRow>
-                <SubRow label={t.menuBarTimer} hint={t.menuBarTimerHint} open={config.menuBar}>
-                  <Toggle label={t.menuBarTimer} checked={config.menuBarTimer ?? false} onChange={(menuBarTimer) => update({ menuBarTimer })} />
-                </SubRow>
-                <SubRow
-                  label={t.islandStyle}
-                  stacked
-                  open={config.menuBar && (config.menuBarMusic || config.aiUsage)}
-                >
-                  <VisualChoices<IslandStyle>
-                    label={t.islandStyle}
-                    hideLabel
-                    value={config.menuBarIslandStyle}
-                    options={[
-                      { value: "notch", label: t.islandStyleNotch, preview: <IslandPreview style="notch" oled={config.menuBarOledNotch ?? true} wallpaper={wallpaper} /> },
-                      { value: "bubble", label: t.islandStyleBubble, preview: <IslandPreview style="bubble" wallpaper={wallpaper} /> },
-                    ]}
-                    onChange={(menuBarIslandStyle) => update({ menuBarIslandStyle })}
-                  />
-                </SubRow>
-                <SubRow
-                  label={t.oledNotch}
-                  hint={t.oledNotchHint}
-                  open={config.menuBar && (config.menuBarMusic || config.aiUsage) && config.menuBarIslandStyle === "notch"}
-                >
-                  <Toggle label={t.oledNotch} checked={config.menuBarOledNotch ?? true} onChange={(menuBarOledNotch) => update({ menuBarOledNotch })} />
-                </SubRow>
-                <SubRow
-                  label={t.islandMaterial}
-                  hint={t.islandMaterialHint}
-                  open={config.menuBar && (config.menuBarMusic || config.aiUsage) && config.menuBarIslandStyle === "notch"}
-                >
-                  <Segmented<IslandMaterial>
-                    label={t.islandMaterial}
-                    value={config.menuBarIslandMaterial ?? "black"}
-                    options={[
-                      { value: "black", label: t.islandMaterialBlack },
-                      { value: "frosted", label: t.islandMaterialFrosted },
-                    ]}
-                    onChange={(menuBarIslandMaterial) => update({ menuBarIslandMaterial })}
-                  />
-                </SubRow>
-                <SubRow label={t.playerLyrics} hint={t.playerLyricsHint} open={config.menuBar && config.menuBarMusic}>
-                  <Toggle label={t.playerLyrics} checked={config.playerLyrics ?? true} onChange={(playerLyrics) => update({ playerLyrics })} />
-                </SubRow>
-                <SubRow label={t.menuBarLyrics} hint={t.menuBarLyricsHint} open={config.menuBar && config.menuBarMusic}>
-                  <Toggle label={t.menuBarLyrics} checked={config.menuBarLyrics ?? true} onChange={(menuBarLyrics) => update({ menuBarLyrics })} />
-                </SubRow>
-                <SubRow
-                  label={t.spotify}
-                  hint={spotify === "connected" ? t.spotifyConnectedHint
-                    : spotify === "expired" ? t.spotifyExpiredHint
-                    : spotify === "waiting" ? t.spotifyWaitingHint
-                    : spotify === "failed" ? t.spotifyFailedHint
-                    : t.spotifyHint}
-                  open={config.menuBar && config.menuBarMusic}
-                >
-                  <div className="push-group">
-                    {spotify === "connected" ? (
-                      <button type="button" className="push" onClick={disconnectSpotifyAccount}>
-                        {t.spotifyDisconnect}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="push"
-                        disabled={spotify === null || spotify === "waiting"}
-                        onClick={connectSpotifyAccount}
-                      >
-                        {spotify === "waiting" ? t.spotifyWaiting : spotify === "expired" ? t.spotifyReconnect : t.spotifyConnect}
-                      </button>
-                    )}
-                  </div>
-                </SubRow>
-                <SubRow
-                  label={t.audioOutputs}
-                  hint={t.audioOutputsHint}
-                  stacked
-                  open={config.menuBar && config.menuBarMusic}
-                >
-                  <div className="output-list">
-                    {audioOutputs === null ? null : audioOutputs.length === 0 ? (
-                      <span className="row-hint">{t.audioOutputsNone}</span>
-                    ) : (
-                      audioOutputs.map((output) => {
-                        const hidden = config.menuBarHiddenOutputs ?? [];
-                        return (
-                          <div className="output-choice" key={output.id}>
-                            <span className="output-name">
-                              {output.name}
-                              {output.default ? <span className="output-current"> · {t.audioOutputsCurrent}</span> : null}
-                            </span>
-                            <Toggle
-                              label={output.name}
-                              checked={!hidden.includes(output.id)}
-                              onChange={(shown) => update({
-                                menuBarHiddenOutputs: shown
-                                  ? hidden.filter((id) => id !== output.id)
-                                  : [...hidden, output.id],
-                              })}
-                            />
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </SubRow>
-                <SubRow label={t.clockTarget} hint={config.menuBarClockTarget ?? t.clockTargetDefault} open={config.menuBar}>
-                  <div className="push-group">
-                    {config.menuBarClockTarget ? (
-                      <button type="button" className="push" onClick={() => update({ menuBarClockTarget: null })}>
-                        {t.clockTargetReset}
-                      </button>
-                    ) : null}
-                    <button type="button" className="push" onClick={chooseClockTarget}>
-                      {t.clockTargetChoose}
-                    </button>
-                  </div>
-                </SubRow>
-              </Card>
-            </>
-          ) : section === "clock" ? (
-            <>
-              <Card>
-                <Row icon={<SettingIcon name="lockClock" />} label={t.lockClock} hint={t.lockClockHint}>
-                  <Toggle label={t.lockClock} checked={lockClock} onChange={(on) => update({ lockClock: on })} />
-                </Row>
-                <SubRow label={t.lockClockStyle} stacked open={lockClock}>
-                  <VisualChoices<LockClockStyle>
-                    label={t.lockClockStyle}
-                    hideLabel
-                    columns={3}
-                    value={lockClockStyle}
-                    options={([
-                      ["glass", t.lockClockGlass, t.lockClockGlassHint],
-                      ["neon", t.lockClockNeon, t.lockClockNeonHint],
-                      ["flip", t.lockClockFlip, t.lockClockFlipHint],
-                      ["stars", t.lockClockStars, t.lockClockStarsHint],
-                      ["tide", t.lockClockTide, t.lockClockTideHint],
-                      ["horizon", t.lockClockHorizon, t.lockClockHorizonHint],
-                      ["bricks", t.lockClockBricks, t.lockClockBricksHint],
-                    ] as const).map(([value, label, detail]) => ({
-                      value, label, detail,
-                      preview: <LockClockStylePreview style={value} glass={glassNumerals} date={exampleDate} wallpaper={wallpaper} />,
-                    }))}
-                    onChange={(lockClockStyle) => update({ lockClockStyle })}
-                  />
-                </SubRow>
-                <SubRow label={t.lockClockFont} stacked open={lockClock && lockClockStyle === "glass"}>
-                  <VisualChoices<LockClockFont>
-                    label={t.lockClockFont}
-                    hideLabel
-                    columns={3}
-                    value={glassNumerals.font}
-                    options={([
-                      ["standard", t.lockClockFontStandard],
-                      ["rounded", t.lockClockFontRounded],
-                      ["stencil", t.lockClockFontStencil],
-                      ["serif", t.lockClockFontSerif],
-                      ["slab", t.lockClockFontSlab],
-                      ["rails", t.lockClockFontRails],
-                    ] as const).map(([value, label]) => ({
-                      value, label,
-                      preview: <LockClockStylePreview style="glass" glass={{ ...glassNumerals, font: value, translucency: 0 }} wallpaper={wallpaper} />,
-                    }))}
-                    onChange={(lockClockFont) => update({ lockClockFont })}
-                  />
-                </SubRow>
-                <SubRow label={t.lockClockWeight} open={lockClock && lockClockStyle === "glass"}>
-                  <Slider
-                    label={t.lockClockWeight}
-                    unit="%"
-                    value={glassNumerals.weight}
-                    min={0}
-                    max={100}
-                    onChange={(lockClockWeight) => update({ lockClockWeight })}
-                  />
-                </SubRow>
-                <SubRow label={t.lockClockTranslucency} hint={t.lockClockTranslucencyHint} open={lockClock && lockClockStyle === "glass"}>
-                  <Slider
-                    label={t.lockClockTranslucency}
-                    unit="%"
-                    value={glassNumerals.translucency}
-                    min={0}
-                    max={100}
-                    onChange={(lockClockTranslucency) => update({ lockClockTranslucency })}
-                  />
-                </SubRow>
-                <SubRow label={t.lockClockPlacement} stacked open={lockClock}>
-                  <VisualChoices<LockClockPlacement>
-                    label={t.lockClockPlacement}
-                    hideLabel
-                    columns={2}
-                    value={config.lockClockPlacement ?? "center"}
-                    options={([
-                      ["top", t.lockClockTop, t.lockClockTopHint],
-                      ["center", t.lockClockCenter, undefined],
-                      ["bottomLeft", t.lockClockBottomLeft, undefined],
-                      ["bottomRight", t.lockClockBottomRight, undefined],
-                    ] as const).map(([value, label, hint]) => ({
-                      value, label, hint,
-                      preview: <LockClockPreview style={lockClockStyle} glass={glassNumerals} placement={value} size={lockClockSize} date={exampleDate} wallpaper={wallpaper} />,
-                    }))}
-                    onChange={(lockClockPlacement) => update({ lockClockPlacement })}
-                  />
-                </SubRow>
-                <SubRow label={t.lockClockSize} open={lockClock}>
-                  <Segmented<ClockSize>
-                    label={t.lockClockSize}
-                    value={lockClockSize}
-                    options={[
-                      { value: "small", label: t.small },
-                      { value: "medium", label: t.medium },
-                      { value: "large", label: t.large },
-                    ]}
-                    onChange={(size) => update({ lockClockSize: size })}
-                  />
-                </SubRow>
-              </Card>
-              <Card>
-                <Row icon={<SettingIcon name="clock" />} label={t.desktopClock} hint={t.desktopClockHint}>
-                  <Toggle label={t.desktopClock} checked={config.desktopClock ?? true} onChange={(desktopClock) => update({ desktopClock })} />
-                </Row>
-              </Card>
-            </>
-          ) : (
-            <>
-              <Card>
-                <Row icon={<SettingIcon name="start" />} label={t.autostart}>
-                  <Toggle label={t.autostart} checked={autostart} onChange={changeAutostart} />
-                </Row>
-              </Card>
-              <Card title={t.updates}>
-                <Row icon={<SettingIcon name="updates" />} label={t.checkUpdates} hint={t.checkUpdatesHint}>
-                  <Toggle
-                    label={t.checkUpdates}
-                    checked={config.checkUpdates}
-                    onChange={(checkUpdates) => update({ checkUpdates })}
-                  />
-                </Row>
-                <SubRow label={t.autoUpdate} hint={t.autoUpdateHint} open={config.checkUpdates}>
-                  <Toggle
-                    label={t.autoUpdate}
-                    checked={config.autoUpdate}
-                    onChange={(autoUpdate) => update({ autoUpdate })}
-                  />
-                </SubRow>
-                <Row icon={<SettingIcon name="updates" />} label={t.updatesNow} hint={updateHint(t, updateState, version)}>
-                  {waiting && updateState.kind !== "installing" ? (
-                    <button type="button" className="push push-primary" onClick={() => install(waiting)}>
-                      {t.updatesInstall}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="push"
-                      disabled={updateState.kind === "checking" || updateState.kind === "installing"}
-                      onClick={recheck}
-                    >
-                      {t.updatesCheck}
-                    </button>
-                  )}
-                </Row>
-              </Card>
-              <Card>
-                <Row icon={<SettingIcon name="reset" />} label={t.reset} hint={confirmingReset ? t.resetConfirmHint : t.resetHint}>
-                  <button
-                    type="button"
-                    className={confirmingReset ? "push push-danger" : "push"}
-                    onClick={reset}
-                  >
-                    {confirmingReset ? t.resetConfirm : t.resetButton}
-                  </button>
-                </Row>
-              </Card>
-            </>
-          )}
-          {failed ? (
-            <p className="error" role="alert">
-              {t.saveError}
-            </p>
-          ) : null}
+        <div className="content-body" ref={body}>
+          {failed ? <p className="error" role="alert">{t.saveError}</p> : null}
+          {found ? found.map(({ part: place, settings }) => (
+            <section key={`found-${place}`}>
+              <button type="button" className="place" onClick={() => go(place)}>{placeOf(place)}</button>
+              <Card>{settings}</Card>
+            </section>
+          )) : <div key={part}>{PAGES[part](page).map((card, index) => card.length ? <Card key={index}>{card}</Card> : null)}</div>}
+          {/* Always here, so that it refreshes the location whatever shows. */}
+          <div hidden={!showWeather}>
+            {found ? <button type="button" className="place" onClick={() => go("weather")}>{placeOf("weather")}</button> : null}
+            <Card><WeatherSettings config={config} texts={t} onChange={update} /></Card>
+          </div>
+          {found && !found.length && !showWeather ? <p className="none">{t.searchNone}</p> : null}
         </div>
       </main>
     </div>
@@ -1117,7 +492,7 @@ export function App() {
 function updateHint(t: Texts, state: UpdateState, version: string): string {
   switch (state.kind) {
     case "off":
-      return t.updatesOff;
+      return t.updatesOff.replace("{version}", version);
     case "checking":
       return t.updatesChecking;
     case "current":
@@ -1133,71 +508,6 @@ function updateHint(t: Texts, state: UpdateState, version: string): string {
   }
 }
 
-const SECTIONS: readonly SectionId[] = ["appearance", "dock", "windows", "menubar", "clock", "system"];
-
-const GLASSES: readonly Glass[] = ["frosted", "liquidGlass"];
-const MODES: readonly AppearanceMode[] = ["auto", "light", "dark"];
-
-function glassName(t: Texts, glass: Glass): string {
-  return glass === "frosted" ? t.themeFrosted : t.themeLiquidGlass;
-}
-
-function modeName(t: Texts, mode: AppearanceMode): string {
-  switch (mode) {
-    case "auto":
-      return t.themeAuto;
-    case "light":
-      return t.themeLight;
-    case "dark":
-      return t.themeDark;
-  }
-}
-
 /** An explicit light or dark mode sets this window's too; automatic follows Windows. */
 const windowTheme = (mode: AppearanceMode) =>
   mode === "light" || mode === "dark" ? mode : null;
-
-function sectionTitle(t: Texts, section: SectionId): string {
-  switch (section) {
-    case "appearance":
-      return t.appearance;
-    case "dock":
-      return t.dock;
-    case "windows":
-      return t.windows;
-    case "menubar":
-      return t.menuBar;
-    case "clock":
-      return t.clock;
-    case "system":
-      return t.system;
-  }
-}
-
-interface NavItemProps {
-  section: SectionId;
-  active: boolean;
-  onSelect: () => void;
-  /** Accessible text of a red badge, as macOS shows for a pending update. */
-  badge?: string;
-  children: string;
-}
-
-function NavItem({ section, active, onSelect, badge, children }: NavItemProps) {
-  return (
-    <button
-      type="button"
-      className="nav-item"
-      aria-current={active ? "page" : undefined}
-      onClick={onSelect}
-    >
-      <SectionIcon section={section} />
-      {children}
-      {badge ? (
-        <span className="nav-badge" role="img" aria-label={badge}>
-          1
-        </span>
-      ) : null}
-    </button>
-  );
-}

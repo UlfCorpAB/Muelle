@@ -10,6 +10,7 @@
   --track: rgba(0, 0, 0, 0.16);
   --hover: rgba(0, 0, 0, 0.06);
   --segment: #ffffff;
+  --tab-ink: #ffffff;
   --preview-sky: #c7d8ed;
   --preview-land: #b9b3e6;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -27,6 +28,7 @@
     --track: rgba(255, 255, 255, 0.2);
     --hover: rgba(255, 255, 255, 0.08);
     --segment: rgba(255, 255, 255, 0.22);
+    --tab-ink: #1b1b1f;
     --preview-sky: #283d59;
     --preview-land: #4b3e66;
   }
@@ -63,7 +65,7 @@ input:focus-visible {
 
 .window {
   display: grid;
-  grid-template-columns: 200px 1fr;
+  grid-template-columns: 430px minmax(0, 1fr);
   /* One row exactly as tall as the window, so the content scrolls inside it
      instead of growing past the bottom edge. */
   grid-template-rows: minmax(0, 1fr);
@@ -77,46 +79,14 @@ input:focus-visible {
   min-height: 0;
   background: var(--sidebar);
   border-inline-end: 1px solid var(--line);
-  padding: 14px 10px;
+  padding: 14px 16px 16px;
 }
-
-.sidebar nav {
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.sidebar-footer {
-  margin-top: auto;
-  padding-top: 18px;
-  flex-shrink: 0;
-}
-
-.project-link {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) 12px;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 8px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  text-align: start;
-  transition: background 0.16s ease;
-}
-
-.project-link:hover { background: var(--hover); }
-.project-link > svg:first-child { color: var(--accent); }
-.project-link > svg:last-child { color: var(--text-dim); }
-.project-link strong { display: block; font-size: 12px; font-weight: 600; }
-.project-link span span { display: block; margin-top: 3px; font-size: 10.5px; color: var(--text-dim); }
-.sidebar-version { display: flex; justify-content: space-between; padding: 10px 8px 0; font-size: 11px; color: var(--text-dim); }
-.project-error { margin: 8px; color: var(--text-dim); font-size: 11px; }
 
 .traffic {
   flex-shrink: 0;
   display: flex;
   gap: 8px;
-  padding: 2px 6px 18px;
+  padding: 2px 2px 14px;
 }
 
 .light {
@@ -172,45 +142,116 @@ input:focus-visible {
   opacity: 1;
 }
 
-.nav-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 8px;
-  border-radius: 7px;
-  text-align: start;
-}
-
-.nav-item:hover {
-  background: var(--hover);
-}
-
-.nav-item[aria-current="page"] {
-  background: var(--accent);
-  color: #fff;
-}
-
-.nav-icon {
+/* The desktop as the settings have it (Desktop.tsx). A thing under the pointer
+   has a white ring, the topic that shows a blue one. */
+.desktop {
+  position: relative;
   flex: none;
-  filter: drop-shadow(0 0.5px 0.5px rgba(0, 0, 0, 0.18));
+  width: 398px;
+  height: 249px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: linear-gradient(155deg, var(--preview-sky) 20%, var(--preview-land));
+  box-shadow: 0 0 0 1px var(--line);
 }
+.desktop [data-topic] { border-radius: 8px; outline: 2px solid transparent; outline-offset: 2px; transition: outline-color .14s ease; }
+.desktop [data-topic]:hover:not(:has([data-topic]:hover)) { outline-color: #fffc; }
+.desktop [data-topic][data-lit] { outline-color: var(--accent); }
+.desktop::after { content: ""; position: absolute; inset: 0; border-radius: 10px; box-shadow: inset 0 0 0 0 transparent; pointer-events: none; transition: box-shadow .14s ease; }
+.desktop:hover:not(:has([data-topic]:hover))::after { box-shadow: inset 0 0 0 2px #fffc; }
+.desktop[data-lit]::after { box-shadow: inset 0 0 0 3px var(--accent); }
 
-/* A titled group: the heading sits above its card, as in macOS. */
-.card-group {
-  margin-bottom: 16px;
-}
+/* The clock places itself on the whole display, so it is the numerals that are
+   pointed at and ringed. */
+.desktop .desktop-clock { position: absolute; inset: 0; outline: 0; pointer-events: none; }
+.desktop-clock .lock-clock { border-radius: 6px; outline: 2px solid transparent; outline-offset: 4px; pointer-events: all; transition: outline-color .14s ease; }
+.desktop-clock:hover .lock-clock { outline-color: #fffc; }
+.desktop-clock[data-lit] .lock-clock { outline-color: var(--accent); }
+.desktop-bar { height: 13px; padding: 0 8px; }
+.desktop .desktop-bar { border-radius: 0; outline-offset: -2px; }
+.desktop-notch { position: absolute; top: 0; left: 50%; display: grid; place-items: center; width: 112px; height: 20px; transform: translateX(-50%); }
+.desktop .desktop-notch { border-radius: 0 0 10px 10px; outline-offset: 1px; }
+.desktop-notch > svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: #0c0e11; }
+.desktop-notch[data-oled="true"] > svg { fill: #000; }
+.desktop-notch[data-style="bubble"] { top: 1.5px; width: 78px; height: 10px; background: #0c0e11; }
+.desktop .desktop-notch[data-style="bubble"] { border-radius: 5px; }
+.desktop-notch[data-style="bubble"] > svg { display: none; }
+.desktop-music { position: relative; display: flex; align-items: center; gap: 6px; }
+.desktop .desktop-music { border-radius: 5px; }
+.desktop-notch[data-style="bubble"] .desktop-music { zoom: .8; }
 
-.card-group .card {
-  margin-bottom: 0;
+.desktop-dock {
+  position: absolute; display: flex; align-items: flex-end; gap: var(--gap); padding: var(--pad); padding-inline-end: calc(var(--pad) + var(--end));
+  background: var(--dock); backdrop-filter: var(--blur);
+  transition: gap .2s ease, padding .2s ease;
 }
+.desktop .desktop-dock { border-radius: var(--radius); }
+.desktop-dock[data-position="bottom"] { bottom: var(--edge-gap); left: 50%; transform: translateX(-50%); }
+.desktop-dock:not([data-position="bottom"]) { top: calc(50% + 8px); flex-direction: column; padding: var(--pad); padding-block-end: calc(var(--pad) + var(--end)); transform: translateY(-50%); }
+.desktop-dock[data-position="left"] { left: var(--edge-gap); align-items: flex-start; }
+.desktop-dock[data-position="right"] { right: var(--edge-gap); }
+.desktop-icon { position: relative; flex: none; width: var(--size); height: var(--size); transition: width .2s ease, height .2s ease; }
+/* Grown out of the dock, away from its edge, without making it any deeper. */
+.desktop-dock[data-position="bottom"] .desktop-icon { margin-top: calc(var(--icon) - var(--size)); }
+.desktop-dock[data-position="left"] .desktop-icon { margin-right: calc(var(--icon) - var(--size)); }
+.desktop-dock[data-position="right"] .desktop-icon { margin-left: calc(var(--icon) - var(--size)); }
+.desktop .desktop-icon { border-radius: 24%; }
+.desktop-icon > i { position: absolute; inset: 6%; border-radius: 24%; box-shadow: 0 1px 2px #0003; }
+.desktop-icon > .dock-item { display: block; width: 100%; height: 100%; }
+.desktop-icon > b { position: absolute; left: 50%; bottom: calc(var(--pad) / -2 - 1px); width: 2px; height: 2px; margin-left: -1px; border-radius: 50%; background: var(--ink); }
+.desktop-dock[data-position="left"] .desktop-icon > b { left: calc(var(--pad) / -2); bottom: 50%; }
+.desktop-dock[data-position="right"] .desktop-icon > b { left: auto; right: calc(var(--pad) / -2 - 1px); bottom: 50%; }
+.desktop-weather { flex: none; display: flex; align-items: center; justify-content: center; gap: 3px; height: var(--icon); color: var(--ink); font-size: calc(var(--icon) * .62); font-weight: 600; line-height: 1; }
+/* Dark letters on clear glass: a thin light edge, for a wallpaper that is dark there. */
+.desktop-dock[data-light] .desktop-weather { text-shadow: 0 0 2px #ffffffd0, 0 0 2px #ffffffd0; }
+.desktop-dock:not([data-position="bottom"]) .desktop-weather { flex-direction: column; width: var(--icon); }
+.desktop .desktop-weather { border-radius: 5px; }
+.desktop-weather svg { width: 1.3em; height: 1.3em; fill: #ffc83d; stroke: #ffc83d; stroke-width: 2.4; stroke-linecap: round; }
+/* The Show Desktop button, the dock's own end past a cut. */
+.desktop-end { position: absolute; inset: 0 0 0 auto; width: var(--end); border-radius: 0 var(--radius) var(--radius) 0; background: #ffffff1a; box-shadow: inset 1px 0 var(--seam); }
+.desktop-dock:not([data-position="bottom"]) .desktop-end { inset: auto 0 0; width: auto; height: var(--end); border-radius: 0 0 var(--radius) var(--radius); box-shadow: inset 0 1px var(--seam); }
+.desktop-mascot { position: absolute; right: 12%; bottom: calc(100% - 1px); line-height: 0; }
+.desktop-dock:not([data-position="bottom"]) .desktop-mascot { right: 50%; transform: translateX(50%); }
 
-.card-title {
-  margin: 0 0 6px 4px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-dim);
-}
+.desktop-window { position: absolute; left: 25%; top: 21%; display: flex; gap: 4px; width: 50%; height: 48%; padding: 5px 7px; background: linear-gradient(var(--segment) 14px, transparent 14px), #f7f7f9; box-shadow: 0 6px 18px #0005; }
+.desktop-window i { width: 4px; height: 4px; border-radius: 50%; background: #ff5f57; }
+.desktop-window i:nth-child(2) { background: #febc2e; }
+.desktop-window i:nth-child(3) { background: #28c840; }
+.desktop-start { position: absolute; left: 50%; bottom: 46px; display: grid; grid-template-columns: repeat(5, 1fr); align-content: start; gap: 7px; width: 132px; height: 96px; margin-left: -66px; padding: 22px 11px 11px; background: var(--dock); backdrop-filter: var(--blur); box-shadow: 0 4px 14px #0004, inset 0 0 0 .5px var(--rim); }
+.desktop-start::before { content: ""; position: absolute; top: 9px; left: 11px; right: 40px; height: 6px; border-radius: 3px; background: var(--ink); opacity: .2; }
+.desktop-start[data-position="left"] { left: 46px; top: 24%; bottom: auto; margin: 0; }
+.desktop-start[data-position="right"] { left: auto; right: 46px; top: 24%; bottom: auto; margin: 0; }
+.desktop-start i { aspect-ratio: 1; border-radius: 5px; }
+.desktop-widget { position: absolute; background: #f5f5f7; color: #111; box-shadow: 0 1px 4px #0004; }
+.desktop .desktop-widget { border-radius: 26%; }
+.desktop-widget svg { display: block; width: 100%; height: 100%; }
+
+.topics { display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 4px 6px; min-height: 0; margin: 14px 0; padding: 2px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--track) transparent; }
+.topic { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 9px; text-align: start; }
+.topic:hover { background: var(--hover); }
+.topic[aria-current="page"] { background: var(--accent); color: #fff; }
+/* The letters' own middle in the row's, not that of the line they stand on. */
+.topic-name, .tab { text-box: trim-both cap alphabetic; }
+.topic-icon { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; opacity: .72; }
+.topic-icon .solid { fill: currentColor; stroke: none; }
+.topic[aria-current="page"] .topic-icon { opacity: 1; }
+
+.search { display: flex; flex: none; align-items: center; gap: 7px; height: 30px; margin-top: auto; padding: 0 10px; border-radius: 15px; background: var(--hover); box-shadow: inset 0 0 0 .5px var(--line); }
+.search:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+.search svg { flex: none; width: 13px; height: 13px; fill: none; stroke: var(--text-dim); stroke-width: 2.2; stroke-linecap: round; }
+.search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; user-select: text; }
+.search input::placeholder { color: var(--text-dim); }
+
+/* A topic's tabs. */
+.tabs { display: flex; flex: none; gap: 4px; padding: 0 20px 12px; }
+.tab { height: 30px; padding: 0 14px; border-radius: 15px; font-weight: 500; transition: background .15s ease; }
+.tab:hover { background: var(--hover); }
+.tab[aria-current] { background: var(--text); color: var(--tab-ink); }
+
+/* Where what was found belongs: a click goes there. */
+.place { display: block; margin: 0 0 6px 4px; font-size: 12px; font-weight: 600; color: var(--text-dim); }
+.place:hover { color: var(--accent); }
+.none { margin: 60px 20px; text-align: center; color: var(--text-dim); }
 
 .content {
   display: flex;
@@ -229,8 +270,11 @@ input:focus-visible {
 .content-body {
   flex: 1;
   min-height: 0;
-  padding: 4px 24px 24px;
+  /* The last card has a margin of its own. */
+  padding: 4px 24px 8px;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--track) transparent;
   overscroll-behavior: contain;
 }
 
@@ -361,13 +405,11 @@ input:focus-visible {
   padding: 8px 14px;
 }
 
-.row-icon { display: flex; flex: none; color: var(--text-dim); }
-.row:has(> .row-icon) { column-gap: 10px; }
 .row-text { flex: 1; }
 .row-stacked { flex-wrap: wrap; gap: 10px; }
 .row-stacked > .row-control { flex-basis: 100%; max-width: none; }
 .row-stacked .visual-setting { padding: 0 0 4px; }
-.row-stacked:has(> .row-icon) > .row-control { padding-inline-start: 28px; }
+.row-stacked > .row-text { flex-basis: 100%; }
 
 .row + .row,
 .visual-setting + .row,
@@ -375,8 +417,10 @@ input:focus-visible {
   border-top: 1px solid var(--line);
 }
 
-/* An option that depends on the row above: indented under it, with a divider
-   that starts at the indent, and folded away while that row is off. */
+/* A card whose settings are all folded away takes no room. */
+.card:not(:has(> :not(.row-sub[data-open="false"]))) { margin: 0; border-color: transparent; background: none; }
+
+/* An option that depends on the row above, folded away while that row is off. */
 .row-sub {
   display: grid;
   grid-template-rows: 1fr;
@@ -397,18 +441,21 @@ input:focus-visible {
 
 .row-sub .row {
   position: relative;
-  padding-inline-start: 56px;
 }
 
 .row-sub .row::before {
   position: absolute;
   top: 0;
   inset-inline-end: 0;
-  inset-inline-start: 56px;
+  inset-inline-start: 0;
   height: 1px;
   content: "";
   background: var(--line);
 }
+
+/* Nothing above it to be set apart from. */
+.card > :first-child .row::before,
+.row-sub[data-open="false"]:first-child + .row-sub .row::before { display: none; }
 
 .row-text {
   display: flex;
@@ -552,16 +599,15 @@ input:focus-visible {
 .preview-screen-mascot[data-character="crab"] { background: linear-gradient(180deg, #9fd6ee 0%, #cdebf5 52%, #f4e1b8 53%, #e8cc95 100%); }
 .preview-screen-mascot[data-character="capybara"] { background: linear-gradient(180deg, #eef8f3 0%, #c4e8dc 55%, #8fcfbf 100%); }
 .preview-screen-mascot[data-character="olga"] { background: radial-gradient(circle at 50% 40%, #fdf3ea 0%, #f6e0cf 60%, #e9c6ab 100%); }
-.preview-mascot { position: absolute; left: 50%; top: 50%; width: auto; transform: translate(-50%, -50%); filter: drop-shadow(0 2px 2px #0002); }
+.mascot-sprite { width: auto; }
+.preview-screen-mascot .mascot-sprite { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); filter: drop-shadow(0 2px 2px #0002); }
 .preview-album { display: grid; place-items: center; width: 11px; height: 11px; border-radius: 50%; background: linear-gradient(145deg, #d58761, #80649a); }
 .preview-album svg { width: 8px; height: 8px; fill: none; stroke: #fff; stroke-width: 1.5; }
 .preview-speed { width: 100%; max-width: 120px; height: 48px; color: var(--text-dim); }
 
-.card-note { margin: 0; padding: 0 14px 14px; }
-
 /* The lock-screen clock in its place: percentages of the display, as in placement.rs. */
 .preview-lock { height: auto; aspect-ratio: 16 / 9; }
-.preview-lock .lock-clock { position: absolute; width: auto; overflow: visible; filter: drop-shadow(0 1px 2px #0004); }
+.preview-lock .lock-clock, .desktop .lock-clock { position: absolute; width: auto; overflow: visible; filter: drop-shadow(0 1px 2px #0004); }
 .preview-lock-style .lock-clock[data-placement] { inset: 15% 13%; width: 74%; height: 70%; transform: none; }
 .preview-lock-style .lock-clock[data-style="horizon"] { inset: 9% 6%; width: 88%; height: 80%; }
 .lock-glass { fill: #fff; stroke: #fffc; stroke-width: 14; stroke-linejoin: round; }
@@ -580,9 +626,9 @@ input:focus-visible {
 .theme-layer { position: absolute; inset: 0; --ink: rgba(0, 0, 0, 0.7); --bar: rgba(255, 255, 255, 0.43); --dock: rgba(255, 255, 255, 0.18); --rim: rgba(255, 255, 255, 0.55); --blur: blur(5px) saturate(1.6); }
 .theme-layer[data-half] { clip-path: polygon(58% 0, 100% 0, 100% 100%, 42% 100%); }
 .theme-bar { position: absolute; inset: 0 0 auto; height: 10px; display: flex; align-items: center; gap: 3px; padding: 0 6px; background: var(--bar); backdrop-filter: var(--blur); }
-.theme-bar i { width: 8px; height: 2px; border-radius: 2px; background: var(--ink); }
-.theme-bar i:first-child { width: 4px; }
-.theme-bar b { width: 12px; height: 2px; margin-inline-start: auto; border-radius: 2px; background: var(--ink); }
+.theme-bar > i { width: 8px; height: 2px; border-radius: 2px; background: var(--ink); }
+.theme-bar > i:first-child { width: 4px; }
+.theme-bar > b { width: 12px; height: 2px; margin-inline-start: auto; border-radius: 2px; background: var(--ink); }
 .theme-dock { position: absolute; bottom: 5px; left: 50%; transform: translateX(-50%); display: flex; gap: 3px; padding: 3px; border-radius: 6px; background: var(--dock); backdrop-filter: var(--blur); box-shadow: inset 0 0 0 0.5px var(--rim), inset 0 6px 6px -6px rgba(255, 255, 255, 0.35), 0 2px 5px rgba(0, 0, 0, 0.22); }
 .theme-dock i { width: 9px; height: 9px; border-radius: 2.5px; background: #338fe9; }
 .theme-dock i:nth-child(2) { background: #f0b249; }
@@ -607,9 +653,11 @@ input:focus-visible {
    hairline outside and a light one inside; liquid rounder, lit along its rim
    with a glow inside it. Tints and frost come from `glassStyle`. */
 .theme-layer[data-glass] .theme-bar { background: var(--bar); }
-.theme-layer[data-glass="frosted"] .theme-dock { border-radius: var(--radius, 4.5px); background: var(--dock);
+.theme-layer[data-glass="frosted"] .theme-dock { border-radius: var(--radius, 4.5px); background: var(--dock); }
+.theme-layer[data-glass="frosted"] .theme-dock, .desktop-dock[data-glass="frosted"] {
   box-shadow: 0 0 0 .5px var(--edge), inset 0 0 0 .5px var(--rim), 0 2px 5px rgba(0, 0, 0, .16); }
-.theme-layer[data-glass="liquidGlass"] .theme-dock { border-radius: var(--radius, 4.5px);
+.theme-layer[data-glass="liquidGlass"] .theme-dock { border-radius: var(--radius, 4.5px); }
+.theme-layer[data-glass="liquidGlass"] .theme-dock, .desktop-dock[data-glass="liquidGlass"] {
   background: linear-gradient(180deg, rgba(255, 255, 255, .2), transparent 22%, transparent 75%, rgba(255, 255, 255, .1)), var(--dock);
   box-shadow: inset 0 .5px 0 .25px var(--rim), inset 0 0 0 .5px color-mix(in srgb, var(--rim) 45%, transparent), inset 0 0 0 2px var(--glow), 0 2px 5px rgba(0, 0, 0, .14); }
 
@@ -638,16 +686,6 @@ input:focus-visible {
   cursor: default;
   padding: 5px 9px;
   border-radius: 5px;
-}
-
-@media (max-width: 740px) {
-  .window { grid-template-columns: 180px minmax(0, 1fr); }
-  .content-title { padding-left: 18px; padding-right: 18px; }
-  .content-body { padding-left: 18px; padding-right: 18px; }
-  .slider { width: 210px; }
-  .row-control { max-width: 70%; }
-  .segmented { flex-wrap: wrap; }
-  .segment { flex: 1; }
 }
 
 .segment:has(input:checked) {
@@ -718,7 +756,12 @@ input:focus-visible {
   .toggle,
   .toggle-knob,
   .row-sub,
-  .project-link,
+  .tab,
+  .desktop [data-topic],
+  .desktop .lock-clock,
+  .desktop::after,
+  .desktop-dock,
+  .desktop-icon,
   .visual-choice-body,
   .update-progress span {
     transition: none;
@@ -741,8 +784,8 @@ input:focus-visible {
 
 
 /* Spacing previews isolate the dock at a larger, consistent icon size. */
-.preview-density { display: grid; place-items: center; width: 100%; height: 72px; }
-.preview-density .preview-dock { --mini-icon: 18px; --end: 9px; position: relative; border-radius: 9px; }
+.preview-density { container-type: inline-size; display: grid; place-items: center; width: 100%; height: 50px; }
+.preview-density .preview-dock { --mini-icon: min(18px, 11cqw); --end: 9px; position: relative; border-radius: 9px; }
 .preview-density .preview-dock b { width: 5px; }
 .preview-density .preview-dock i { flex: 0 0 var(--mini-icon); border-radius: 4px; }
 

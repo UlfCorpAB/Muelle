@@ -22,7 +22,7 @@
 ## Features
 
 - Glass-style dock with smooth, cursor-based icon magnification.
-- Choose the dock's screen edge in Settings → Dock → *Position on screen*:
+- Choose the dock's screen edge in Settings → Dock → *Screen position*:
   left, bottom, or right. Bottom is the default.
 - Launch, pin, reorder, and manage apps, including recent apps and open windows.
 - Group pinned apps into a single dock icon: drop one app onto another, click
@@ -49,7 +49,7 @@
   the recycle bin and a daily hello. Pick Claude's crab, a cat, a fox, a
   capybara, a mochi or a girl; an optional break reminder is off by default.
 - Optional battery levels for compatible connected mice and headsets. Enable
-  Settings → Notch → *Show accessory battery*; it is off by default.
+  Settings → Notch → Contents → *Accessory battery*; it is off by default.
 - A top menu bar with the app in front, clock, network, volume and battery, the
   input language, microphone/camera in use, the hidden tray icons, plus
   the Search and Task View buttons if enabled on the Windows taskbar. The
@@ -155,8 +155,8 @@ project. Its network features are optional:
 - **Updates:** Settings asks GitHub Releases for a newer version when it
   opens, and once a day, a couple of minutes after you turn on the computer,
   Muelle does the same in the background and installs what it finds. Turn off
-  the installing in Settings → System
-  → *Install updates automatically*, or everything with *Check for updates
+  the installing in Settings → Muelle itself
+  → *Install them automatically*, or everything with *Check for updates
   automatically*.
 - **AI provider usage:** while a supported client is running, Muelle reads its
   existing local sign-in and asks that provider for available plan limits
@@ -166,7 +166,7 @@ project. Its network features are optional:
   in memory and are never stored by Muelle. For Z.ai Coding Plan, Muelle reads
   the key from OpenCode's local `auth.json` or `ZAI_API_KEY` /
   `ZHIPU_API_KEY`, then sends it to Z.ai's quota service. Turn usage queries
-  off in Settings → Notch → *Show AI provider usage*.
+  off in Settings → Notch → Contents → *AI usage*.
 
 - **Weather:** when enabled, approximate Windows coordinates are sent to
   Open-Meteo for a cached forecast (every 30 minutes while visible, or 60 in

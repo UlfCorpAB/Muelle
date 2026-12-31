@@ -27,6 +27,10 @@ export interface LocatedWeather extends WeatherLocation { city?: WeatherCity | n
 export type WeatherLocationMode = "auto" | "city";
 export interface WeatherCity { label: string; latitudeE2: number; longitudeE2: number }
 
+/** Where the dock keeps the clock widget: how far from which edge, in logical pixels. */
+export interface ClockGap { from: "start" | "center" | "end"; gap: number }
+export interface ClockPlace { x: ClockGap; y: ClockGap }
+
 /** Mirrors `muelle_config::Config`. */
 export interface Config {
   version: number;
@@ -57,6 +61,9 @@ export interface Config {
   jumpLists: boolean;
   /** An analogue clock on the desktop, behind the windows. */
   desktopClock?: boolean;
+  /** Chosen on the desktop itself, by its menu and by dragging it. */
+  desktopClockSize?: ClockSize;
+  desktopClockPlace?: ClockPlace | null;
   /** The date and the time in large numerals on the desktop. */
   lockClock?: boolean;
   lockClockStyle?: LockClockStyle;

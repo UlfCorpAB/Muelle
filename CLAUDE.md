@@ -83,7 +83,7 @@ cd apps\settings; pnpm test; pnpm build
    `focus`; hit testing uses the real `cursor`.
 2. **Updates from this fork** (see above).
 3. **macOS glass themes** for the dock and menu bar:
-   - Settings → Appearance: Theme (Frosted Glass = macOS up to Sequoia, Liquid Glass =
+   - Settings → Glass: Theme (Frosted Glass = macOS up to Sequoia, Liquid Glass =
      Tahoe), Mode (Automatic/Light/Dark), Transparency 0–100% (50 = the macOS look),
      Corner radius 0–100% (100 = fully round ends; default 60 = 30% of the dock's depth,
      the same for both glasses).
@@ -123,7 +123,7 @@ cd apps\settings; pnpm test; pnpm build
    - Output button → a frosted menu drawn inside the bar window (`draw_output_menu`,
      row highlight in `hover_output`). Switching uses the undocumented `IPolicyConfig`
      (`crates/muelle-shell/src/audio_outputs.rs`); on failure it opens Sound settings.
-     Hidden outputs: `Config::menu_bar_hidden_outputs`, chosen in Settings → Notch →
+     Hidden outputs: `Config::menu_bar_hidden_outputs`, chosen in Settings → Music player →
      Sound outputs (`audio_outputs` Tauri command).
 
 5. **Pets: the crab, the capybara and Olga** (`apps/dock/src/mascot.rs`): the cat, fox,
@@ -299,7 +299,7 @@ cd apps\settings; pnpm test; pnpm build
       (`CLIENT_ID`; redirect URI `http://127.0.0.1:8000/callback`, the sign-in listens on any
       free port, which PKCE allows). Authorization Code with PKCE, no client secret; scope
       `user-read-currently-playing` only. Personal apps need the owner to have Premium.
-    - Settings → Notch → Spotify connects (`spotify_connect`: the browser approves, a one-time
+    - Settings → Music player → Spotify connects (`spotify_connect`: the browser approves, a one-time
       listener on 127.0.0.1 takes the code) and disconnects. The sign-in lives in
       `%LOCALAPPDATA%\Muelle\spotify.bin`, encrypted for the Windows user (DPAPI), never in
       `config.json`. A refused renewal marks it expired, and Settings offers Reconnect.
@@ -363,7 +363,7 @@ cd apps\settings; pnpm test; pnpm build
     - The hands turn on the compositor (no measurable CPU). `Pace`: `Sweep`; `Minutes` without the
       second hand in energy saver, full screen or with animations off; `Rest` while covered.
     - Quiet (grey glass) while an app is in use. Click: Windows' Clock app, or Date & time settings
-      without it. Sizes only in its right-click menu; its switch is in Settings → Clock.
+      without it. Sizes only in its right-click menu; its switch is in Settings → Clocks.
     - Config: `desktopClock` (on), `desktopClockSize`, `desktopClockPlace` (the dock's own). Muelle
       0.1.28-ulf.18 and older drop them when they save.
     - Never tried: Explorer restart, wallpaper or display changes, full screen, energy saver,
@@ -371,7 +371,7 @@ cd apps\settings; pnpm test; pnpm build
 
 23. **Lock Screen clock on the desktop** (2026-12-23, from the owner's macOS screenshot): the date
     and the time in large numerals on the primary display, behind every window; clicks go through
-    it. Settings → Clock: switch, seven styles, four places, three sizes.
+    it. Settings → Clocks: switch, seven styles, four places, three sizes.
     - `apps/dock/src/lock_clock.rs` (the window, how signs change), `lock_clock/placement.rs`
       (sizes and places), `app/lock_clock.rs` (life cycle; one timer a minute, no animation in
       between), `gfx/lock_clock.rs` (`Measures` per style, `line_up`, the glass style),
@@ -394,7 +394,7 @@ cd apps\settings; pnpm test; pnpm build
     - A new style: a variant of `LockClockStyle` (`muelle-config`, `apps/settings/src/config.ts`),
       its `Measures`, `paint_under`/`paint_over`/`date_ink`, then `scripts/Export-ClockStyles.ps1`
       (the dock's code draws the pictures of the gallery in Settings: run it after any change of
-      looks), `LOCK_CLOCKS` in `visuals.tsx`, the gallery in `App.tsx`, and its name in `en.json`.
+      looks), `LOCK_CLOCKS` in `visuals.tsx`, the gallery in `pages/clocks.tsx`, and its name in `en.json`.
     - To look at one over a picture: the ignored test `preview_lock_clock`. To see a digit change:
       `native_lock_clock_changes_in_every_style` does it in a real window past the edge of the
       displays, and writes the frames (BGRA) to `MUELLE_LOCK_FRAMES`.
@@ -433,8 +433,8 @@ cd apps\settings; pnpm test; pnpm build
     already used), also for jump lists. `native_launch_target` (ignored test) shows what a program
     is opened with.
 
-27. **Wallpaper slideshow, and three wallpapers fewer** (2026-12-24): Settings → Appearance →
-    Wallpapers has a switch and an interval of 5, 15, 30, 45 or 60 minutes.
+27. **Wallpaper slideshow, and three wallpapers fewer** (2026-12-24): Settings → Wallpaper
+    has a switch and an interval of 5, 15, 30, 45 or 60 minutes.
     - `apps/dock/src/app/slideshow.rs` has the timer, so it goes on with Settings closed. The first
       change comes one whole interval after switching it on; choosing a wallpaper by hand starts the
       wait over, and so does restarting the dock. In the gallery's order, the same on every display.
@@ -499,7 +499,7 @@ cd apps\settings; pnpm test; pnpm build
     - The interface font's digits are not equally wide: `Gfx::counting_brush` gives each a cell of its own.
     - Since 2026-12-28 its place is the control center (item 30): the bar shows it only while it is under way
       (`away` in `draw_timer`: still drawn, for the capsule to grow out of its place, but out of sight and reach).
-      Settings → Notch → "Work timer always in the Notch" (`Config::menu_bar_timer`, off) keeps it there.
+      Settings → Notch → Contents → "Work timer always in the Notch" (`Config::menu_bar_timer`, off) keeps it there.
     - Not kept when the dock restarts; turning the menu bar off cancels it.
     - `native_timer_*` (ignored tests): in hidden bars, and filmed in a real bar past the edge of the
       displays (`MUELLE_TIMER_FRAMES`: a folder for the frames, BGRA). Run each in its own process.
@@ -554,7 +554,7 @@ cd apps\settings; pnpm test; pnpm build
       night light, so those were first tried by hand.
 
 31. **File Explorer can be taken out of the dock** (2026-12-28; the owner uses RustyFiles): right-click → Keep in Dock,
-    or drag it off, as any other app. It is the switch in Settings → Dock (`Config::pin_explorer`,
+    or drag it off, as any other app. It is the switch in Settings → Dock → Items (`Config::pin_explorer`,
     `App::set_explorer_pin`); unpinned, it shows only while one of its windows is open. Its place stays the first.
 
 32. **App tray and two named menus** (2026-12-29; design: `docs/superpowers/specs/2026-12-28-app-tray-and-menus-design.md`).
@@ -609,7 +609,7 @@ cd apps\settings; pnpm test; pnpm build
 
 35. **Start menu of our own** (2026-12-31; design: `docs/superpowers/specs/2026-12-31-start-menu-design.md`): the Windows
     key alone, or the dock's Start icon, opens a glass panel above the dock: search, group tabs, Most used, and tiles
-    of apps. It grows straight up from the dock's middle (`opens_from`), as the owner asked. Ctrl+Esc still opens Windows' own. Settings → Dock has a switch for it and one for the key
+    of apps. It grows straight up from the dock's middle (`opens_from`), as the owner asked. Ctrl+Esc still opens Windows' own. Settings → Start menu has a switch for it and one for the key
     (`Config::start_menu`, `start_menu_key`, both on).
     - **The key** (`crates/muelle-core/src/win_key.rs`: the rule; `crates/muelle-shell/src/win_key.rs`: a keyboard hook on
       its own thread): let go with nothing else pressed, an unused key is sent before it, so Windows' Start stays shut.
@@ -648,12 +648,25 @@ cd apps\settings; pnpm test; pnpm build
       goes through all of it with made-up apps on a desktop that is not shown; `native_key_should_let...` needs a PC
       idle for ten seconds. `MUELLE_START_REAL=1` pictures the owner's own apps (`MUELLE_START_FRAMES`): keep those here.
 
+36. **Settings: point at it** (approved 2026-12-31, picked by the owner among three clickable concepts; design:
+    `docs/superpowers/specs/2026-12-31-settings-point-at-it-design.md`): at the left a live picture of the desktop, the
+    list of topics and a search; at the right the chosen topic's settings, on tabs where there are many.
+    - An earlier rework (ten short pages with dropdowns, local branch `settings-rework`) they had rolled back: compacted it
+      looked worse and was harder to navigate. So: keep the pictures, add no dropdowns, and let a page fit without
+      scrolling (1060 x 700; only Wallpaper scrolls).
+    - `src/topics.ts` has the topics and their tabs (`PartId`); `src/pages/` one function for each part, giving its cards as
+      lists of settings; `src/App.tsx` the state, saving and the window around them.
+    - A new setting: a `Row`, `SubRow`, `VisualChoices` or `FeatureTile` with a `label` in its page. Search (`src/search.ts`)
+      reads the label, hint and choices off the setting itself: there is nothing to add to a list. One that depends on
+      something off elsewhere: `Need`, with the button that turns it on.
+    - The picture (`src/Desktop.tsx`) is drawn from the settings and shares the glass, clocks, mascots and items with the
+      pages' own (`visuals.tsx`). A thing in it is pointed at by its `data-topic`.
+    - The topics' icons (`src/icons.tsx`) are lines in one weight, in the colour of the text: the blue row is the only colour in
+      the list. Each has its middle in the grid's, and the names are centred by their capitals (`text-box`).
+    - The weather's part is always there, hidden on other pages: it refreshes the location when Settings opens.
+
 ## Open items
 
-- Settings is cramped, and the owner asked for a rework. The first one (ten short pages with dropdowns, local branch
-  `settings-rework`) they tried on 2026-12-30 and had rolled back: compacted it looked worse and was harder to
-  navigate. Go through it with them before building another. On 2026-12-31 they
-  asked to be reminded of it once the start menu is done.
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never
   offered it, check the Actions tab and fix the build first.
 - Tune the glass from the owner's screenshots. Knobs: tint alphas in `Theme::new`/`for_bar`

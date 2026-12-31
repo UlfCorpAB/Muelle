@@ -1,33 +1,19 @@
 import { useId, type ReactNode } from "react";
 
-interface CardProps {
-  /** Heading above the group, as macOS System Settings labels its groups. */
-  title?: string;
-  children: ReactNode;
-}
-
-export function Card({ title, children }: CardProps) {
-  if (!title) return <section className="card">{children}</section>;
-  return (
-    <section className="card-group" aria-label={title}>
-      <h2 className="card-title">{title}</h2>
-      <div className="card">{children}</div>
-    </section>
-  );
+export function Card({ children }: { children: ReactNode }) {
+  return <section className="card">{children}</section>;
 }
 
 interface RowProps {
   label: string;
   hint?: string;
-  icon?: ReactNode;
   stacked?: boolean;
   children: ReactNode;
 }
 
-export function Row({ label, hint, icon, stacked, children }: RowProps) {
+export function Row({ label, hint, stacked, children }: RowProps) {
   return (
     <div className={stacked ? "row row-stacked" : "row"}>
-      {icon ? <span className="row-icon">{icon}</span> : null}
       <div className="row-text">
         <span className="row-label">{label}</span>
         {hint ? <span className="row-hint">{hint}</span> : null}
@@ -37,7 +23,21 @@ export function Row({ label, hint, icon, stacked, children }: RowProps) {
   );
 }
 
-interface SubRowProps extends Omit<RowProps, "icon"> {
+interface NeedProps {
+  what: string;
+  why?: string;
+  action: string;
+  onAction: () => void;
+}
+
+/** What has to be on for the settings after it to do anything, and the way to turn it on. */
+export function Need({ what, why, action, onAction }: NeedProps) {
+  return <Row label={what} hint={why}>
+    <button type="button" className="push push-primary" onClick={onAction}>{action}</button>
+  </Row>;
+}
+
+interface SubRowProps extends RowProps {
   /** Whether the option it depends on is on; the row folds away while it is off. */
   open: boolean;
 }

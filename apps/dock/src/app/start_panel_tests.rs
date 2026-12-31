@@ -39,6 +39,15 @@ fn it_should_be_beside_a_dock_on_a_side() {
 }
 
 #[test]
+fn it_should_open_straight_away_from_the_dock() {
+    let from = |edge| opens_from(edge, (700, 608));
+    assert_eq!(from(Some(DockEdge::Bottom)), (350.0, 608.0));
+    assert_eq!(from(None), (350.0, 608.0));
+    assert_eq!(from(Some(DockEdge::Left)), (0.0, 304.0));
+    assert_eq!(from(Some(DockEdge::Right)), (700.0, 304.0));
+}
+
+#[test]
 fn it_should_fit_under_the_menu_bar_of_a_small_display() {
     let screen = rect(-1280, 0, 0, 720);
     let dock = rect(-1240, 640, -40, 712);
@@ -84,6 +93,134 @@ fn key(code: VIRTUAL_KEY) -> Event {
     })
 }
 
+/// What is lit, as the row it is or the app it stands for.
+fn lit_name(app: &App) -> Option<String> {
+    let open = app.start.open.as_ref()?;
+    match &open.view.spots().get(open.view.lit()?)?.what {
+        What::Row(row) => Some(open.results.rows.get(*row)?.name.clone()),
+        what => Some(app.start.catalog.get(what.app()?)?.about.name.clone()),
+    }
+}
+
+fn answer(typed: &str, names: &[&str], whole: bool) -> Answer {
+    let file = |name: &&str| muelle_shell::file_search::Found {
+        path: format!(r"C:\made-up\{name}"),
+        name: (*name).to_owned(),
+        changed: 1_700_000_000,
+        inside: None,
+        opener: None,
+    };
+    Answer {
+        typed: typed.into(),
+        files: names.iter().map(file).collect(),
+        folders: Vec::new(),
+        whole,
+    }
+}
+
+fn files_should_take_their_places(app: &mut App) -> Result<()> {
+    app.toggle_start()?;
+    app.start_event(Event::Text("bo".into()))?;
+    assert_eq!(lit_name(app).as_deref(), Some("Boat"));
+    // An answer to an older question is not shown.
+    app.take_files(answer("b", &["b.txt"], true))?;
+    let rows = |app: &App| {
+        let open = app.start.open.as_ref();
+        open.map_or(0, |open| open.results.rows.len())
+    };
+    let before = rows(app);
+    app.take_files(answer("bo", &["book.txt", "bones.txt"], false))?;
+    assert_eq!(rows(app), before + 2);
+    assert_eq!(
+        lit_name(app).as_deref(),
+        Some("Boat"),
+        "the first stays lit"
+    );
+    // What was gone to stays lit when more comes before it.
+    app.start_event(key(VK_DOWN))?;
+    assert_eq!(lit_name(app).as_deref(), Some("book.txt"));
+    let more = ["bolt.txt", "bond.txt", "book.txt", "bones.txt"];
+    app.take_files(answer("bo", &more, true))?;
+    assert_eq!(lit_name(app).as_deref(), Some("book.txt"));
+    // Tab goes through the kinds, and what was typed stays.
+    for kind in [Kind::Apps, Kind::Files] {
+        app.start_event(key(VK_TAB))?;
+        let open = app.start.open.as_ref().context("not open")?;
+        assert_eq!((open.page, open.field.text()), (Page::Found(kind), "bo"));
+    }
+    assert_eq!(lit_name(app).as_deref(), Some("bolt.txt"));
+    // Another letter goes on among the files; those that fit are still there.
+    app.start.open.as_mut().context("not open")?.files = None;
+    app.start_event(Event::Text("o".into()))?;
+    let open = app.start.open.as_ref().context("not open")?;
+    assert_eq!(open.page, Page::Found(Kind::Files));
+    // Without an index nothing is waited for.
+    assert!(open.answer.is_none());
+    app.start_event(key(VK_ESCAPE))?;
+    app.start_event(Event::Text("bo".into()))?;
+    app.take_files(answer("bo", &["book.txt"], true))?;
+    app.start_event(key(VK_DOWN))?;
+    let outside = app.start_event(key(VK_RETURN))?;
+    assert!(matches!(outside, Some(Outside::Open(path)) if path == r"C:\made-up\book.txt"));
+    assert!(!app.start_is_open());
+    // A setting opens too; nothing restarts by its first letters.
+    app.toggle_start()?;
+    app.start_event(Event::Text("reb".into()))?;
+    assert_eq!(lit_name(app), None);
+    assert!(app.start_event(key(VK_RETURN))?.is_none() && app.start_is_open());
+    app.start_event(key(VK_ESCAPE))?;
+    app.start_event(Event::Text("bluetooth".into()))?;
+    let outside = app.start_event(key(VK_RETURN))?;
+    assert!(matches!(outside, Some(Outside::Open(page)) if page == "ms-settings:bluetooth"));
+    // A sum is there at once. It is not copied: the clipboard is the owner's.
+    app.toggle_start()?;
+    app.start_event(Event::Text("6*7".into()))?;
+    assert_eq!(lit_name(app).as_deref(), Some("6*7 = 42"));
+    app.close_start_panel();
+    Ok(())
+}
+
+fn menus_should_change_what_is_shown(app: &mut App) -> Result<()> {
+    use crate::menu::MenuItem;
+    app.toggle_start()?;
+    app.start_event(Event::Text("cab".into()))?;
+    // Asked for with the keyboard, for what is lit.
+    let menu = app.start_event(key(VK_APPS))?.context("no menu")?;
+    let Outside::Menu(menu) = menu else {
+        anyhow::bail!("something else than a menu");
+    };
+    assert!(matches!(&menu.target, MenuTarget::StartApp(id) if id == "c:\\made-up\\cabin.exe"));
+    let submenu = |item: &MenuItem| match item {
+        MenuItem::Submenu { items, .. } => Some(items.len()),
+        _ => None,
+    };
+    assert_eq!(menu.items.iter().find_map(submenu), Some(6));
+    let id = "c:\\made-up\\cabin.exe";
+    let group = |app: &App| {
+        let index = app.start.catalog.with_id(id)?;
+        app.start
+            .catalog
+            .get(index)
+            .map(|app| (app.group, app.hidden))
+    };
+    // The third group, and then away.
+    app.start_app_command(id, 70 + 2)?;
+    assert_eq!(group(app), Some((Group::ALL[2], false)));
+    app.start_app_command(id, 60)?;
+    assert_eq!(group(app), Some((Group::ALL[2], true)));
+    assert_ne!(lit_name(app).as_deref(), Some("Cabin"), "it is still found");
+    app.start_event(Event::Text("in".into()))?;
+    assert_eq!(lit_name(app).as_deref(), Some("Cabin"), "by its whole name");
+    app.start_app_command(id, 60)?;
+    assert_eq!(group(app), Some((Group::ALL[2], false)));
+    let outside = app.start_app_command(id, crate::app::CMD_CHANGE_ICON)?;
+    assert!(matches!(outside, Some(Outside::ChangeIcon(ids)) if ids == [id]));
+    assert!(app.start_is_open(), "it stays for the new icon");
+    let outside = app.start_file_command(r"C:\made-up\a.txt".into(), crate::app::CMD_REVEAL);
+    assert!(matches!(outside, Some(Outside::Reveal(_))) && !app.start_is_open());
+    Ok(())
+}
+
 /// Opened, typed in, clicked, closed: with made-up apps, on a desktop that is
 /// not shown. Nothing is started: only what would be is looked at.
 #[test]
@@ -108,6 +245,7 @@ fn native_start_menu_should_work_from_the_key_to_the_app() -> Result<()> {
     ];
     app.start.catalog = Catalog::of(made_up(&names));
     app.start.read = Some(Instant::now());
+    app.start.search_files = false;
     let page = |app: &App| app.start.open.as_ref().map(|open| open.page);
     let lit = |app: &App| {
         let open = app.start.open.as_ref()?;
@@ -143,14 +281,16 @@ fn native_start_menu_should_work_from_the_key_to_the_app() -> Result<()> {
     // Typing finds, Escape forgets it, and again closes.
     app.toggle_start()?;
     app.start_event(Event::Text("an".into()))?;
-    assert_eq!(page(app), Some(Page::Found));
+    assert_eq!(page(app), Some(Page::Found(Kind::All)));
     assert_eq!(lit(app).as_deref(), Some("Anchor"));
     app.start_event(Event::Text("xq".into()))?;
     assert_eq!(lit(app), None, "nothing is called that");
     app.start_event(key(VK_BACK))?;
     app.start_event(key(VK_BACK))?;
-    app.start_event(key(VK_DOWN))?;
+    app.start_event(key(VK_RIGHT))?;
     assert_eq!(lit(app).as_deref(), Some("Island"));
+    app.start_event(key(VK_LEFT))?;
+    assert_eq!(lit(app).as_deref(), Some("Anchor"));
     app.start_event(key(VK_ESCAPE))?;
     assert_eq!(page(app), Some(Page::Home));
     app.start_event(key(VK_ESCAPE))?;
@@ -159,7 +299,7 @@ fn native_start_menu_should_work_from_the_key_to_the_app() -> Result<()> {
     // Tab goes through the tabs, and around.
     app.toggle_start()?;
     app.start_event(key(VK_TAB))?;
-    assert_eq!(page(app), Some(Page::of_tab(1)));
+    assert_eq!(page(app), Some(Page::Home.beside(1)));
     app.start_event(key(VK_BACK))?;
     assert_eq!(page(app), Some(Page::Home));
 
@@ -189,6 +329,9 @@ fn native_start_menu_should_work_from_the_key_to_the_app() -> Result<()> {
     pump(COMING);
     app.start_timer();
     assert!(app.start.leaving.is_none());
+
+    files_should_take_their_places(app)?;
+    menus_should_change_what_is_shown(app)?;
 
     // Now it is the one used most, and first in its row.
     app.toggle_start()?;

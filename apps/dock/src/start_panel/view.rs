@@ -4,8 +4,8 @@
 use super::{
     catalog::{Catalog, Shelf},
     layout::{
-        BIG, FIELD, ICON, ICON_TOP, NAME, NAME_TOP, PAD, PAGE, RADIUS, ROW_ICON, SMALL, SMALL_GAP,
-        Spot, What, contains, end, field, power, tabs,
+        BIG, FIELD, ICON, ICON_TOP, NAME, NAME_TOP, OPENER, PAD, PAGE, PAPER, Page, RADIUS, SMALL,
+        SMALL_GAP, SQUARE, Spot, What, contains, end, field, power, tabs,
     },
     pictures::{Pictures, Wanted},
 };
@@ -26,7 +26,7 @@ use crate::{
 use anyhow::Result;
 use muelle_core::layout::Rect;
 use muelle_shell::system;
-use std::{collections::HashMap, path::PathBuf};
+use std::{cell::OnceCell, collections::HashMap, path::PathBuf};
 use windows::{
     UI::{
         Color,
@@ -42,13 +42,17 @@ use windows_numerics::{Vector2, Vector3};
 
 pub const CLOSE_MS: u64 = 200;
 const OPEN_MS: u64 = 420;
-/// How small it starts out, at the Start icon.
+/// How small it starts out, at the dock.
 const FROM: f32 = 0.35;
 const PAGE_MS: u64 = 200;
 const SCROLL_MS: u64 = 220;
 /// How far past the opening a page is drawn already.
 const AHEAD: f32 = 240.0;
 const PRESSED: f32 = 0.88;
+/// A panel has to be so wide for the dates at the end of its rows.
+const DATED: f32 = 520.0;
+/// From a row's side to its picture, and from there to its name.
+const ROW_PAD: f32 = 12.0;
 /// In the search field, up to its text.
 const TEXT_AT: f32 = 15.0 + 17.0 + 10.0;
 
@@ -60,6 +64,9 @@ struct Palette {
     /// Behind the field, the tiles and the power button, and their edges.
     fill: D2D1_COLOR_F,
     edge: D2D1_COLOR_F,
+    /// Behind a symbol in a row, and around a file's page.
+    square: D2D1_COLOR_F,
+    page_line: D2D1_COLOR_F,
     /// Under what is pointed at.
     lit: Color,
     /// The lit tab, and what is written on it.
@@ -86,6 +93,8 @@ impl Palette {
                 soft: paint(20, 20, 24, 0.68),
                 fill: paint(255, 255, 255, 0.5),
                 edge: paint(255, 255, 255, 0.7),
+                square: paint(20, 20, 24, 0.1),
+                page_line: paint(20, 20, 24, 0.2),
                 lit: color(0, 0, 0, 24),
                 pill: color(27, 27, 31, 232),
                 on_pill: paint(255, 255, 255, 1.0),
@@ -101,6 +110,8 @@ impl Palette {
                 soft: paint(255, 255, 255, 0.72),
                 fill: paint(255, 255, 255, 0.13),
                 edge: paint(255, 255, 255, 0.22),
+                square: paint(255, 255, 255, 0.16),
+                page_line: paint(255, 255, 255, 0.0),
                 lit: color(255, 255, 255, 38),
                 pill: color(255, 255, 255, 235),
                 on_pill: paint(27, 27, 31, 1.0),
@@ -123,10 +134,28 @@ pub struct Face {
     pub chosen: Option<PathBuf>,
 }
 
+/// Something that was found, as it looks on its line.
+#[derive(Clone, Debug)]
+pub struct Line {
+    pub badge: Badge,
+    pub name: String,
+    pub about: String,
+    pub when: String,
+}
+
+#[derive(Clone, Debug)]
+pub enum Badge {
+    Sign(Sign),
+    /// A page with the icon of the app that opens it, if one does.
+    Paper(Option<Face>),
+}
+
 /// What a page is made of.
 pub struct Sheet {
     pub spots: Vec<Spot>,
     pub faces: HashMap<usize, Face>,
+    /// By the numbers of the rows.
+    pub lines: Vec<Line>,
     pub shelf_names: fn(Shelf) -> &'static str,
 }
 
@@ -155,8 +184,14 @@ impl Sheet {
         Self {
             spots,
             faces,
+            lines: Vec::new(),
             shelf_names,
         }
+    }
+
+    pub fn with(mut self, lines: Vec<Line>) -> Self {
+        self.lines = lines;
+        self
     }
 }
 
@@ -178,7 +213,10 @@ impl Sheet {
         let icons = self.spots.iter().flat_map(|spot| match &spot.what {
             What::App(app) => vec![of(app, ICON)],
             What::Big(app) => vec![of(app, BIG)],
-            What::Found(app) => vec![of(app, ROW_ICON)],
+            What::Row(row) => match self.lines.get(*row).map(|line| &line.badge) {
+                Some(Badge::Paper(Some(face))) => vec![Some(face.wanted(OPENER, scale))],
+                _ => Vec::new(),
+            },
             What::Few(_, few) => few.iter().map(|app| of(app, SMALL)).collect(),
             _ => Vec::new(),
         });
@@ -198,6 +236,8 @@ struct Tab {
     rect: Rect,
     /// Its word in the usual colour and in that of the lit one.
     words: [SpriteVisual; 2],
+    /// Which of them are to be seen.
+    shows: [bool; 2],
 }
 
 /// Light on something: a rounded area, from the page's or the panel's corner.
@@ -215,9 +255,11 @@ pub struct View {
     /// In logical pixels.
     size: (f32, f32),
     line: TextLine,
-    tabs: Vec<Tab>,
+    /// The groups, and the kinds of what was found.
+    tabs: [Vec<Tab>; 2],
     pill: CompositionRoundedRectangleGeometry,
-    lit_tab: usize,
+    /// Which of those, and which tab of them.
+    lit_tab: (usize, usize),
     power: Glow,
     /// What a page shows through, down to the panel's rounded end.
     opening: ContainerVisual,
@@ -227,6 +269,7 @@ pub struct View {
     built: HashMap<usize, Built>,
     /// Icons already on the compositor's side.
     brushes: HashMap<Wanted, CompositionSurfaceBrush>,
+    paper: OnceCell<CompositionSurfaceBrush>,
     scroll: f32,
     lit: Option<usize>,
     pressed: Option<usize>,
@@ -247,7 +290,7 @@ impl View {
         scale: f32,
         size: (f32, f32),
         place: Place,
-        tab_words: &[&str],
+        tab_words: [&[&str]; 2],
     ) -> Result<Self> {
         let c = gfx.compositor.clone();
         let palette = Palette::new(look.light);
@@ -344,18 +387,15 @@ impl View {
         let symbol = sign(Sign::Power, button, (FIELD - side) / 2.0, side, palette.ink)?;
         sprite(&symbol, at, large)?;
 
-        let caption = |text| Caption {
-            text,
-            size: 13.0 * scale,
-            weight: 500,
-            room: (px(200.0), px(32.0)),
-            centred: true,
-        };
-        let widths: Result<Vec<f32>> = tab_words
-            .iter()
-            .map(|word| Ok(gfx.caption_width(caption(word))? / scale))
-            .collect();
-        let places = tabs(size.0, &widths?);
+        fn caption(text: &str, scale: f32, room: (f32, f32)) -> Caption<'_> {
+            Caption {
+                text,
+                size: 13.0 * scale,
+                weight: 500,
+                room,
+                centred: true,
+            }
+        }
         let row = c.CreateShapeVisual()?;
         row.SetSize(Vector2::new(whole.X, px(PAGE)))?;
         layers.InsertAtTop(&row)?;
@@ -363,19 +403,29 @@ impl View {
         let shape = c.CreateSpriteShapeWithGeometry(&pill)?;
         shape.SetFillBrush(&c.CreateColorBrushWithColor(palette.pill)?)?;
         row.Shapes()?.Append(&shape)?;
-        let mut built_tabs = Vec::new();
-        for (rect, word) in places.iter().zip(tab_words) {
-            let (at, room) = ((px(rect.x), px(rect.y)), (px(rect.width), px(rect.height)));
-            let written = Caption {
-                room,
-                ..caption(word)
+        let build_tabs = |words: &[&str]| -> Result<Vec<Tab>> {
+            let widths: Result<Vec<f32>> = words
+                .iter()
+                .map(|word| {
+                    let caption = caption(word, scale, (px(200.0), px(32.0)));
+                    Ok(gfx.caption_width(caption)? / scale)
+                })
+                .collect();
+            let places = tabs(size.0, &widths?);
+            let build = |(rect, word): (Rect, &&str)| {
+                let (at, room) = ((px(rect.x), px(rect.y)), (px(rect.width), px(rect.height)));
+                let written = caption(word, scale, room);
+                let word = |ink| sprite(&gfx.caption(written, ink)?, at, room);
+                Ok(Tab {
+                    rect,
+                    words: [word(palette.ink)?, word(palette.on_pill)?],
+                    shows: [true; 2],
+                })
             };
-            let word = |ink| sprite(&gfx.caption(written, ink)?, at, room);
-            built_tabs.push(Tab {
-                rect: *rect,
-                words: [word(palette.ink)?, word(palette.on_pill)?],
-            });
-        }
+            places.into_iter().zip(words).map(build).collect()
+        };
+        let [groups, kinds] = tab_words;
+        let built_tabs = [build_tabs(groups)?, build_tabs(kinds)?];
 
         let page = c.CreateContainerVisual()?;
         let glow = Glow::new(&c, palette.lit)?;
@@ -389,7 +439,7 @@ impl View {
             line,
             tabs: built_tabs,
             pill,
-            lit_tab: 0,
+            lit_tab: (0, 0),
             power,
             opening,
             page,
@@ -397,15 +447,17 @@ impl View {
             sheet: Sheet {
                 spots: Vec::new(),
                 faces: HashMap::new(),
+                lines: Vec::new(),
                 shelf_names: |_| "",
             },
             built: HashMap::new(),
             brushes: HashMap::new(),
+            paper: OnceCell::new(),
             scroll: 0.0,
             lit: None,
             pressed: None,
         };
-        view.place_pill(0, false)?;
+        view.place_pill((0, 0), false)?;
         Ok(view)
     }
 
@@ -565,19 +617,42 @@ impl View {
                     self.icon(&mut built, &body, *app, place(x, y, SMALL, SMALL))?;
                 }
             }
-            What::Found(app) => {
-                let y = (rect.height - ROW_ICON) / 2.0;
-                let at = place(12.0, y, ROW_ICON, ROW_ICON);
-                self.icon(&mut built, &body, *app, at)?;
-                let x = 12.0 + ROW_ICON + 12.0;
-                let room = place(x, 0.0, rect.width - x - 12.0, rect.height);
-                let name = self.name_of(*app);
-                add(&words(name, 14.0, 500, room, false, ink)?, &body)?;
+            What::Row(row) => {
+                let Some(line) = self.sheet.lines.get(*row) else {
+                    return Ok(built);
+                };
+                // Only its picture gives in.
+                let badge = self.c.CreateContainerVisual()?;
+                body.Children()?.InsertAtTop(&badge)?;
+                badge.SetSize(body.Size()?)?;
+                built.body = badge.clone();
+                self.badge(gfx, &mut built, &badge, line, rect.height)?;
+                let start = ROW_PAD + SQUARE + ROW_PAD;
+                let mut end = rect.width - ROW_PAD;
+                if !line.when.is_empty() && self.size.0 >= DATED {
+                    let caption = Caption {
+                        text: &line.when,
+                        size: 12.5 * self.scale,
+                        weight: 400,
+                        room: (self.px(200.0), self.px(NAME)),
+                        centred: false,
+                    };
+                    let wide = (gfx.caption_width(caption)? / self.scale).ceil();
+                    let room = place(end - wide, 0.0, wide + 1.0, rect.height);
+                    add(&words(&line.when, 12.5, 400, room, false, soft)?, &body)?;
+                    end -= wide + ROW_PAD;
+                }
+                let top = (rect.height - 35.0) / 2.0;
+                let name = place(start, top, end - start, 18.0);
+                add(&words(&line.name, 14.0, 500, name, false, ink)?, &body)?;
+                let about = place(start, top + 18.0, end - start, 17.0);
+                add(&words(&line.about, 12.5, 400, about, false, soft)?, &body)?;
             }
         }
         // It gives in towards the middle of its icon.
         let middle = match what {
             What::App(_) => (rect.width / 2.0, ICON_TOP + ICON / 2.0),
+            What::Row(_) => (ROW_PAD + SQUARE / 2.0, rect.height / 2.0),
             _ => (rect.width / 2.0, rect.height / 2.0),
         };
         let middle = Vector3::new(middle.0 * self.scale, middle.1 * self.scale, 0.0);
@@ -590,11 +665,86 @@ impl View {
         face.map_or("", |face| face.name.as_str())
     }
 
+    /// The picture at the start of a row so high.
+    fn badge(
+        &self,
+        gfx: &Gfx,
+        built: &mut Built,
+        on: &ContainerVisual,
+        line: &Line,
+        high: f32,
+    ) -> Result<()> {
+        let layers = on.Children()?;
+        let place = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        match &line.badge {
+            Badge::Sign(sign) => {
+                let whole = place(ROW_PAD, (high - SQUARE) / 2.0, SQUARE, SQUARE);
+                let side = self.px(SQUARE);
+                let plate = gfx.plate(Plate {
+                    size: (side, side),
+                    radius: 9.0 * self.scale,
+                    fill: self.palette.square,
+                    edge: self.palette.edge,
+                    line: 0.0,
+                })?;
+                layers.InsertAtTop(&self.sprite(&plate, whole)?)?;
+                // In the middle to the pixel: as far from either side.
+                let mut large = self.px(18.0);
+                large -= (side - large) % 2.0;
+                let marks = [Mark::Sign {
+                    sign: *sign,
+                    at: ((side - large) / 2.0, (side - large) / 2.0),
+                    side: large,
+                    ink: self.palette.ink,
+                }];
+                let sign = gfx.menu_sheet(side, side, &marks)?;
+                layers.InsertAtTop(&self.sprite(&sign, whole)?)?;
+            }
+            Badge::Paper(opener) => {
+                let (wide, tall) = PAPER;
+                let x = ROW_PAD + (SQUARE - wide) / 2.0;
+                let y = (high - tall) / 2.0;
+                let paper = match self.paper.get() {
+                    Some(paper) => paper,
+                    None => {
+                        let size = (self.px(wide), self.px(tall));
+                        let own = paint(247, 247, 250, 1.0);
+                        let folded = paint(201, 203, 214, 1.0);
+                        let inks = [own, folded, self.palette.page_line];
+                        let paper = gfx.paper(size, self.px(9.0), inks)?;
+                        self.paper.get_or_init(|| paper)
+                    }
+                };
+                layers.InsertAtTop(&self.sprite(paper, place(x, y, wide, tall))?)?;
+                if let Some(face) = opener {
+                    // A little lower, for the folded corner.
+                    let down = (tall - OPENER) / 2.0 + 2.5;
+                    let at = place(x + (wide - OPENER) / 2.0, y + down, OPENER, OPENER);
+                    self.picture(built, on, face, at)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Room for an app's icon, which `fill` puts there.
     fn icon(&self, built: &mut Built, on: &ContainerVisual, app: usize, rect: Rect) -> Result<()> {
-        let Some(face) = self.sheet.faces.get(&app) else {
-            return Ok(());
-        };
+        let face = self.sheet.faces.get(&app);
+        face.map_or(Ok(()), |face| self.picture(built, on, face, rect))
+    }
+
+    fn picture(
+        &self,
+        built: &mut Built,
+        on: &ContainerVisual,
+        face: &Face,
+        rect: Rect,
+    ) -> Result<()> {
         let wanted = face.wanted(rect.width, self.scale);
         let sprite = self.c.CreateSpriteVisual()?;
         sprite.SetSize(Vector2::new(self.px(rect.width), self.px(rect.height)))?;
@@ -657,7 +807,8 @@ impl View {
     }
 
     pub fn tab_at(&self, point: (f32, f32)) -> Option<usize> {
-        self.tabs.iter().position(|tab| contains(tab.rect, point))
+        let tabs = &self.tabs[self.lit_tab.0];
+        tabs.iter().position(|tab| contains(tab.rect, point))
     }
 
     pub fn is_on_power(&self, point: (f32, f32)) -> bool {
@@ -669,7 +820,6 @@ impl View {
     }
 
     /// Where a place is on the panel now, in logical pixels.
-    #[cfg(test)]
     pub fn rect_of(&self, at: usize) -> Option<Rect> {
         let rect = self.sheet.spots.get(at)?.rect;
         Some(Rect {
@@ -723,32 +873,37 @@ impl View {
         Ok(())
     }
 
-    /// Lights a tab. `None`: none of them, while something is typed.
-    pub fn choose_tab(&mut self, tab: usize) -> Result<()> {
+    /// Lights a page's tab, among those that belong with it.
+    pub fn choose_tab(&mut self, page: Page) -> Result<()> {
+        let tab = (usize::from(page.is_found()), page.tab());
         if tab == self.lit_tab {
             return Ok(());
         }
         self.place_pill(tab, system::animations_enabled())
     }
 
-    fn place_pill(&mut self, tab: usize, slowly: bool) -> Result<()> {
-        let Some(rect) = self.tabs.get(tab).map(|tab| tab.rect) else {
+    fn place_pill(&mut self, lit_tab: (usize, usize), slowly: bool) -> Result<()> {
+        let (set, tab) = lit_tab;
+        let Some(rect) = self.tabs[set].get(tab).map(|tab| tab.rect) else {
             return Ok(());
         };
-        let before = std::mem::replace(&mut self.lit_tab, tab);
+        self.lit_tab = lit_tab;
         let at = Vector2::new(self.px(rect.x), self.px(rect.y));
         let size = Vector2::new(self.px(rect.width), self.px(rect.height));
         let radius = size.Y / 2.0;
         self.pill.SetCornerRadius(Vector2::new(radius, radius))?;
-        for (index, tab) in self.tabs.iter().enumerate() {
-            let lit = index == self.lit_tab;
-            for (word, shows) in tab.words.iter().zip([!lit, lit]) {
-                let to = if shows { 1.0 } else { 0.0 };
-                let changes = index == before || lit;
-                if slowly && changes {
-                    fade(&self.c, &word.cast::<ContainerVisual>()?, 1.0 - to, to, 160)?;
-                } else {
-                    word.SetOpacity(to)?;
+        for (at, tabs) in self.tabs.iter_mut().enumerate() {
+            for (index, tab) in tabs.iter_mut().enumerate() {
+                let (here, lit) = (at == set, index == lit_tab.1);
+                let shows = [here && !lit, here && lit];
+                let before = std::mem::replace(&mut tab.shows, shows);
+                for (word, (shows, before)) in tab.words.iter().zip(shows.iter().zip(before)) {
+                    let to = if *shows { 1.0 } else { 0.0 };
+                    if !slowly {
+                        word.SetOpacity(to)?;
+                    } else if *shows != before {
+                        fade(&self.c, &word.cast::<ContainerVisual>()?, 1.0 - to, to, 160)?;
+                    }
                 }
             }
         }
@@ -809,7 +964,7 @@ impl View {
         }
     }
 
-    /// Grows out of the Start icon.
+    /// Grows up from the dock.
     pub fn open(&self) -> Result<()> {
         if !system::animations_enabled() {
             return Ok(());
@@ -819,7 +974,7 @@ impl View {
         fade(&self.c, &self.panel, 0.0, 1.0, 170)
     }
 
-    /// Back into it.
+    /// Back down to it.
     pub fn close(&self) -> Result<()> {
         self.grow(1.0, FROM, CLOSE_MS, [(0.4, 0.0), (1.0, 0.7)])?;
         fade(&self.c, &self.panel, 1.0, 0.0, CLOSE_MS - 30)

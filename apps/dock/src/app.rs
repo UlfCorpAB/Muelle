@@ -504,8 +504,9 @@ pub(crate) enum Outside {
         program: String,
     },
     ShowDesktop,
-    /// Ask for a picture to draw in place of the app's icon.
-    ChangeIcon(String),
+    /// Ask for a picture to draw in place of an app's icon, for every id that
+    /// it is known by.
+    ChangeIcon(Vec<String>),
     /// Move a window to the display at `at` and bring it to the front.
     MoveToScreen {
         hwnd: isize,
@@ -559,6 +560,9 @@ enum MenuTarget {
     Clock,
     /// The start menu's power button.
     StartPower,
+    /// An app in the start menu, by its id there, and a file or folder found.
+    StartApp(String),
+    StartFile(String),
     /// The menu bar's Caffeine button; its menu opened at the point.
     Caffeine(POINT),
     Entry {

@@ -6,7 +6,6 @@ const WORDS: Words = Words {
     all_apps: "All apps",
     recent: "Recent",
     a_to_z: "A to Z",
-    nothing: "Nothing",
     empty: "Empty",
 };
 
@@ -21,6 +20,17 @@ fn full_home(width: f32) -> Vec<Spot> {
         },
         &WORDS,
     )
+}
+
+/// A page with something of each kind.
+fn all_kinds(columns: usize) -> Vec<Part> {
+    vec![
+        Part::Rows(0..1),
+        Part::Heading("Apps"),
+        Part::Apps((0..columns).collect()),
+        Part::Heading("Files"),
+        Part::Rows(1..6),
+    ]
 }
 
 fn overlap(one: Rect, two: Rect) -> bool {
@@ -48,7 +58,7 @@ fn nothing_should_lie_over_something_else_or_past_the_sides() {
         for spots in [
             full_home(width),
             shelf(width, Shelf::All, &(0..60).collect::<Vec<_>>(), &WORDS),
-            found(width, &[1, 2, 3], &WORDS),
+            found(width, &all_kinds(columns(width)), None),
         ] {
             for (at, one) in spots.iter().enumerate() {
                 let end = one.rect.x + one.rect.width;
@@ -172,9 +182,44 @@ fn tabs_should_fit_whatever_the_width() {
 }
 
 #[test]
+fn arrows_should_go_through_everything_found() {
+    let spots = found(WIDTH, &all_kinds(7), None);
+    let mut at = None;
+    let mut seen = Vec::new();
+    while let Some(next) = step(&spots, at, Toward::Down) {
+        seen.push(spots[next].what.clone());
+        at = Some(next);
+    }
+    let app = |what: &What| matches!(what, What::App(_));
+    assert_eq!(seen[0], What::Row(0));
+    assert_eq!(seen.iter().filter(|what| app(what)).count(), 1);
+    assert_eq!(seen.last(), Some(&What::Row(5)));
+    assert_eq!(seen.len(), 7, "the sum, one of the apps, five files");
+    // The first row is not under a heading.
+    assert_eq!(spots[0].rect.y, 8.0);
+}
+
+#[test]
+fn nothing_should_be_said_only_when_there_is_nothing() {
+    let says = |parts: &[Part], nothing| {
+        let spots = found(WIDTH, parts, nothing);
+        spots
+            .iter()
+            .any(|spot| matches!(spot.what, What::Nothing(_)))
+    };
+    assert!(says(&[], Some("Nothing")));
+    assert!(!says(&[], None), "files may still come");
+    assert!(!says(&[Part::Rows(0..1)], Some("Nothing")));
+}
+
+#[test]
 fn pages_and_tabs_should_agree() {
-    for tab in 0..7 {
-        assert_eq!(Page::of_tab(tab).tab(), tab);
+    assert_eq!((Page::Home.tabs(), Page::Found(Kind::All).tabs()), (7, 5));
+    for from in [Page::Home, Page::Found(Kind::Files)] {
+        for tab in 0..from.tabs() {
+            let page = from.beside(tab);
+            assert_eq!((page.tab(), page.is_found()), (tab, from.is_found()));
+        }
     }
     assert_eq!(Page::Shelf(Shelf::Recent).tab(), 0);
     assert_eq!(size((2000.0, 1300.0)), (WIDTH, HEIGHT));

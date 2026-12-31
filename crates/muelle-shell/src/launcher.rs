@@ -1,4 +1,5 @@
 use std::{
+    path::Path,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
@@ -6,7 +7,7 @@ use std::{
 use thiserror::Error;
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT, WPARAM},
+        Foundation::{CloseHandle, ERROR_NO_ASSOCIATION, HANDLE, HWND, LPARAM, RECT, WPARAM},
         Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
         System::{
             Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetErrorMode},
@@ -30,7 +31,7 @@ use windows::{
             },
         },
     },
-    core::{HSTRING, PCWSTR, w},
+    core::{HRESULT, HSTRING, PCWSTR, w},
 };
 
 #[derive(Debug, Error)]
@@ -51,8 +52,24 @@ pub(crate) fn allow_foreground() {
 }
 
 pub fn open(id: &str) -> Result<(), LaunchError> {
-    shell_execute(w!("open"), id, None)
+    let nothing_does = |opened: &Result<(), LaunchError>| {
+        let code = opened.as_ref().err().map(|error| error.code);
+        code == Some(NO_APP.0 as isize)
+    };
+    let mut opened = shell_execute(w!("open"), id, None);
+    if nothing_does(&opened) {
+        // What a double click does, where that is called something else: the
+        // Control Panel's pages, or files that an app only edits or plays.
+        opened = shell_execute(PCWSTR::null(), id, None);
+    }
+    if nothing_does(&opened) && Path::new(id).is_file() {
+        // No app opens files of this kind: Windows asks which one should.
+        opened = shell_execute(w!("openas"), id, None);
+    }
+    opened
 }
+
+const NO_APP: HRESULT = ERROR_NO_ASSOCIATION.to_hresult();
 
 /// Opens `id` as administrator, with the UAC prompt, as the taskbar's
 /// "Run as administrator" and Ctrl+Shift+click do.

@@ -194,12 +194,16 @@ impl App {
     /// Draws `icon` for the app `id` from now on, in place of its own. Muelle
     /// keeps a copy, so the app's updates and the original file do not
     /// matter. A failure is logged and told; the icon stays as it was.
-    pub(super) fn change_icon(&mut self, id: &str, icon: &IconImage) {
+    /// `ids`: all that one app is known by.
+    pub(super) fn change_icon(&mut self, ids: &[String], icon: &IconImage) {
+        let Some(id) = ids.first() else {
+            return;
+        };
         let folder = custom_icons::folder();
         let file = chosen_icon_file(id);
         let path = folder.join(&file);
         let mut chosen = self.config.custom_icons.clone();
-        chosen.insert(id.to_owned(), file);
+        chosen.extend(ids.iter().map(|id| (id.clone(), file.clone())));
         let saved = fs::create_dir_all(&folder)
             .map_err(anyhow::Error::from)
             .and_then(|()| Ok(custom_icons::save(icon, &path)?))
@@ -212,11 +216,11 @@ impl App {
     }
 
     /// Draws the app's own icon again.
-    pub(super) fn restore_icon(&mut self, id: &str) {
+    pub(super) fn restore_icon(&mut self, ids: &[String]) {
         let mut chosen = self.config.custom_icons.clone();
-        chosen.remove(id);
+        chosen.retain(|id, _| !ids.contains(id));
         if let Err(error) = self.save_chosen_icons(chosen) {
-            muelle_shell::log::line(&format!("restaurar el icono de `{id}`: {error:#}"));
+            muelle_shell::log::line(&format!("restaurar el icono de {ids:?}: {error:#}"));
             shell_work::notify_not_started();
         }
     }

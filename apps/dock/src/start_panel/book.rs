@@ -1,11 +1,11 @@
 //! What the start menu remembers from one day to the next: how much each app
-//! is used, and when it was first seen here. Only on this PC, and nothing in
-//! it is ever logged.
-use muelle_core::apps::Use;
+//! is used, when it was first seen here, the group the owner put it in and
+//! whether they hid it. Only on this PC, and nothing in it is ever logged.
+use muelle_core::apps::{Group, Use};
 use muelle_shell::{app_counts::Count, app_list::Installed};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     env, fs,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -25,6 +25,9 @@ struct Pages {
     used: HashMap<String, Used>,
     /// In seconds since 1970; 0 for those here from before.
     seen: HashMap<String, u64>,
+    /// The groups that were chosen, by their keys.
+    groups: HashMap<String, String>,
+    hidden: BTreeSet<String>,
 }
 
 #[derive(Debug, Default)]
@@ -133,6 +136,28 @@ impl Book {
             let Used { score, at } = *used;
             Use { score, at }.worth(now)
         })
+    }
+
+    /// The group it was put in, if it was.
+    pub fn group(&self, id: &str) -> Option<Group> {
+        Group::of_key(self.pages.groups.get(id)?)
+    }
+
+    pub fn put_in(&mut self, id: &str, group: Group) {
+        let groups = &mut self.pages.groups;
+        groups.insert(id.to_owned(), group.key().to_owned());
+    }
+
+    pub fn is_hidden(&self, id: &str) -> bool {
+        self.pages.hidden.contains(id)
+    }
+
+    pub fn hide(&mut self, id: &str, hides: bool) {
+        if hides {
+            self.pages.hidden.insert(id.to_owned());
+        } else {
+            self.pages.hidden.remove(id);
+        }
     }
 
     /// When it came here; 0 if it always was or nobody knows.
@@ -265,6 +290,10 @@ mod tests {
         assert!(book.opened("a", 1_000));
         assert!(!book.opened("a", 1_010), "the same time");
         assert!(book.opened("a", 2_000));
+        book.put_in("a", Group::Games);
+        book.hide("a", true);
+        book.hide("b", true);
+        book.hide("b", false);
         book.save();
         let again = Book::open(&file);
         fs::write(&file, b"not a book").unwrap();
@@ -272,6 +301,11 @@ mod tests {
         let _ = fs::remove_file(&file);
         assert_eq!(again.pages, book.pages);
         assert!(again.worth("a", 2_000) > 1.9);
+        assert_eq!(
+            (again.group("a"), again.group("b")),
+            (Some(Group::Games), None)
+        );
+        assert!(again.is_hidden("a") && !again.is_hidden("b"));
         assert_eq!(broken.pages, Pages::default());
     }
 }

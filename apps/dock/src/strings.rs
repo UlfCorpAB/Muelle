@@ -115,6 +115,23 @@ pub struct Strings {
     pub desk_open: &'static str,
     pub start_search: &'static str,
     pub start_all: &'static str,
+    /// While something is typed: the tabs, and what stands under each name.
+    pub start_apps: &'static str,
+    pub start_files: &'static str,
+    pub start_folders: &'static str,
+    pub start_settings: &'static str,
+    pub start_setting: &'static str,
+    pub start_power: &'static str,
+    pub start_copies: &'static str,
+    /// Words found in a file, or that they are in one that is there.
+    pub start_inside: &'static str,
+    pub start_inside_somewhere: &'static str,
+    pub start_today: &'static str,
+    pub start_yesterday: &'static str,
+    /// In an app's menu.
+    pub start_move: &'static str,
+    pub start_hide: &'static str,
+    pub start_unhide: &'static str,
     pub start_music: &'static str,
     pub start_creativity: &'static str,
     pub start_games: &'static str,

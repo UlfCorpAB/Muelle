@@ -926,6 +926,7 @@ pub(super) unsafe extern "system" fn wndproc(
         super::start_panel::KEY => with_app_then("menú de inicio", App::start_key),
         super::start_panel::READ => with_app_then("menú de inicio", App::start_read),
         super::start_panel::PICTURES => with_app("menú de inicio", App::start_pictures),
+        super::start_panel::FILES => with_app("menú de inicio", App::start_files),
         WM_TIMER if w.0 == super::start_panel::TIMER => with_app("menú de inicio", |app| {
             app.start_timer();
             Ok(())

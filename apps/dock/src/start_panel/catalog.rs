@@ -9,6 +9,8 @@ use std::path::Path;
 pub struct App {
     pub about: Installed,
     pub group: Group,
+    /// Only its whole name finds it: the owner hid it.
+    pub hidden: bool,
     /// Its name as it is searched.
     folded: String,
     /// No other app here opens the same program.
@@ -39,7 +41,7 @@ impl Shelf {
 /// So many are "recently added": four rows.
 const RECENT: usize = 28;
 /// More than anyone looks through: they type on.
-const FOUND: usize = 40;
+const FOUND: usize = 98;
 
 #[derive(Debug, Default)]
 pub struct Catalog {
@@ -56,12 +58,24 @@ impl Catalog {
         }
         let apps = installed.into_iter().map(|about| App {
             group: guess(&about.name, &about.program),
+            hidden: false,
             folded: fold(&about.name),
             alone: programs.get(&about.program) == Some(&1),
             about,
         });
         Self {
             apps: apps.collect(),
+        }
+    }
+
+    /// Puts the apps where the owner did, and the others where they seem to
+    /// belong.
+    pub fn arrange(&mut self, book: &Book) {
+        for app in &mut self.apps {
+            let id = &app.about.id;
+            let guessed = || guess(&app.about.name, &app.about.program);
+            app.group = book.group(id).unwrap_or_else(guessed);
+            app.hidden = book.is_hidden(id);
         }
     }
 
@@ -85,7 +99,7 @@ impl Catalog {
 
     fn apps(&self) -> impl Iterator<Item = (usize, &App)> {
         let apps = self.apps.iter().enumerate();
-        apps.filter(|(_, app)| !app.about.aside)
+        apps.filter(|(_, app)| !app.about.aside && !app.hidden)
     }
 
     /// The `most` apps used most.
@@ -132,7 +146,8 @@ impl Catalog {
         }
     }
 
-    /// What is typed, best first. What is no app has to be typed in full.
+    /// What is typed, best first. What is no app or was hidden has to be
+    /// typed in full.
     pub fn find(&self, typed: &str, book: &Book, now: u64) -> Vec<usize> {
         let typed = fold(typed.trim());
         let mut found: Vec<(Fit, f64, usize)> = self
@@ -141,7 +156,7 @@ impl Catalog {
             .enumerate()
             .filter_map(|(index, app)| {
                 let fit = fit(&app.folded, &typed)?;
-                (!app.about.aside || fit == Fit::Whole)
+                (!(app.about.aside || app.hidden) || fit == Fit::Whole)
                     .then(|| (fit, book.worth(&app.about.id, now), index))
             })
             .collect();
@@ -156,6 +171,11 @@ impl Catalog {
             .take(FOUND)
             .map(|(.., index)| index)
             .collect()
+    }
+
+    /// The app whose own id this is.
+    pub fn with_id(&self, id: &str) -> Option<usize> {
+        self.apps.iter().position(|app| app.about.id == id)
     }
 
     /// The app that the dock knows as `id`.
@@ -312,6 +332,31 @@ mod tests {
         assert_eq!(find("steam m"), Vec::<String>::new());
         assert_eq!(find("steam manual"), ["Steam manual"]);
         assert!(find("  ").is_empty());
+    }
+
+    #[test]
+    fn apps_should_be_where_the_owner_put_them() {
+        let mut catalog = Catalog::of(vec![
+            app("Audacity", r"c:\a.exe"),
+            app("Firefox", r"c:\f.exe"),
+            app("Paint", r"c:\p.exe"),
+        ]);
+        let mut book = Book::default();
+        book.put_in(r"c:\f.exe", Group::Music);
+        book.hide(r"c:\p.exe", true);
+        book.opened(r"c:\p.exe", 1_000);
+        catalog.arrange(&book);
+        let on = |shelf| names(&catalog, &catalog.on(shelf, &book, 1_000));
+        assert_eq!(on(Shelf::Group(Group::Music)), ["Audacity", "Firefox"]);
+        assert!(on(Shelf::Group(Group::Internet)).is_empty());
+        assert_eq!(on(Shelf::All), ["Audacity", "Firefox"]);
+        assert!(catalog.most_used(&book, 1_000, 7).is_empty());
+        let find = |typed: &str| names(&catalog, &catalog.find(typed, &book, 1_000));
+        assert!(find("pain").is_empty());
+        assert_eq!(find("paint"), ["Paint"]);
+        // Shown again, and back in the group it seems to belong to.
+        catalog.arrange(&Book::default());
+        assert_eq!(names(&catalog, &catalog.on(Shelf::All, &book, 0)).len(), 3);
     }
 
     #[test]

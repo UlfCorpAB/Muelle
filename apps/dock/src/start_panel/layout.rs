@@ -1,7 +1,8 @@
 //! Where everything is on the start menu, in logical pixels from the panel's
 //! corner. A page is laid out as long as it is; it scrolls under the tabs.
-use super::catalog::Shelf;
+use super::{catalog::Shelf, results::Kind};
 use muelle_core::{apps::Group, layout::Rect};
+use std::ops::Range;
 
 pub const WIDTH: f32 = 700.0;
 pub const HEIGHT: f32 = 608.0;
@@ -18,7 +19,11 @@ pub const PAGE: f32 = PAD + FIELD + 12.0 + TABS + 2.0;
 pub const ICON: f32 = 56.0;
 pub const BIG: f32 = 52.0;
 pub const SMALL: f32 = 23.0;
-pub const ROW_ICON: f32 = 34.0;
+/// The square of a symbol in a row, and the page of a file.
+pub const SQUARE: f32 = 32.0;
+pub const PAPER: (f32, f32) = (28.0, 36.0);
+/// The icon on that page, of the app that opens it.
+pub const OPENER: f32 = 18.0;
 /// From the top of an app's place to its icon, and the line with its name.
 pub const ICON_TOP: f32 = 9.0;
 pub const NAME_TOP: f32 = ICON_TOP + ICON + 7.0;
@@ -44,8 +49,8 @@ pub enum What {
     Few(Shelf, Vec<usize>),
     /// A tile's name, which opens its page too.
     Name(Shelf),
-    /// An app that was found, on a line of its own.
-    Found(usize),
+    /// Something that was found and is no app, on a line of its own.
+    Row(usize),
     /// Said when there is nothing else.
     Nothing(&'static str),
 }
@@ -58,7 +63,7 @@ impl What {
 
     pub fn app(&self) -> Option<usize> {
         match self {
-            Self::App(app) | Self::Big(app) | Self::Found(app) => Some(*app),
+            Self::App(app) | Self::Big(app) => Some(*app),
             _ => None,
         }
     }
@@ -77,7 +82,7 @@ pub enum Page {
     Home,
     Shelf(Shelf),
     /// What was typed is being looked for.
-    Found,
+    Found(Kind),
 }
 
 impl Page {
@@ -87,15 +92,33 @@ impl Page {
             Self::Shelf(Shelf::Group(group)) => {
                 1 + Group::ALL.iter().position(|one| *one == group).unwrap_or(0)
             }
+            Self::Found(kind) => Kind::ALL.iter().position(|one| *one == kind).unwrap_or(0),
             _ => 0,
         }
     }
 
-    /// The page of the tab at `index`.
-    pub fn of_tab(index: usize) -> Self {
+    pub fn is_found(self) -> bool {
+        matches!(self, Self::Found(_))
+    }
+
+    /// The page that the tab at `index` beside its own turns to: another
+    /// group, or, while something is typed, another kind of what was found.
+    pub fn beside(self, index: usize) -> Self {
+        if self.is_found() {
+            return Self::Found(Kind::ALL.get(index).copied().unwrap_or(Kind::All));
+        }
         match index.checked_sub(1).and_then(|at| Group::ALL.get(at)) {
             Some(group) => Self::Shelf(Shelf::Group(*group)),
             None => Self::Home,
+        }
+    }
+
+    /// How many tabs there are.
+    pub fn tabs(self) -> usize {
+        if self.is_found() {
+            Kind::ALL.len()
+        } else {
+            Group::ALL.len() + 1
         }
     }
 }
@@ -106,7 +129,6 @@ pub struct Words {
     pub all_apps: &'static str,
     pub recent: &'static str,
     pub a_to_z: &'static str,
-    pub nothing: &'static str,
     pub empty: &'static str,
 }
 
@@ -177,16 +199,36 @@ pub fn shelf(width: f32, shelf: Shelf, apps: &[usize], words: &Words) -> Vec<Spo
     page.spots
 }
 
-pub fn found(width: f32, apps: &[usize], words: &Words) -> Vec<Spot> {
+/// A stretch of what was found.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    Heading(&'static str),
+    Apps(Vec<usize>),
+    /// Rows that follow each other, by their numbers.
+    Rows(Range<usize>),
+}
+
+/// `nothing` is said if there is nothing, once that is known.
+pub fn found(width: f32, parts: &[Part], nothing: Option<&'static str>) -> Vec<Spot> {
     let mut page = Builder::new(width);
-    page.y += 8.0;
-    if apps.is_empty() {
-        page.nothing(words.nothing);
+    if !matches!(parts.first(), Some(Part::Heading(_))) {
+        page.y += 8.0;
     }
-    for app in apps {
-        let place = rect(PAD, page.y, page.room(), ROW);
-        page.put(place, What::Found(*app));
-        page.y += ROW;
+    for part in parts {
+        match part {
+            Part::Heading(words) => page.heading(words),
+            Part::Apps(apps) => page.apps(apps),
+            Part::Rows(rows) => {
+                for row in rows.clone() {
+                    let place = rect(PAD, page.y, page.room(), ROW);
+                    page.put(place, What::Row(row));
+                    page.y += ROW;
+                }
+            }
+        }
+    }
+    if let Some(words) = nothing.filter(|_| parts.is_empty()) {
+        page.nothing(words);
     }
     page.spots
 }

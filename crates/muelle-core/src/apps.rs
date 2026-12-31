@@ -22,6 +22,24 @@ impl Group {
         Self::Work,
         Self::Tools,
     ];
+
+    /// Its name where it is saved, which is the same for good.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Music => "music",
+            Self::Creativity => "creativity",
+            Self::Games => "games",
+            Self::Internet => "internet",
+            Self::Work => "work",
+            Self::Tools => "tools",
+        }
+    }
+
+    #[must_use]
+    pub fn of_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|group| group.key() == key)
+    }
 }
 
 /// Addresses that a game's shortcut opens in its launcher.

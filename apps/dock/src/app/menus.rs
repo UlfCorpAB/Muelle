@@ -173,15 +173,18 @@ pub(super) fn run_outside(outside: Outside) {
             }
         }
         Outside::AskCaffeine(anchor) => super::caffeine::ask(anchor),
-        Outside::ChangeIcon(id) => {
-            // Like a menu: the dock stays out while the dialogs are open.
+        Outside::ChangeIcon(ids) => {
+            let mut owner = main_window();
+            // Like a menu: the dock stays out while the dialogs are open, and
+            // so does the start menu, if it was asked for there.
             with_app("elegir icono", |app| {
                 app.menu_open = true;
+                owner = app.start_window().unwrap_or(owner);
                 app.render()
             });
             let t = strings::text();
             let chosen = custom_icons::pick(
-                main_window().0 as isize,
+                owner.0 as isize,
                 t.icon_pictures,
                 t.all_files,
                 crate::assets::ICON_SIZE,
@@ -191,8 +194,8 @@ pub(super) fn run_outside(outside: Outside) {
                 Chosen::Cancelled => {}
                 Chosen::Unreadable => shell_work::notify_icon_unreadable(),
                 Chosen::Icon(icon) => with_app("cambiar icono", |app| {
-                    app.change_icon(&id, &icon);
-                    Ok(())
+                    app.change_icon(&ids, &icon);
+                    app.renew_start_panel()
                 }),
             }
         }
@@ -593,6 +596,27 @@ impl App {
         (items, end_task, jump)
     }
 
+    /// Pins an app to the dock, or takes it out.
+    pub(super) fn toggle_pin(&mut self, id: String) -> Result<Option<Outside>> {
+        // Unpinning here also unpins on the Windows taskbar, as there is
+        // only one taskbar for the user. Pinning cannot go the other way.
+        let on_taskbar = self
+            .config
+            .taskbar_pins
+            .as_ref()
+            .is_some_and(|pins| pins.contains(&id));
+        let unpinning = self.roster.is_pinned(&id);
+        if unpinning {
+            self.roster.unpin(&id);
+            pins::forget_shortcut(&id);
+        } else {
+            self.roster.pin(&id);
+        }
+        save_settings(&self.roster, &self.config);
+        self.refresh()?;
+        Ok((unpinning && on_taskbar).then_some(Outside::UnpinFromTaskbar(id)))
+    }
+
     pub(super) fn on_command(
         &mut self,
         target: MenuTarget,
@@ -611,6 +635,12 @@ impl App {
         if matches!(&target, MenuTarget::StartPower) {
             self.start_power_command(command);
             return Ok(None);
+        }
+        if let MenuTarget::StartApp(id) = &target {
+            return self.start_app_command(id, command);
+        }
+        if let MenuTarget::StartFile(path) = target {
+            return Ok(self.start_file_command(path, command));
         }
         if let MenuTarget::Caffeine(anchor) = target {
             return self.caffeine_command(command, anchor);
@@ -696,29 +726,11 @@ impl App {
                 self.set_explorer_pin(!self.roster.is_pinned(&id))?;
                 None
             }
-            CMD_TOGGLE_PIN => {
-                // Unpinning here also unpins on the Windows taskbar, as there is
-                // only one taskbar for the user. Pinning cannot go the other way.
-                let on_taskbar = self
-                    .config
-                    .taskbar_pins
-                    .as_ref()
-                    .is_some_and(|pins| pins.contains(&id));
-                let unpinning = self.roster.is_pinned(&id);
-                if unpinning {
-                    self.roster.unpin(&id);
-                    pins::forget_shortcut(&id);
-                } else {
-                    self.roster.pin(&id);
-                }
-                save_settings(&self.roster, &self.config);
-                self.refresh()?;
-                (unpinning && on_taskbar).then_some(Outside::UnpinFromTaskbar(id))
-            }
+            CMD_TOGGLE_PIN => self.toggle_pin(id)?,
             CMD_RUN_AS_ADMIN => Some(Outside::OpenAsAdmin(id)),
-            CMD_CHANGE_ICON => Some(Outside::ChangeIcon(id)),
+            CMD_CHANGE_ICON => Some(Outside::ChangeIcon(self.icon_ids_of(id))),
             CMD_RESTORE_ICON => {
-                self.restore_icon(&id);
+                self.restore_icon(&self.icon_ids_of(id));
                 None
             }
             CMD_REVEAL => Some(Outside::Reveal(id)),

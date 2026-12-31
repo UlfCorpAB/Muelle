@@ -11,5 +11,6 @@ pub mod magnify;
 pub mod preview;
 pub mod roster;
 pub mod spring;
+pub mod sums;
 pub mod win_key;
 pub mod work_timer;

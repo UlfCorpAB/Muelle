@@ -2,5 +2,7 @@
 pub mod book;
 pub mod catalog;
 pub mod layout;
+pub mod pages;
 pub mod pictures;
+pub mod results;
 pub mod view;

@@ -12,11 +12,16 @@ use crate::{
     start_panel::{
         book::Book,
         layout::{self, Home, Page, Toward, Words, columns, step},
+        results::{Files, Kind, Results, Thing},
     },
 };
 use anyhow::Context;
 use muelle_core::apps::Group;
-use muelle_shell::{app_list::Installed, icons::IconImage};
+use muelle_shell::{
+    app_list::Installed,
+    file_search::{Answer, Found},
+    icons::IconImage,
+};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -25,7 +30,6 @@ const WORDS: Words = Words {
     all_apps: "All apps",
     recent: "Recently added",
     a_to_z: "A to Z",
-    nothing: "No app with that name",
     empty: "No apps here",
 };
 const TABS: [&str; 7] = [
@@ -37,6 +41,8 @@ const TABS: [&str; 7] = [
     "Work",
     "Tools",
 ];
+
+const KINDS: [&str; 5] = ["All", "Apps", "Files", "Folders", "Settings"];
 
 fn shelf_name(shelf: Shelf) -> &'static str {
     match shelf {
@@ -60,6 +66,9 @@ struct Panel {
     /// Last: everything above needs it.
     _queue: windows::System::DispatcherQueueController,
     now: u64,
+    /// Made-up files.
+    files: Answer,
+    results: Results,
 }
 
 /// So many made-up apps, a few of each group, some with long names.
@@ -127,7 +136,7 @@ impl Panel {
             corner: (px(SIDE), px(SIDE)),
             from: (px(60.0), px(size.1 + 40.0)),
         };
-        let view = View::new(&gfx, look, scale, size, place, &TABS)?;
+        let view = View::new(&gfx, look, scale, size, place, [&TABS, &KINDS])?;
         let whole = (
             px(size.0 + 2.0 * SIDE) as i32,
             px(size.1 + SIDE + BELOW) as i32,
@@ -153,12 +162,14 @@ impl Panel {
             window,
             size: whole,
             now: 6_000,
+            files: files(),
+            results: Results::default(),
             gfx,
             _queue: queue,
         })
     }
 
-    fn spots(&self, page: Page, typed: &str) -> Vec<Spot> {
+    fn spots(&self, page: Page) -> Vec<Spot> {
         let (width, now) = (self.view.size.0, self.now);
         let on = |shelf| self.catalog.on(shelf, &self.book, now);
         match page {
@@ -172,20 +183,28 @@ impl Panel {
                 layout::home(width, &home, &WORDS)
             }
             Page::Shelf(shelf) => layout::shelf(width, shelf, &on(shelf), &WORDS),
-            Page::Found => {
-                let found = self.catalog.find(typed, &self.book, now);
-                layout::found(width, &found, &WORDS)
+            Page::Found(kind) => {
+                let parts = self.results.parts(kind, columns(width));
+                layout::found(width, &parts, self.results.nothing())
             }
         }
     }
 
     fn turn(&mut self, page: Page, typed: &str) -> Result<()> {
-        let sheet = Sheet::of(self.spots(page, typed), &self.catalog, |_| None, shelf_name);
+        let apps = self.catalog.find(typed, &self.book, self.now);
+        let files = Files {
+            answer: Some(&self.files),
+            now: NOW,
+            home: r"C:\Users\Me",
+        };
+        self.results = Results::of(typed, apps, &files, false);
+        let sheet = Sheet::of(self.spots(page), &self.catalog, |_| None, shelf_name);
+        let sheet = sheet.with(self.results.rows.iter().map(line).collect());
         self.view.turn(&self.gfx, sheet, false)?;
-        self.view.choose_tab(page.tab())?;
+        self.view.choose_tab(page)?;
         let mut field = Field::new(80);
         field.set(typed);
-        self.view.write(&self.gfx, &field, "Search apps")?;
+        self.view.write(&self.gfx, &field, "Search")?;
         self.fill()
     }
 
@@ -215,6 +234,72 @@ impl Panel {
             encoder.write_header()?.write_image_data(&rgb)?;
         }
         Ok(pixels)
+    }
+}
+
+const NOW: u64 = 1_767_182_400;
+
+/// Files and folders that are nowhere.
+fn files() -> Answer {
+    const DAY: u64 = 86_400;
+    let found = |path: &str, days: u64, inside: Option<&str>| Found {
+        path: path.into(),
+        name: path.rsplit('\\').next().unwrap_or_default().into(),
+        changed: NOW - days * DAY,
+        inside: inside.map(Into::into),
+        opener: Some(format!("c:\\made-up\\{}.exe", path.len() % 7)),
+    };
+    let mut files = vec![
+        found(r"C:\Users\Me\Music\Projects\Music for a film.flp", 0, None),
+        found(r"C:\Users\Me\Documents\Music lessons.docx", 1, None),
+        found(
+            r"C:\Users\Me\Pictures\A very long name of a picture that was made for the music and does not fit in its row at all.png",
+            9,
+            None,
+        ),
+        found(
+            r"D:\Notes\To do.txt",
+            20,
+            Some(
+                "less of the drums, and more music in the second half of it, which is far too long to fit",
+            ),
+        ),
+        found(r"D:\Notes\Sheet.pdf", 500, Some("")),
+    ];
+    files[4].opener = None;
+    for at in 0..30 {
+        let path = format!(r"C:\Users\Me\Music\Take {at}\Music {at}.mp3");
+        files.push(found(&path, 30 + at, None));
+    }
+    Answer {
+        typed: "music".into(),
+        files,
+        folders: vec![
+            found(r"C:\Users\Me\Music", 0, None),
+            found(r"D:\Backup\2025\Music", 0, None),
+            found(r"D:\Music", 0, None),
+        ],
+        whole: true,
+    }
+}
+
+fn line(row: &crate::start_panel::results::Row) -> Line {
+    let badge = match &row.thing {
+        Thing::Sum(_) => Badge::Sign(Sign::Equals),
+        Thing::File(_, opener) => Badge::Paper(opener.clone().map(|id| Face {
+            name: String::new(),
+            id,
+            chosen: None,
+        })),
+        Thing::Folder(_) => Badge::Sign(Sign::Folder),
+        Thing::Setting(_) => Badge::Sign(Sign::Sliders),
+        Thing::Power(power) => Badge::Sign(power.sign()),
+    };
+    Line {
+        badge,
+        name: row.name.clone(),
+        about: row.about.clone(),
+        when: row.when.clone(),
     }
 }
 
@@ -263,11 +348,33 @@ fn every_page(scale: f32, light: bool, name: &str) -> Result<()> {
     panel.picture(&named("a-to-z-end"))?;
     assert!(!panel.view.scroll(&panel.gfx, 10.0)?, "past the end");
 
-    panel.turn(Page::Found, "music")?;
-    panel.view.light(Some(0))?;
-    panel.picture(&named("found"))?;
-    panel.turn(Page::Found, "nothing like it")?;
+    // The first result is lit, as when typing.
+    let first = |panel: &Panel| step(panel.view.spots(), None, Toward::Down);
+    panel.turn(Page::Found(Kind::All), "music")?;
+    panel.view.light(first(&panel))?;
+    let all = panel.picture(&named("found"))?;
+    let row = at(&panel, |what| matches!(what, What::Row(_)));
+    panel.view.light(row)?;
+    panel.view.press(row)?;
+    panel.picture(&named("found-row"))?;
+    panel.turn(Page::Found(Kind::Files), "music")?;
+    panel.view.light(first(&panel))?;
+    let files = panel.picture(&named("found-files"))?;
+    assert!(changed(&all, &files) > 10_000);
+    panel.files.files.clear();
+    panel.files.folders.clear();
+    panel.turn(Page::Found(Kind::All), "12*3")?;
+    panel.view.light(first(&panel))?;
+    panel.picture(&named("sum"))?;
+    panel.turn(Page::Found(Kind::Settings), "sl")?;
+    panel.picture(&named("settings"))?;
+    panel.turn(Page::Found(Kind::All), "nothing like it")?;
     panel.picture(&named("nothing"))?;
+    // Back to the groups: only their tabs are there.
+    panel.turn(Page::Home, "")?;
+    panel.view.light(None)?;
+    let again = panel.picture(&named("home-again"))?;
+    assert!(changed(&home, &again) < 60, "{}", changed(&home, &again));
     Ok(())
 }
 
@@ -303,6 +410,8 @@ fn native_start_panel_fits_a_small_display_and_an_empty_list() -> Result<()> {
     }
     panel.fill()?;
     panel.picture("small-down")?;
+    panel.turn(Page::Found(Kind::All), "music")?;
+    panel.picture("small-found")?;
     drop(panel);
     let mut panel = Panel::new(Vec::new(), 1.0, false, (layout::WIDTH, layout::HEIGHT))?;
     panel.turn(Page::Home, "")?;
@@ -331,7 +440,7 @@ fn native_start_panel_is_quick() -> Result<()> {
     let mut took = Vec::new();
     for _ in 0..5 {
         let before = Instant::now();
-        panel.view = View::new(&panel.gfx, look, 1.0, size, place, &TABS)?;
+        panel.view = View::new(&panel.gfx, look, 1.0, size, place, [&TABS, &KINDS])?;
         let made = before.elapsed();
         panel.window.set_root(panel.view.root())?;
         panel.turn(Page::Home, "")?;
@@ -342,8 +451,11 @@ fn native_start_panel_is_quick() -> Result<()> {
     panel.turn(Page::Shelf(Shelf::All), "")?;
     println!("a page of 330: {:?}", before.elapsed());
     let before = Instant::now();
-    panel.turn(Page::Found, "m")?;
+    panel.turn(Page::Found(Kind::All), "m")?;
     println!("a letter typed: {:?}", before.elapsed());
+    let before = Instant::now();
+    panel.turn(Page::Found(Kind::Files), "m")?;
+    println!("all files: {:?}", before.elapsed());
     println!("icons: {} KB", panel.pictures.weight() / 1024);
     Ok(())
 }
@@ -385,7 +497,7 @@ fn native_start_panel_with_the_apps_of_this_pc() -> Result<()> {
         ("recent", Page::Shelf(Shelf::Recent)),
     ];
     for (name, page) in pages {
-        let spots = panel.spots(page, "");
+        let spots = panel.spots(page);
         let config = muelle_config::load(&muelle_config::default_path());
         let icons = config.ok().flatten().unwrap_or_default().custom_icons;
         let chosen = |app: &crate::start_panel::catalog::App| {
@@ -394,7 +506,7 @@ fn native_start_panel_with_the_apps_of_this_pc() -> Result<()> {
         };
         let sheet = Sheet::of(spots, &panel.catalog, chosen, shelf_name);
         panel.view.turn(&panel.gfx, sheet, false)?;
-        panel.view.choose_tab(page.tab())?;
+        panel.view.choose_tab(page)?;
         let before = Instant::now();
         while before.elapsed() < Duration::from_secs(40) {
             let missing = panel.view.fill(&panel.gfx, &panel.pictures)?;
@@ -406,9 +518,7 @@ fn native_start_panel_with_the_apps_of_this_pc() -> Result<()> {
             panel.pictures.collect();
         }
         println!("{name}: icons in {:?}", before.elapsed());
-        panel
-            .view
-            .write(&panel.gfx, &Field::new(80), "Search apps")?;
+        panel.view.write(&panel.gfx, &Field::new(80), "Search")?;
         panel.picture(&format!("real-{name}"))?;
     }
     println!("icons: {} KB", panel.pictures.weight() / 1024);

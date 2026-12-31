@@ -425,7 +425,7 @@ mod tests {
         assert_eq!(image.bgra.len(), (image.width * image.height * 4) as usize);
         assert!(too_many_pixels.is_none() && corrupt.is_none());
         assert!(decode(bytes, 0, 1_000_000).is_none());
-        assert!(decode(bytes, 513, 1_000_000).is_none());
+        assert!(decode(bytes, 1025, 1_000_000).is_none());
         Ok(())
     }
 

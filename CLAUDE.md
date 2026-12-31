@@ -609,7 +609,7 @@ cd apps\settings; pnpm test; pnpm build
 
 35. **Start menu of our own** (2026-12-31; design: `docs/superpowers/specs/2026-12-31-start-menu-design.md`): the Windows
     key alone, or the dock's Start icon, opens a glass panel above the dock: search, group tabs, Most used, and tiles
-    of apps. Ctrl+Esc still opens Windows' own. Settings → Dock has a switch for it and one for the key
+    of apps. It grows straight up from the dock's middle (`opens_from`), as the owner asked. Ctrl+Esc still opens Windows' own. Settings → Dock has a switch for it and one for the key
     (`Config::start_menu`, `start_menu_key`, both on).
     - **The key** (`crates/muelle-core/src/win_key.rs`: the rule; `crates/muelle-shell/src/win_key.rs`: a keyboard hook on
       its own thread): let go with nothing else pressed, an unused key is sent before it, so Windows' Start stays shut.
@@ -624,10 +624,26 @@ cd apps\settings; pnpm test; pnpm build
     - **Groups and Most used**: `muelle-core/src/apps.rs` (`guess`, `find`, `Use`: a use weighs half as much after 14
       days), `start_panel/book.rs` (`%LOCALAPPDATA%\Muelle\start-menu.json`, begun
       from the dock's pins and recents and from Windows' own counts, which stop once Muelle has replaced the taskbar).
+    - **Search** (all of it while the panel is open only): apps, settings pages (`start_panel/pages.rs`: name, address, other
+      words), Sleep/Restart/Shut Down and sums (`muelle-core/src/sums.rs`) are there at once; files and folders come from the
+      index of Windows' own search, on a thread (`muelle-shell/src/file_search.rs`: OLE DB, `Search.CollatorDSO`), so a drive
+      that Windows does not index is not searched (the owner added A: and all of C: in Indexing Options on 2026-12-31). By the beginnings of words in the name, from the third letter also by the
+      words inside. Four questions a letter, told twice; a newer letter drops the older question. What people made comes
+      first, then what has the words inside, then samples and what lies in programs' folders (`ranking.rs`): leaving those
+      out in the question itself takes seconds.
+    - `start_panel/results.rs` puts it together (`Kind`: the tabs while typing); `app/start_panel/search.rs` changes the page
+      in place when an answer comes, and what was gone to stays lit. Enter never restarts the PC by the first letters
+      (`leads`): only Restart's whole name lights it.
+    - **Right click** (`app/start_panel/items.rs`): Open, Keep in Dock, Change Icon…, Move to Group, Hide; on a file Open and
+      Show in Explorer. Groups and hidden apps are kept in `start-menu.json`; a hidden app is found by its whole name, and
+      shown again from there. A chosen icon is kept for every id the app has (`icon_ids`), so dock and start menu agree.
+    - `launcher::open` falls back to a file type's own action (the Control Panel's `.cpl` have no "open"), then has Windows
+      ask which app should open it.
     - `start_panel/layout.rs` (where), `view.rs` (drawing and motion), `app/start_panel.rs` (life cycle, keys, launching),
       `muelle-shell/src/power_off.rs` (Sleep, Restart, Shut Down).
     - An app opened from it must not come up always on top (item 24): `MenuOwner` has the keyboard meanwhile.
-    - What is typed, found or opened is never logged.
+    - What is typed, found or opened is never logged. `native_index_of_this_pc...` and `native_search_should...` (ignored
+      tests) print counts and times only. The menu's own tests never ask for the owner's files (`search_files`).
     - No test opens the owner's apps, presses their Windows key or restarts the PC. `native_start_menu_should_work...`
       goes through all of it with made-up apps on a desktop that is not shown; `native_key_should_let...` needs a PC
       idle for ten seconds. `MUELLE_START_REAL=1` pictures the owner's own apps (`MUELLE_START_FRAMES`): keep those here.

@@ -22,8 +22,8 @@ One sheet of the control center's glass above the dock, on the display the dock 
    Recently added, and A to Z. A big icon opens its app; the four small ones open the group, as its tab does.
    Under a group's tab: its apps, one by one.
 
-About 700 x 608, smaller on a small display, where it scrolls. It grows out of the Start icon and shrinks
-back. It closes on a click elsewhere, Escape, the Windows key again, or when something is opened.
+About 700 x 608, smaller on a small display, where it scrolls. It grows straight up from the dock and shrinks
+back (the owner, after trying it: not out of the Start icon at the bottom left). It closes on a click elsewhere, Escape, the Windows key again, or when something is opened.
 
 ## Opening it
 

@@ -5,8 +5,11 @@
 //! The list of apps takes Windows most of a second, so it is read on a thread
 //! of its own: a moment after the dock starts, and again each time the menu
 //! opens. What changed is then drawn in place.
+mod items;
+mod search;
+
 use super::{
-    App, HIDE_DELAY_MS, HIDE_TIMER, MenuRequest, MenuTarget, Outside, Role,
+    App, HIDE_DELAY_MS, HIDE_TIMER, MenuRequest, MenuTarget, Outside,
     desktop::{post, set_timer, stop_timer},
     lifecycle::main_window,
     with_app_then,
@@ -25,6 +28,7 @@ use crate::{
         catalog::{self, Catalog, Shelf},
         layout::{self, FIELD, Home, Page, Toward, What, Words, columns, power, step},
         pictures::Pictures,
+        results::{Kind, Results},
         view::{self, CLOSE_MS, Sheet, View},
     },
     strings,
@@ -34,7 +38,9 @@ use muelle_core::{apps::Group, frame::DockEdge};
 use muelle_shell::{
     app_counts::{self, Count},
     app_list::{self, Installed},
-    clipboard, custom_icons, log, power_off,
+    clipboard, custom_icons,
+    file_search::{Answer, FileSearch},
+    log, power_off,
     system::{self, Monitor},
     win_key::WinKey,
 };
@@ -50,9 +56,9 @@ use windows::Win32::{
     System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
     UI::{
         Input::KeyboardAndMouse::{
-            GetKeyState, VIRTUAL_KEY, VK_A, VK_BACK, VK_C, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
-            VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
-            VK_V, VK_X,
+            GetKeyState, VIRTUAL_KEY, VK_A, VK_APPS, VK_BACK, VK_C, VK_DELETE, VK_DOWN, VK_END,
+            VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB,
+            VK_UP, VK_V, VK_X,
         },
         WindowsAndMessaging::{KillTimer, SetTimer, WM_APP},
     },
@@ -62,6 +68,8 @@ use windows::Win32::{
 pub(super) const KEY: u32 = WM_APP + 127;
 pub(super) const READ: u32 = WM_APP + 128;
 pub(super) const PICTURES: u32 = WM_APP + 129;
+/// Files and folders have been found.
+pub(super) const FILES: u32 = WM_APP + 130;
 /// The panel is gone; the dock has started and is at rest.
 pub(super) const TIMER: usize = 45;
 pub(super) const FIRST_TIMER: usize = 46;
@@ -106,6 +114,8 @@ pub(super) struct State {
     closed: Option<Instant>,
     /// It was open when the button went down on the dock.
     at_press: bool,
+    /// Off in tests: they never ask for the owner's files.
+    search_files: bool,
 }
 
 impl Default for State {
@@ -123,6 +133,7 @@ impl Default for State {
             leaving: None,
             closed: None,
             at_press: false,
+            search_files: true,
         }
     }
 }
@@ -161,6 +172,13 @@ struct Open {
     selecting: bool,
     /// Where the pointer was last, on the panel.
     pointer: Option<(f32, f32)>,
+    /// Looks for files while the panel is open.
+    files: Option<FileSearch>,
+    /// What it found, or what of that still holds.
+    answer: Option<Answer>,
+    results: Results,
+    /// What is lit was chosen, and is not only the first thing found.
+    steered: bool,
 }
 
 pub(super) fn event(event: Event) {
@@ -200,7 +218,6 @@ fn words() -> Words {
         all_apps: t.start_all_apps,
         recent: t.start_recent,
         a_to_z: t.start_a_to_z,
-        nothing: t.start_nothing,
         empty: t.start_empty,
     }
 }
@@ -227,6 +244,17 @@ fn tabs() -> [&'static str; 7] {
     words
 }
 
+fn kinds() -> [&'static str; 5] {
+    let t = strings::text();
+    [
+        t.start_all,
+        t.start_apps,
+        t.start_files,
+        t.start_folders,
+        t.start_settings,
+    ]
+}
+
 /// The picture chosen for an app in the dock, by whichever id it has there.
 fn chosen(icons: &BTreeMap<String, String>, app: &catalog::App) -> Option<PathBuf> {
     let file = icons.get(&app.about.id).or_else(|| {
@@ -242,7 +270,7 @@ fn chosen(icons: &BTreeMap<String, String>, app: &catalog::App) -> Option<PathBu
 fn sheet(
     (catalog, book): (&Catalog, &Book),
     icons: &BTreeMap<String, String>,
-    (page, typed): (Page, &str),
+    (page, results): (Page, &Results),
     width: f32,
 ) -> Sheet {
     let (now, words) = (book::now(), words());
@@ -262,9 +290,13 @@ fn sheet(
             layout::home(width, &home, &words)
         }
         Page::Shelf(shelf) => layout::shelf(width, shelf, &on(shelf), &words),
-        Page::Found => layout::found(width, &catalog.find(typed, book, now), &words),
+        Page::Found(kind) => {
+            let parts = results.parts(kind, columns(width));
+            layout::found(width, &parts, results.nothing())
+        }
     };
-    Sheet::of(spots, catalog, |app| chosen(icons, app), shelf_name)
+    let lines = search::lines(results, catalog, icons);
+    Sheet::of(spots, catalog, |app| chosen(icons, app), shelf_name).with(lines)
 }
 
 /// Where the panel goes on a display: its corner and its size, in pixels,
@@ -314,8 +346,16 @@ struct Beside {
     monitor: Monitor,
     /// The resting dock, without one on screen nothing.
     dock: Option<(DockEdge, RECT)>,
-    /// The middle of the Start icon, or of the dock without that.
-    from: Option<POINT>,
+}
+
+/// Where a panel so large opens from: the middle of its edge at the dock.
+fn opens_from(edge: Option<DockEdge>, (width, height): (i32, i32)) -> (f32, f32) {
+    let (width, height) = (width as f32, height as f32);
+    match edge {
+        Some(DockEdge::Left) => (0.0, height / 2.0),
+        Some(DockEdge::Right) => (width, height / 2.0),
+        _ => (width / 2.0, height),
+    }
 }
 
 /// The top of a panel in the middle of a dock on a side.
@@ -349,6 +389,17 @@ impl Open {
             let tab = view.tab_at(at).map(Part::Tab);
             tab.or_else(|| view.hit(at).map(Part::Spot))
         }
+    }
+
+    /// The pointer has moved, or the page under it.
+    fn hover(&mut self) -> Result<()> {
+        let part = self.pointer.and_then(|at| self.part(at));
+        if self.page.is_found() && !matches!(part, Some(Part::Spot(_))) {
+            // What Enter opens stays lit until something else is.
+            return self.view.light_power(part == Some(Part::Power));
+        }
+        self.steered = true;
+        self.point()
     }
 
     /// Lights what the pointer is on.
@@ -479,23 +530,17 @@ impl App {
     /// Everything but showing the window.
     fn open_start_panel(&mut self) -> Result<()> {
         self.start.leaving = None;
-        let Beside {
-            monitor,
-            dock,
-            from,
-        } = self.beside_dock().context("no display")?;
+        let Beside { monitor, dock } = self.beside_dock().context("no display")?;
         let (scale, look) = (monitor.scale, appearance::current());
         let (corner, size) = place(monitor.screen, monitor.work_top, dock, scale);
         let px = |v: f32| (v * scale).round() as i32;
-        let from = from.map_or((px(size.0) / 2, px(size.1)), |from| {
-            (from.x - corner.0, from.y - corner.1)
-        });
+        let edge = dock.map(|(edge, _)| edge);
         let place = view::Place {
             corner: (px(SIDE) as f32, px(SIDE) as f32),
-            from: (from.0 as f32, from.1 as f32),
+            from: opens_from(edge, (px(size.0), px(size.1))),
         };
-        let mut view = View::new(&self.gfx, look, scale, size, place, &tabs())?;
-        let sheet = self.start_sheet((Page::Home, ""), size.0);
+        let mut view = View::new(&self.gfx, look, scale, size, place, [&tabs(), &kinds()])?;
+        let sheet = self.start_sheet(Page::Home, &Results::default(), size.0);
         view.turn(&self.gfx, sheet, false)?;
         let bounds = RECT {
             left: corner.0 - px(SIDE),
@@ -517,8 +562,17 @@ impl App {
             pressed: None,
             selecting: false,
             pointer: None,
+            files: None,
+            answer: None,
+            results: Results::default(),
+            steered: false,
         };
         open.write(&self.gfx)?;
+        if self.start.search_files {
+            open.files = FileSearch::start(|| post(FILES, 0, 0))
+                .inspect_err(|error| log::line(&format!("búsqueda de archivos: {error}")))
+                .ok();
+        }
         self.start.open = Some(open);
         self.fill_start_panel()
     }
@@ -528,7 +582,6 @@ impl App {
             return Some(Beside {
                 monitor: system::primary_monitor()?,
                 dock: None,
-                from: None,
             });
         };
         let screen = stage.key.screen;
@@ -543,26 +596,16 @@ impl App {
             width: stage.layout.width,
             height: stage.layout.height,
         });
-        let icon = self
-            .entries
-            .iter()
-            .position(|entry| entry.role == Role::Start)
-            .and_then(|index| stage.layout.slots.get(index))
-            .map_or(glass, |slot| stage.screen_rect(slot.rect));
-        let from = POINT {
-            x: (icon.left + icon.right) / 2,
-            y: (icon.top + icon.bottom) / 2,
-        };
         Some(Beside {
             monitor,
             dock: Some((self.position(), glass)),
-            from: Some(from),
         })
     }
 
-    fn start_sheet(&self, page: (Page, &str), width: f32) -> Sheet {
+    fn start_sheet(&self, page: Page, results: &Results, width: f32) -> Sheet {
         let State { catalog, book, .. } = &self.start;
-        sheet((catalog, book), &self.config.custom_icons, page, width)
+        let icons = &self.config.custom_icons;
+        sheet((catalog, book), icons, (page, results), width)
     }
 
     /// Puts in the icons there are, and has the others read.
@@ -602,7 +645,8 @@ impl App {
             start.read = Some(Instant::now());
             let is_new = start.book.is_new();
             let noted = start.book.note(&apps, &counts, book::now());
-            let catalog = Catalog::of(apps);
+            let mut catalog = Catalog::of(apps);
+            catalog.arrange(&start.book);
             if is_new {
                 let is_open = |app: &catalog::App| {
                     let mut windows = self.windows.iter();
@@ -635,11 +679,11 @@ impl App {
 
     /// The first page's icons, so that they are there when it opens.
     fn preload_start_panel(&mut self) {
-        let Some(Beside { monitor, dock, .. }) = self.beside_dock() else {
+        let Some(Beside { monitor, dock }) = self.beside_dock() else {
             return;
         };
         let (_, size) = place(monitor.screen, monitor.work_top, dock, monitor.scale);
-        let sheet = self.start_sheet((Page::Home, ""), size.0);
+        let sheet = self.start_sheet(Page::Home, &Results::default(), size.0);
         self.start.pictures.ask(sheet.wanted(monitor.scale));
     }
 
@@ -652,7 +696,10 @@ impl App {
             self.close_start_panel();
             return Ok(());
         }
-        let sheet = self.start_sheet((open.page, open.field.text()), open.size.0);
+        if open.page.is_found() {
+            return self.renew_results();
+        }
+        let sheet = self.start_sheet(open.page, &open.results, open.size.0);
         if let Some(open) = &mut self.start.open {
             open.pressed = None;
             open.view.renew(&self.gfx, sheet)?;
@@ -664,19 +711,18 @@ impl App {
         let Some(open) = &self.start.open else {
             return Ok(());
         };
-        let sheet = self.start_sheet((page, open.field.text()), open.size.0);
+        let sheet = self.start_sheet(page, &open.results, open.size.0);
         let gfx = &self.gfx;
         if let Some(open) = &mut self.start.open {
             // Each letter changes what was found: that has to be calm.
-            let slowly = page != Page::Found;
+            let slowly = !page.is_found() || open.page.is_found() && open.page != page;
             open.page = page;
             open.pressed = None;
             open.view.turn(gfx, sheet, slowly)?;
-            open.view.choose_tab(page.tab())?;
-            if page == Page::Found {
-                // Enter opens the first one.
-                let first = step(open.view.spots(), None, Toward::Down);
-                open.view.light(first)?;
+            open.view.choose_tab(page)?;
+            if page.is_found() {
+                open.steered = false;
+                open.light_result(None)?;
             }
         }
         self.fill_start_panel()
@@ -692,12 +738,11 @@ impl App {
         if now == before.trim() {
             return Ok(());
         }
-        let page = if now.is_empty() {
-            Page::Home
-        } else {
-            Page::Found
-        };
-        self.turn_start_page(page)
+        if now.is_empty() {
+            (open.answer, open.results) = (None, Results::default());
+            return self.turn_start_page(Page::Home);
+        }
+        self.look_for_typed()
     }
 
     pub(super) fn start_is_open(&self) -> bool {
@@ -829,10 +874,9 @@ impl App {
             }
             Event::Leave => {
                 open.pointer = None;
-                if !menu_open && open.page != Page::Found {
-                    open.point()?;
+                if !menu_open {
+                    open.hover()?;
                 }
-                open.view.light_power(false)?;
             }
             Event::Move(x, y, down) => {
                 let at = open.on_panel(x, y);
@@ -847,10 +891,7 @@ impl App {
                     }
                     return Ok(None);
                 }
-                // What is lit stays so until something else is pointed at.
-                if open.page != Page::Found || open.part(at).is_some() {
-                    open.point()?;
-                }
+                open.hover()?;
                 let on = open.part(at) == open.pressed;
                 let pressed = match open.pressed {
                     Some(Part::Spot(spot)) if down && on => Some(spot),
@@ -897,7 +938,7 @@ impl App {
             Event::Wheel(notches) => {
                 open.view.scroll(&self.gfx, -notches * NOTCH)?;
                 if open.pointer.is_some() {
-                    open.point()?;
+                    open.hover()?;
                 }
                 self.fill_start_panel()?;
             }
@@ -907,22 +948,31 @@ impl App {
                 self.start_typed(&before)?;
             }
             Event::Key(key) => return self.start_panel_key(key),
-            Event::Context(..) => {}
+            Event::Context(x, y) => {
+                let at = open.on_panel(x, y);
+                open.pointer = Some(at);
+                open.hover()?;
+                if let Some(Part::Spot(spot)) = open.part(at) {
+                    return Ok(self.start_spot_menu(spot, Some(at)));
+                }
+            }
         }
         Ok(None)
     }
 
-    /// Lights a tab and shows its page; what was typed goes.
+    /// Lights a tab and shows its page. Another group's is no search.
     fn choose_start_tab(&mut self, tab: usize) -> Result<()> {
         let Some(open) = &mut self.start.open else {
             return Ok(());
         };
-        let page = Page::of_tab(tab);
+        let page = open.page.beside(tab);
         if open.page == page {
             return Ok(());
         }
-        open.field.clear();
-        open.write(&self.gfx)?;
+        if !page.is_found() {
+            open.field.clear();
+            open.write(&self.gfx)?;
+        }
         self.turn_start_page(page)
     }
 
@@ -936,6 +986,7 @@ impl App {
                 self.turn_start_page(Page::Shelf(shelf))?;
                 Ok(None)
             }
+            Some(What::Row(row)) => self.choose_result(row),
             Some(what) => match what.app() {
                 Some(app) => self.launch_from_start(app, another),
                 None => Ok(None),
@@ -1029,13 +1080,12 @@ impl App {
         };
         let owner = open.window.hwnd().0 as isize;
         let code = VIRTUAL_KEY(key.code);
-        let field = &mut open.field;
-        let before = field.text().to_owned();
+        let before = open.field.text().to_owned();
         let by_word = |plain, word| if key.ctrl { word } else { plain };
         // In the text, or on the page while nothing is typed.
-        let writes = !field.is_empty();
+        let writes = !open.field.is_empty();
         match code {
-            VK_ESCAPE if writes => field.clear(),
+            VK_ESCAPE if writes => open.field.clear(),
             VK_ESCAPE => {
                 self.close_start_panel();
                 return Ok(None);
@@ -1045,7 +1095,7 @@ impl App {
                 return lit.map_or(Ok(None), |at| self.choose_on_start(at, key.shift));
             }
             VK_TAB if !key.ctrl => {
-                let count = Group::ALL.len() + 1;
+                let count = open.page.tabs();
                 let by = if key.shift { count - 1 } else { 1 };
                 let tab = (open.page.tab() + by) % count;
                 return self.choose_start_tab(tab).map(|()| None);
@@ -1058,13 +1108,17 @@ impl App {
                 };
                 return self.step_on_start(toward).map(|()| None);
             }
-            VK_LEFT | VK_RIGHT if !writes => {
+            VK_LEFT | VK_RIGHT if !writes || open.goes_along(code == VK_LEFT, key) => {
                 let toward = if code == VK_LEFT {
                     Toward::Left
                 } else {
                     Toward::Right
                 };
                 return self.step_on_start(toward).map(|()| None);
+            }
+            VK_APPS => {
+                let lit = open.view.lit();
+                return Ok(lit.and_then(|spot| self.start_spot_menu(spot, None)));
             }
             VK_PRIOR | VK_NEXT => {
                 let far = (open.size.1 - layout::PAGE) * 0.8;
@@ -1079,25 +1133,29 @@ impl App {
                 }
                 return Ok(None);
             }
-            VK_LEFT => field.go(by_word(Move::Left, Move::WordLeft), key.shift),
-            VK_RIGHT => field.go(by_word(Move::Right, Move::WordRight), key.shift),
-            VK_HOME => field.go(Move::Start, key.shift),
-            VK_END => field.go(Move::End, key.shift),
+            VK_LEFT => open
+                .field
+                .go(by_word(Move::Left, Move::WordLeft), key.shift),
+            VK_RIGHT => open
+                .field
+                .go(by_word(Move::Right, Move::WordRight), key.shift),
+            VK_HOME => open.field.go(Move::Start, key.shift),
+            VK_END => open.field.go(Move::End, key.shift),
             VK_BACK => {
-                field.erase(by_word(Move::Left, Move::WordLeft));
+                open.field.erase(by_word(Move::Left, Move::WordLeft));
             }
             VK_DELETE => {
-                field.erase(by_word(Move::Right, Move::WordRight));
+                open.field.erase(by_word(Move::Right, Move::WordRight));
             }
-            VK_A if key.ctrl => field.select_all(),
-            VK_C | VK_X if key.ctrl && !field.selected().is_empty() => {
-                if clipboard::set_text(owner, field.selected()) && code == VK_X {
-                    field.insert("");
+            VK_A if key.ctrl => open.field.select_all(),
+            VK_C | VK_X if key.ctrl && !open.field.selected().is_empty() => {
+                if clipboard::set_text(owner, open.field.selected()) && code == VK_X {
+                    open.field.insert("");
                 }
             }
             VK_V if key.ctrl => {
                 if let Some(text) = clipboard::text(owner) {
-                    field.insert(&text);
+                    open.field.insert(&text);
                 }
             }
             _ => return Ok(None),
@@ -1115,6 +1173,7 @@ impl App {
         let Some(next) = step(open.view.spots(), lit, toward) else {
             return Ok(());
         };
+        open.steered = true;
         open.view.light(Some(next))?;
         open.view.reveal(&self.gfx, next)?;
         self.fill_start_panel()

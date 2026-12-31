@@ -116,6 +116,33 @@ fn other_menu() -> Vec<MenuItem> {
     ]
 }
 
+/// An app's in the start menu.
+fn start_menu() -> Vec<MenuItem> {
+    vec![
+        MenuItem::signed(1, "&Open", Sign::Open),
+        row(2, "&Keep in Dock", true, true, Some(Sign::Pin)),
+        MenuItem::Separator,
+        MenuItem::signed(3, "Change &Icon…", Sign::Picture),
+        MenuItem::signed(4, "Res&tore Original Icon", Sign::Undo),
+        MenuItem::Submenu {
+            label: "Move to &Group".into(),
+            enabled: true,
+            items: groups_menu(),
+        },
+        MenuItem::Separator,
+        MenuItem::signed(5, "&Hide from the Start Menu", Sign::Remove),
+    ]
+}
+
+/// Its groups, with a tick at its own.
+fn groups_menu() -> Vec<MenuItem> {
+    vec![
+        row(71, "Music", false, true, None),
+        row(72, "Creativity", true, true, None),
+        row(73, "Games", false, true, None),
+    ]
+}
+
 /// One of a tray app's, which has no symbols.
 fn tray_menu() -> Vec<MenuItem> {
     vec![
@@ -244,6 +271,8 @@ fn native_menus_should_look_right_in_both_styles() -> Result<()> {
         ("dock", MenuStyle::Phone, dock_menu(), Some(3)),
         ("app", MenuStyle::Phone, app_menu(), Some(7)),
         ("other", MenuStyle::Phone, other_menu(), None),
+        ("start", MenuStyle::Phone, start_menu(), Some(5)),
+        ("groups", MenuStyle::Phone, groups_menu(), Some(1)),
         ("tray", MenuStyle::Mac, tray_menu(), Some(1)),
         ("dock-as-mac", MenuStyle::Mac, dock_menu(), Some(3)),
     ];

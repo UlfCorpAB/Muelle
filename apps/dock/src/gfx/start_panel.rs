@@ -90,6 +90,65 @@ impl Gfx {
         self.draw(width as u32, height as u32, |dc| fill_plate(dc, plate))
     }
 
+    /// A page with its corner folded, `fold` pixels large. The inks: its own,
+    /// the corner's, and that of the line around it, one pixel thin.
+    pub fn paper(
+        &self,
+        size: (f32, f32),
+        fold: f32,
+        inks: [D2D1_COLOR_F; 3],
+    ) -> Result<CompositionSurfaceBrush> {
+        let ((width, height), radius) = (size, fold * 0.45);
+        self.draw(width as u32, height as u32, |dc| {
+            // SAFETY: Each figure is ended and closed before it is drawn, and
+            // the brushes live through the calls.
+            unsafe {
+                let factory = dc.GetFactory()?;
+                let at = Vector2::new;
+                let around = |point| D2D1_ARC_SEGMENT {
+                    point,
+                    size: D2D_SIZE_F {
+                        width: radius,
+                        height: radius,
+                    },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: D2D1_ARC_SIZE_SMALL,
+                };
+                let page = factory.CreatePathGeometry()?;
+                let sink = page.Open()?;
+                sink.BeginFigure(at(radius, 0.0), D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(at(width - fold, 0.0));
+                sink.AddLine(at(width, fold));
+                sink.AddLine(at(width, height - radius));
+                sink.AddArc(&around(at(width - radius, height)));
+                sink.AddLine(at(radius, height));
+                sink.AddArc(&around(at(0.0, height - radius)));
+                sink.AddLine(at(0.0, radius));
+                sink.AddArc(&around(at(radius, 0.0)));
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink.Close()?;
+                let corner = factory.CreatePathGeometry()?;
+                let sink = corner.Open()?;
+                sink.BeginFigure(at(width - fold, 0.0), D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(at(width, fold));
+                sink.AddLine(at(width - fold + radius, fold));
+                sink.AddArc(&around(at(width - fold, fold - radius)));
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink.Close()?;
+                let [own, folded, line] = inks;
+                for (shape, ink) in [(&page, own), (&corner, folded)] {
+                    let ink = dc.CreateSolidColorBrush(&ink, None)?;
+                    dc.FillGeometry(shape, &ink, None);
+                }
+                // Half of it lies outside the picture.
+                let line = dc.CreateSolidColorBrush(&line, None)?;
+                dc.DrawGeometry(&page, &line, 2.0, None);
+            }
+            Ok(())
+        })
+    }
+
     /// In place of an icon that cannot be read: the name's first letter.
     pub fn letter_icon(
         &self,

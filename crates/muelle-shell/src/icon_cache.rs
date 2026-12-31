@@ -27,6 +27,8 @@ use crate::{
 const MAGIC: &[u8; 4] = b"WDI3";
 const HEADER_LEN: usize = 4 + 8 + 4 + 4 + 4;
 const SECONDS_PER_DAY: u64 = 86_400;
+/// Pixels a side the dock loads its icons at.
+const LARGE: u32 = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppVisual {
@@ -78,15 +80,7 @@ impl IconCache {
         // shortcut never shows a stale label.
         let kept = crate::pins::kept_shortcut_for(id);
         let source = kept.as_deref().unwrap_or(id);
-        // A Store app's logo has a form for light taskbars (see
-        // `icons::load_icon`): each theme keeps its own entry.
-        let theme = if source.starts_with(crate::tracker::APPS_FOLDER)
-            && crate::system::uses_light_theme()
-        {
-            "|light"
-        } else {
-            ""
-        };
+        let theme = theme_of(source);
         let path = self.entry_path(&format!("{source}|{variant}{theme}"), size);
         // The recycle bin's two icons come from where Windows names them, not
         // from the shell item, which shows whichever state Explorer has drawn
@@ -116,6 +110,46 @@ impl IconCache {
         let _ = fs::create_dir_all(&self.folder);
         let _ = fs::write(&path, encode(&visual, stamp));
         Ok(visual)
+    }
+
+    /// The icon of `id` made `side` pixels large, for the start menu's
+    /// hundreds of them: only this small one is kept, and for a week where
+    /// nothing tells that it has changed. An app that has none of its own is
+    /// an error here, not Windows' blank page.
+    ///
+    /// Requires COM to be initialized on the calling thread.
+    pub fn small(&self, id: &str, side: u32) -> Result<IconImage, IconError> {
+        let theme = theme_of(id);
+        let path = self.entry_path(&format!("{id}|start{theme}"), side);
+        let stamp = match stamp_of(id) {
+            stamp if Path::new(id).is_file() => stamp,
+            day => (day / 7) | (1 << 62),
+        };
+        if let Some(cached) = fs::read(&path).ok().and_then(|bytes| decode(&bytes, stamp)) {
+            return Ok(cached.icon);
+        }
+        // The dock may have it already, and loading it takes long.
+        let large = self.entry_path(&format!("{id}|{theme}"), LARGE);
+        let large = fs::read(large).ok();
+        let large = large.and_then(|bytes| decode(&bytes, stamp_of(id)));
+        let icon = match large {
+            Some(large) => large.icon,
+            None => load_icon(id, LARGE)?,
+        };
+        if crate::icons::is_blank_page(&icon) {
+            return Err(IconError::Pixels(id.to_owned()));
+        }
+        let icon = crate::imagery::filling(icon);
+        let icon = crate::imagery::scaled(&icon, side).unwrap_or(icon);
+        let visual = AppVisual {
+            name: String::new(),
+            icon,
+            unbadged: None,
+            avatar: None,
+        };
+        let _ = fs::create_dir_all(&self.folder);
+        let _ = fs::write(&path, encode(&visual, stamp));
+        Ok(visual.icon)
     }
 
     fn entry_path(&self, id: &str, size: u32) -> PathBuf {
@@ -213,6 +247,16 @@ impl IconCache {
     }
 }
 
+/// A Store app's logo has a form for light taskbars (see
+/// `icons::load_icon`): each theme keeps its own entry.
+fn theme_of(source: &str) -> &'static str {
+    if source.starts_with(crate::tracker::APPS_FOLDER) && crate::system::uses_light_theme() {
+        "|light"
+    } else {
+        ""
+    }
+}
+
 fn stamp_of(id: &str) -> u64 {
     let since_epoch = |time: SystemTime| {
         time.duration_since(UNIX_EPOCH)
@@ -275,6 +319,34 @@ fn decode(bytes: &[u8], expected_stamp: u64) -> Option<AppVisual> {
         unbadged: None,
         avatar: None,
     })
+}
+
+#[cfg(test)]
+mod small_tests {
+    use super::*;
+
+    #[test]
+    fn a_small_icon_should_be_made_once_and_kept() -> Result<(), IconError> {
+        let folder = env::temp_dir().join(format!("muelle-small-icons-{}", std::process::id()));
+        // SAFETY: A thread of the test's own, which ends with it.
+        let _ = unsafe {
+            use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+        };
+        let cache = IconCache::new(folder.clone());
+        let windows = env::var("WINDIR").unwrap_or_default().to_lowercase();
+        let notepad = format!("{windows}\\system32\\notepad.exe");
+        let made = cache.small(&notepad, 56);
+        let kept = fs::read_dir(&folder).map_or(0, Iterator::count);
+        let again = cache.small(&notepad, 56);
+        let _ = fs::remove_dir_all(&folder);
+        let made = made?;
+        assert_eq!((made.width, made.height), (56, 56));
+        assert!(made.bgra.iter().any(|&part| part > 0));
+        assert_eq!(kept, 1);
+        assert_eq!(again?, made);
+        Ok(())
+    }
 }
 
 #[cfg(test)]

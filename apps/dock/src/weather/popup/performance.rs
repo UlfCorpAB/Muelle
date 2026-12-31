@@ -128,7 +128,6 @@ fn measure_weather_retained_ui_in_release() -> Result<()> {
         .collect();
     let data = Data::new(
         Some(&forecast),
-        Language::Es,
         forecast.current.time,
         data::Status {
             has_location: true,
@@ -156,7 +155,6 @@ fn measure_weather_retained_ui_in_release() -> Result<()> {
             glass: true,
             transparency: 50,
         },
-        language: Language::Es,
         revision: 1,
         hour: 0,
         has_data: true,
@@ -182,7 +180,6 @@ fn measure_weather_retained_ui_in_release() -> Result<()> {
             screen: context.screen,
             look: context.look,
             scale: context.scale,
-            language: context.language,
             revision: 0,
         },
         &card_model,

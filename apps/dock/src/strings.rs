@@ -1,20 +1,6 @@
-//! User-facing dock text. The language follows
-//! the Windows display language unless the user overrides it in Settings.
-//! `&` marks the menu access key.
+//! User-facing dock text. `&` marks the menu access key.
 
-use std::sync::atomic::{AtomicU8, Ordering};
-
-use muelle_config::Language;
-use muelle_shell::system::{UiLanguage, ui_language};
-
-mod ar;
-mod bn;
 mod en;
-mod es;
-mod fr;
-mod hi;
-mod pt;
-mod zh;
 
 pub struct Strings {
     pub open: &'static str,
@@ -127,6 +113,23 @@ pub struct Strings {
     pub desk_today: &'static str,
     /// Opens the note's song in Session Desk.
     pub desk_open: &'static str,
+    pub start_search: &'static str,
+    pub start_all: &'static str,
+    pub start_music: &'static str,
+    pub start_creativity: &'static str,
+    pub start_games: &'static str,
+    pub start_internet: &'static str,
+    pub start_work: &'static str,
+    pub start_tools: &'static str,
+    pub start_most_used: &'static str,
+    pub start_all_apps: &'static str,
+    pub start_recent: &'static str,
+    pub start_a_to_z: &'static str,
+    pub start_nothing: &'static str,
+    pub start_empty: &'static str,
+    pub start_sleep: &'static str,
+    pub start_restart: &'static str,
+    pub start_shut_down: &'static str,
     pub ok: &'static str,
     pub cancel: &'static str,
     /// In the desktop clock's menu: its sizes, and taking it away.
@@ -149,82 +152,6 @@ pub struct Strings {
     pub jump_tasks: &'static str,
 }
 
-#[cfg(test)]
-pub const ENGLISH: &Strings = &en::TEXT;
-#[cfg(test)]
-pub const ALL: [&Strings; 8] = [
-    &es::TEXT,
-    &en::TEXT,
-    &fr::TEXT,
-    &zh::TEXT,
-    &hi::TEXT,
-    &ar::TEXT,
-    &bn::TEXT,
-    &pt::TEXT,
-];
-
-/// 0 = not chosen yet (follow Windows). Nonzero values identify static catalogs.
-static LANGUAGE: AtomicU8 = AtomicU8::new(0);
-
-pub fn set_language(language: Language) {
-    let chosen = match language {
-        Language::Auto => ui_language(),
-        Language::Es => UiLanguage::Spanish,
-        Language::En => UiLanguage::English,
-        Language::Fr => UiLanguage::French,
-        Language::Zh => UiLanguage::Chinese,
-        Language::Hi => UiLanguage::Hindi,
-        Language::Ar => UiLanguage::Arabic,
-        Language::Bn => UiLanguage::Bengali,
-        Language::Pt => UiLanguage::Portuguese,
-    };
-    let stored = match chosen {
-        UiLanguage::Spanish => 1,
-        UiLanguage::English => 2,
-        UiLanguage::French => 3,
-        UiLanguage::Chinese => 4,
-        UiLanguage::Hindi => 5,
-        UiLanguage::Arabic => 6,
-        UiLanguage::Bengali => 7,
-        UiLanguage::Portuguese => 8,
-    };
-    LANGUAGE.store(stored, Ordering::Relaxed);
-}
-
-fn chosen_language() -> u8 {
-    let language = LANGUAGE.load(Ordering::Relaxed);
-    if language == 0 {
-        set_language(Language::Auto);
-        LANGUAGE.load(Ordering::Relaxed)
-    } else {
-        language
-    }
-}
-
 pub fn text() -> &'static Strings {
-    match chosen_language() {
-        1 => &es::TEXT,
-        3 => &fr::TEXT,
-        4 => &zh::TEXT,
-        5 => &hi::TEXT,
-        6 => &ar::TEXT,
-        7 => &bn::TEXT,
-        8 => &pt::TEXT,
-        _ => &en::TEXT,
-    }
-}
-
-/// The language the text is in, never `Auto`. Part of the menu bar's
-/// rendered-content key.
-pub fn language() -> Language {
-    match chosen_language() {
-        1 => Language::Es,
-        3 => Language::Fr,
-        4 => Language::Zh,
-        5 => Language::Hi,
-        6 => Language::Ar,
-        7 => Language::Bn,
-        8 => Language::Pt,
-        _ => Language::En,
-    }
+    &en::TEXT
 }

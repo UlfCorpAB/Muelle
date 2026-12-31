@@ -185,7 +185,7 @@ fn display_of(window: HWND) -> Option<(RECT, RECT)> {
 
 /// The Start and Search windows. EnumWindows leaves this kind out;
 /// FindWindowEx does not.
-fn panels() -> Vec<HWND> {
+pub(crate) fn panels() -> Vec<HWND> {
     let mut found = Vec::new();
     let mut last = None;
     // Bounded: a window destroyed during the walk could restart it.

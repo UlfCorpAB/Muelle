@@ -356,12 +356,13 @@ thread_local! {
     static FILL_POPUP: Cell<Option<FillPopup>> = const { Cell::new(None) };
 }
 
-/// See [`track_native`]. Never shown.
-struct MenuOwner(HWND);
+/// See [`track_native`]. Never shown. The start menu, too, has one take the
+/// keyboard while the app it opened is on its way.
+pub struct MenuOwner(HWND);
 
 impl MenuOwner {
     /// At the menu's place, so that Windows sizes it for that display.
-    fn new(anchor: POINT) -> windows::core::Result<Self> {
+    pub fn new(anchor: POINT) -> windows::core::Result<Self> {
         static CLASS: OnceLock<u16> = OnceLock::new();
         let class = w!("MuelleMenuOwner");
         // SAFETY: Registers a class of this process and creates a window of it.
@@ -391,6 +392,17 @@ impl MenuOwner {
             )
             .map(Self)
         }
+    }
+
+    /// Takes the keyboard, if it is ours to give.
+    pub fn take(&self) {
+        // SAFETY: Our own window.
+        let _ = unsafe { SetForegroundWindow(self.0) };
+    }
+
+    pub fn is_in_front(&self) -> bool {
+        // SAFETY: Read-only.
+        unsafe { GetForegroundWindow() == self.0 }
     }
 }
 

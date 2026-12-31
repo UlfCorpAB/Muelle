@@ -14,9 +14,9 @@ use windows::{
         },
         UI::{
             Input::KeyboardAndMouse::{
-                INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-                SendInput, VIRTUAL_KEY, VK_A, VK_B, VK_D, VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_N,
-                VK_S, VK_SPACE, VK_TAB, VK_V, VK_W,
+                INPUT, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+                VK_A, VK_B, VK_D, VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_N, VK_S, VK_SPACE, VK_TAB,
+                VK_V, VK_W,
             },
             Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
             WindowsAndMessaging::{
@@ -178,16 +178,7 @@ fn tap(keys: &[VIRTUAL_KEY]) {
             }
         }
     }
-    let key = |vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                dwFlags: flags,
-                ..Default::default()
-            },
-        },
-    };
+    let key = |vk, flags| crate::win_key::press(vk, 0, flags);
     let inputs: Vec<INPUT> = keys
         .iter()
         .map(|&vk| key(vk, KEYBD_EVENT_FLAGS(0)))
@@ -197,6 +188,29 @@ fn tap(keys: &[VIRTUAL_KEY]) {
     unsafe {
         SendInput(&inputs, size_of::<INPUT>() as i32);
     }
+}
+
+/// Brings a window of ours to the front for something the user pressed.
+/// Windows allows that only to the program the last input came to, and a key
+/// that a hook sees comes to another one. So, if it is refused, the pointer is
+/// moved by nothing first: that input is ours.
+pub fn take_front(hwnd: isize) -> bool {
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: Read-only.
+    let is_in_front = || unsafe { GetForegroundWindow() } == hwnd;
+    // SAFETY: Calls on our own window; the input lives through the call.
+    unsafe {
+        let _ = bring_to_front(hwnd);
+        if !is_in_front() {
+            let nothing = INPUT {
+                r#type: INPUT_MOUSE,
+                ..Default::default()
+            };
+            SendInput(&[nothing], size_of::<INPUT>() as i32);
+            let _ = bring_to_front(hwnd);
+        }
+    }
+    is_in_front()
 }
 
 /// Opens the Windows Start menu, exactly as the Windows key does.

@@ -757,4 +757,4 @@ impl Open {
 
 #[cfg(test)]
 #[path = "app_tray_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -5,13 +5,13 @@ use super::{
     controls::{Control, Controls},
     controls_layout,
     face::{Face, Page},
-    field::{Field, stops},
     layout::{
         AFTER, Align, Button, CUT, Fill, InRow, Key, Label, Layout, Part, Piece, RADIUS, SHELVES,
         TAB_BAR, TAB_NAME, TAB_SIGN, TILE, TILE_RADIUS, WIDTH, When, Words, contains, lay_out,
         row_of,
     },
     live::{self, Live, Outlines},
+    text_line::{Inks, TextLine},
     tile::{Counts, Hit},
 };
 use crate::{
@@ -30,13 +30,11 @@ use windows::{
     UI::{
         Color,
         Composition::{
-            AnimationIterationBehavior, CompositionAnimation, CompositionBrush,
-            CompositionColorBrush, CompositionColorSpace, CompositionObject,
-            CompositionSurfaceBrush, Compositor, ContainerVisual, ShapeVisual, SpriteVisual,
-            Visual, VisualCollection,
+            CompositionAnimation, CompositionBrush, CompositionColorBrush, CompositionColorSpace,
+            CompositionObject, CompositionSurfaceBrush, Compositor, ContainerVisual, ShapeVisual,
+            SpriteVisual, Visual, VisualCollection,
         },
     },
-    Win32::UI::WindowsAndMessaging::GetCaretBlinkTime,
     core::{HSTRING, Interface, h},
 };
 use windows_numerics::{Vector2, Vector3};
@@ -174,17 +172,10 @@ struct Built {
     height: f32,
 }
 
-/// The line being written.
+/// The line being written, and its place on the panel.
 struct Line {
     rect: Rect,
-    text: SpriteVisual,
-    selection: SpriteVisual,
-    caret: SpriteVisual,
-    shown: Option<(Field, String)>,
-    /// Where the caret goes at each of the text's stops, in pixels.
-    places: Vec<(usize, f32)>,
-    /// How far the text is pushed to the left, in pixels.
-    shift: f32,
+    text: TextLine,
 }
 
 pub struct View {
@@ -1140,135 +1131,29 @@ impl View {
     }
 
     fn empty_line(&self, visual: &ContainerVisual, rect: Rect) -> Result<Line> {
-        let inside = self.c.CreateContainerVisual()?;
-        let (pad, height) = (self.px(FIELD_PAD), self.px(rect.height));
-        // A pixel more on each side, for the caret at either end.
-        inside.SetOffset(Vector3::new(pad - 1.0, 0.0, 0.0))?;
-        inside.SetSize(Vector2::new(self.opening_of(rect) + 3.0, height))?;
-        inside.SetClip(&self.c.CreateInsetClip()?)?;
-        visual.Children()?.InsertAtTop(&inside)?;
-        let layers = inside.Children()?;
-        let sprite = |ink: Color| -> Result<SpriteVisual> {
-            let sprite = self.c.CreateSpriteVisual()?;
-            sprite.SetBrush(&self.c.CreateColorBrushWithColor(ink)?)?;
-            layers.InsertAtTop(&sprite)?;
-            Ok(sprite)
+        let pad = self.px(FIELD_PAD);
+        let size = (self.px(rect.width) - 2.0 * pad, self.px(rect.height));
+        let inks = Inks {
+            text: self.palette.ink,
+            hint: self.palette.soft,
+            selection: self.palette.selection,
         };
-        let selection = sprite(self.palette.selection)?;
-        let text = sprite(self.palette.ink)?;
-        let caret = sprite(self.palette.ink)?;
-        Ok(Line {
-            rect,
-            text,
-            selection,
-            caret,
-            shown: None,
-            places: Vec::new(),
-            shift: 0.0,
-        })
-    }
-
-    /// How much of the text shows at once, in pixels.
-    fn opening_of(&self, rect: Rect) -> f32 {
-        self.px(rect.width) - 2.0 * self.px(FIELD_PAD)
+        let letters = (FIELD_SIZE, self.scale);
+        let text = TextLine::new(&self.c, visual, (pad, size), letters, inks)?;
+        Ok(Line { rect, text })
     }
 
     fn write(&mut self, gfx: &Gfx, face: &Face) -> Result<()> {
-        let Some(mut line) = self.line.take() else {
-            return Ok(());
-        };
-        let done = self.write_line(gfx, face, &mut line);
-        self.line = Some(line);
-        done
-    }
-
-    fn write_line(&self, gfx: &Gfx, face: &Face, line: &mut Line) -> Result<()> {
-        let Some((field, hint)) = &face.field else {
-            return Ok(());
-        };
-        if line
-            .shown
-            .as_ref()
-            .is_some_and(|old| old.0 == *field && old.1 == *hint)
-        {
-            return Ok(());
+        match (&mut self.line, &face.field) {
+            (Some(line), Some((field, hint))) => line.text.write(gfx, field, hint),
+            _ => Ok(()),
         }
-        let (scale, height) = (self.scale, self.px(line.rect.height));
-        let opening = self.opening_of(line.rect);
-        let at = stops(field.text());
-        let places = gfx.caret_places(field.text(), FIELD_SIZE, scale, &at)?;
-        line.places = at.into_iter().zip(places).collect();
-        let place = |at: usize| {
-            let found = line.places.iter().find(|(stop, _)| *stop == at);
-            found.map_or(0.0, |(_, x)| *x)
-        };
-        let (caret, end) = (place(field.caret()), place(field.text().len()));
-        // Moved as little as needed for the caret to be in view.
-        let most = (end - opening).max(0.0);
-        line.shift = line
-            .shift
-            .clamp((caret - opening).max(0.0), caret)
-            .min(most)
-            .round();
-        let shift = line.shift;
-
-        let (text, ink) = if field.is_empty() {
-            (hint.as_str(), self.palette.soft)
-        } else {
-            (field.text(), self.palette.ink)
-        };
-        let brush = gfx.line_through(text, FIELD_SIZE, scale, (opening, height), shift)?;
-        line.text.SetBrush(&self.ink(&brush, ink)?)?;
-        line.text.SetSize(Vector2::new(opening, height))?;
-        line.text.SetOffset(Vector3::new(1.0, 0.0, 0.0))?;
-
-        let (tall, wide) = (self.px(17.0), scale.round().max(1.0));
-        let top = ((height - tall) / 2.0).round();
-        let chosen = field.selection();
-        let (from, to) = (place(chosen.start), place(chosen.end));
-        let from = (from - shift).max(0.0);
-        line.selection
-            .SetOffset(Vector3::new(1.0 + from.round(), top, 0.0))?;
-        let width = ((to - shift).min(opening) - from).max(0.0);
-        line.selection.SetSize(Vector2::new(width.round(), tall))?;
-        line.caret.SetSize(Vector2::new(wide, tall))?;
-        line.caret
-            .SetOffset(Vector3::new((1.0 + caret - shift).round(), top, 0.0))?;
-        line.caret.SetIsVisible(chosen.is_empty())?;
-        self.blink(&line.caret)?;
-        line.shown = Some((field.clone(), hint.clone()));
-        Ok(())
-    }
-
-    /// Lit for a moment first: it has just been moved.
-    fn blink(&self, caret: &SpriteVisual) -> Result<()> {
-        // SAFETY: Reads one of the user's settings.
-        let each = unsafe { GetCaretBlinkTime() };
-        caret.StopAnimation(h!("Opacity"))?;
-        caret.SetOpacity(1.0)?;
-        if each == 0 || each > 10_000 {
-            return Ok(()); // They chose one that does not blink.
-        }
-        let c = &self.c;
-        let blink = c.CreateScalarKeyFrameAnimation()?;
-        blink.SetDuration(span(u64::from(each) * 2))?;
-        let step = c.CreateStepEasingFunctionWithStepCount(1)?;
-        blink.InsertKeyFrame(0.0, 1.0)?;
-        blink.InsertKeyFrameWithEasingFunction(0.5, 0.0, &step)?;
-        blink.InsertKeyFrameWithEasingFunction(1.0, 1.0, &step)?;
-        blink.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
-        start(caret, h!("Opacity"), &blink.cast()?)
     }
 
     /// The place in the text nearest to a point on the panel.
     pub fn text_at(&self, x: f32) -> Option<usize> {
         let line = self.line.as_ref()?;
-        if line.shown.as_ref()?.0.is_empty() {
-            return Some(0);
-        }
-        let x = (x - line.rect.x - FIELD_PAD) * self.scale + line.shift;
-        let near = |place: &&(usize, f32)| ((place.1 - x).abs() * 16.0) as i64;
-        line.places.iter().min_by_key(near).map(|(at, _)| *at)
+        line.text.at((x - line.rect.x - FIELD_PAD) * self.scale)
     }
 
     /// What is at a point on the panel.

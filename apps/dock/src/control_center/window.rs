@@ -105,7 +105,9 @@ impl Window {
         unsafe {
             self.previous = GetForegroundWindow();
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-            let _ = SetForegroundWindow(self.hwnd);
+            if !muelle_shell::launcher::take_front(self.hwnd.0 as isize) {
+                muelle_shell::log::line("panel: Windows no le da el teclado");
+            }
             let _ = SetFocus(Some(self.hwnd));
         }
     }

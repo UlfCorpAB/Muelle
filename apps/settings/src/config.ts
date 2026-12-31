@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type Language = "auto" | "es" | "en" | "fr" | "zh" | "hi" | "ar" | "bn" | "pt";
 export type IslandStyle = "notch" | "bubble";
 export type IslandMaterial = "black" | "frosted";
 export type GenieSpeed = "normal" | "fast" | "faster";
@@ -47,6 +46,10 @@ export interface Config {
   showTrash: boolean;
   showDownloads: boolean;
   pinExplorer: boolean;
+  /** Muelle's own start menu, above the dock. */
+  startMenu?: boolean;
+  /** The Windows key alone opens it. */
+  startMenuKey?: boolean;
   genie: boolean;
   genieSpeed: GenieSpeed;
   showMinimized: boolean;
@@ -104,7 +107,6 @@ export interface Config {
   mascotBreakReminder?: boolean;
   checkUpdates: boolean;
   autoUpdate: boolean;
-  language: Language;
   appearance: Appearance;
   appearanceMode?: AppearanceMode;
   /** How see-through the dock and the menu bar are: 0 solid, 100 almost clear, 50 like macOS. */
@@ -182,9 +184,9 @@ export const checkUpdate = () => invoke<UpdateInfo | null>("check_update");
 export const openReleaseNotes = (url: string) => invoke<void>("open_release_notes", { url });
 /** Fixed project URL, opened only when the user asks. */
 export const openRepository = () => invoke<void>("open_repository");
-export const locateWeather = (language: string) => invoke<LocatedWeather>("locate_weather", { language });
-export const searchWeatherCities = (query: string, language: string) =>
-  invoke<WeatherCity[]>("search_weather_cities", { query, language });
+export const locateWeather = () => invoke<LocatedWeather>("locate_weather");
+export const searchWeatherCities = (query: string) =>
+  invoke<WeatherCity[]>("search_weather_cities", { query });
 export const cancelWeatherLocation = () => invoke<void>("cancel_weather_location");
 export const openWeatherLocationSettings = () => invoke<void>("open_weather_location_settings");
 export const openWeatherAttribution = () => invoke<void>("open_weather_attribution");

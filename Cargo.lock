@@ -2325,6 +2325,7 @@ dependencies = [
 name = "muelle-shell"
 version = "0.1.28"
 dependencies = [
+ "muelle-core",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

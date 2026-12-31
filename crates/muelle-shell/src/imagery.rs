@@ -92,6 +92,81 @@ fn decode_frame(bytes: &[u8], side: u32, max_pixels: u64, largest: bool) -> Opti
     }
 }
 
+/// `image` with its longer side `side` pixels long. Caller initializes COM.
+#[must_use]
+pub fn scaled(image: &IconImage, side: u32) -> Option<IconImage> {
+    let longer = image.width.max(image.height).max(1);
+    let length = |v: u32| (u64::from(v) * u64::from(side) / u64::from(longer)).max(1) as u32;
+    let (width, height) = (length(image.width), length(image.height));
+    if (width, height) == (image.width, image.height) {
+        return Some(image.clone());
+    }
+    let mut bgra = vec![0; (width * height * 4) as usize];
+    // SAFETY: WIC checks the size of the source, which it copies; the result
+    // is sized for its stride.
+    unsafe {
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let source = factory
+            .CreateBitmapFromMemory(
+                image.width,
+                image.height,
+                &GUID_WICPixelFormat32bppPBGRA,
+                image.width * 4,
+                &image.bgra,
+            )
+            .ok()?;
+        let scaler = factory.CreateBitmapScaler().ok()?;
+        scaler
+            .Initialize(&source, width, height, WICBitmapInterpolationModeFant)
+            .ok()?;
+        scaler
+            .CopyPixels(std::ptr::null(), width * 4, &mut bgra)
+            .ok()?;
+    }
+    Some(IconImage {
+        width,
+        height,
+        bgra,
+    })
+}
+
+/// The image without its empty edges, if what it shows is much smaller than
+/// itself: some web apps come with a small logo in the middle of nothing.
+#[must_use]
+pub fn filling(image: IconImage) -> IconImage {
+    let (width, height) = (image.width as usize, image.height as usize);
+    if width != height || image.bgra.len() != width * height * 4 {
+        return image;
+    }
+    let pixels = image.bgra.as_chunks::<4>().0;
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for (at, _) in pixels.iter().enumerate().filter(|(_, pixel)| pixel[3] > 24) {
+        let (x, y) = (at % width, at / width);
+        (left, right) = (left.min(x), right.max(x + 1));
+        (top, bottom) = (top.min(y), bottom.max(y + 1));
+    }
+    let shown = right.saturating_sub(left).max(bottom.saturating_sub(top));
+    if shown == 0 || shown * 5 > width * 3 {
+        return image;
+    }
+    let side = (shown + shown / 8).min(width);
+    let start = |from: usize, to: usize| {
+        let middle = (from + to) / 2;
+        middle.saturating_sub(side / 2).min(width - side)
+    };
+    let (x, y) = (start(left, right), start(top, bottom));
+    let rows = pixels.chunks_exact(width).skip(y).take(side);
+    IconImage {
+        width: side as u32,
+        height: side as u32,
+        bgra: rows
+            .flat_map(|row| row[x..x + side].as_flattened())
+            .copied()
+            .collect(),
+    }
+}
+
 /// The largest centered square of the image, unrounded: the place that
 /// shows it rounds its corners (or makes it a circle) as it draws it.
 #[must_use]
@@ -266,6 +341,42 @@ fn read_wallpaper_image(path: &std::path::Path) -> Option<IconImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 64 pixels a side, white where `shown` says so.
+    fn picture(shown: impl Fn(u32, u32) -> bool) -> IconImage {
+        let pixels = (0..64 * 64).map(|at| [if shown(at % 64, at / 64) { 255 } else { 0 }; 4]);
+        IconImage {
+            width: 64,
+            height: 64,
+            bgra: pixels.flatten().collect(),
+        }
+    }
+
+    #[test]
+    fn a_tiny_logo_should_fill_its_place() {
+        let tiny = picture(|x, y| (20..36).contains(&x) && (24..34).contains(&y));
+        let filled = filling(tiny);
+        assert_eq!((filled.width, filled.height), (18, 18));
+        let rows = filled.bgra.as_chunks::<72>().0.iter();
+        let seen: Vec<bool> = rows.map(|row| row.iter().any(|part| *part > 0)).collect();
+        assert_eq!(seen.iter().filter(|seen| **seen).count(), 10);
+        // Above and below the logo as much, one pixel more or less.
+        let above = seen.iter().position(|seen| *seen);
+        assert!(matches!(above, Some(3..=5)), "{above:?}");
+        // One in a corner stays within the image.
+        let corner = picture(|x, y| x < 10 && y > 53);
+        assert_eq!(filling(corner).width, 11);
+    }
+
+    #[test]
+    fn an_ordinary_icon_should_stay_as_it_is() {
+        for image in [
+            picture(|x, y| (8..56).contains(&x) && (20..40).contains(&y)),
+            picture(|_, _| false),
+        ] {
+            assert_eq!(filling(image.clone()), image);
+        }
+    }
 
     #[test]
     fn circular_crop_preserves_the_center_and_premultiplied_alpha() {

@@ -40,6 +40,7 @@ mod preferences;
 mod previews;
 mod rendering;
 mod slideshow;
+mod start_panel;
 mod visibility;
 mod weather;
 mod work_timer;
@@ -556,6 +557,8 @@ impl PreviewOrder {
 enum MenuTarget {
     Weather,
     Clock,
+    /// The start menu's power button.
+    StartPower,
     /// The menu bar's Caffeine button; its menu opened at the point.
     Caffeine(POINT),
     Entry {
@@ -905,6 +908,7 @@ pub(crate) struct App {
     slideshow: slideshow::State,
     control: control_center::State,
     app_tray: app_tray::State,
+    start: start_panel::State,
     /// A jump list read before it is asked for, and the app to read next.
     ahead: Option<jump_ahead::Ahead>,
     ahead_aim: Option<String>,

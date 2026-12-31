@@ -143,7 +143,7 @@ pub fn build(gfx: &Gfx, context: Context, layout: Layout, data: &Data) -> Result
         ink: if theme.light { Ink::Dark } else { Ink::Light },
         icons: Vec::with_capacity(8),
     };
-    let words = text::text(context.language);
+    let words = &text::TEXT;
     p.text(&data.title, (20.0, 17.0), 310.0, 14.0, true, 1.0)?;
     p.text(
         &data.location,
@@ -199,7 +199,7 @@ pub fn build(gfx: &Gfx, context: Context, layout: Layout, data: &Data) -> Result
         }
         if data.hours.is_empty() {
             p.text(
-                crate::weather::text::text(context.language).unavailable,
+                crate::weather::text::TEXT.unavailable,
                 (20.0, 230.0),
                 360.0,
                 12.0,

@@ -14,7 +14,6 @@ use muelle_shell::{
 use crate::{
     assets::fallback_name,
     menubar::{MenuBar, MenuBarWidgets},
-    strings,
 };
 
 use super::{App, Role};
@@ -233,11 +232,6 @@ impl App {
             return Ok(());
         }
         self.stop_mascot();
-        if config.language != self.config.language {
-            strings::set_language(config.language);
-            // Labels are drawn text: redraw them in the new language.
-            self.assets_for = None;
-        }
         // The dock and the menu bar key their looks on it: `refresh` redraws both.
         crate::appearance::set(
             config.appearance,
@@ -277,6 +271,7 @@ impl App {
         }
         self.sync_thumbnails();
         self.apply_menu_bar_setting();
+        self.apply_start_setting();
         self.sync_desktop();
         self.sync_slideshow();
         self.update_menu_bar_app()?;

@@ -16,7 +16,6 @@ import {
   type MascotCharacter,
   type IslandMaterial,
   type IslandStyle,
-  type Language,
   type LockClockFont,
   type LockClockPlacement,
   type LockClockStyle,
@@ -60,7 +59,7 @@ import { type SectionId, SectionIcon } from "./icons";
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
 import { WeatherSettings } from "./WeatherSettings";
-import { type Texts, LANGUAGE_OPTIONS, resolveLanguage, textsFor } from "./i18n";
+import { type Texts, texts as t } from "./i18n";
 
 type UpdateState =
   | { kind: "off" }
@@ -330,9 +329,7 @@ export function App() {
   }, [appearanceMode]);
 
   if (!config) return <div className="window" />;
-  const language = resolveLanguage(config.language, config.language === "auto" ? navigator.language : "");
-  const t = textsFor(language);
-  const durationFormat = new Intl.NumberFormat(config.language === "auto" ? navigator.language : config.language);
+  const durationFormat = new Intl.NumberFormat("en");
   const chooseFolder = () => {
     pickFolder(config.shortcutsFolder)
       .then((folder) => folder && update({ shortcutsFolder: folder }))
@@ -374,8 +371,8 @@ export function App() {
     weight: config.lockClockWeight ?? 75,
     translucency: config.lockClockTranslucency ?? 60,
   };
-  const exampleDate = new Intl.DateTimeFormat(language, { weekday: "short", month: "short", day: "numeric" })
-    .format(new Date(2026, 3, 23)).replace(/[,،]/g, "");
+  const exampleDate = new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric" })
+    .format(new Date(2026, 3, 23)).replaceAll(",", "");
   const glassChoices = GLASSES.map((choice) => ({
     value: choice,
     label: glassName(t, choice),
@@ -393,7 +390,7 @@ export function App() {
     waiting !== null && (!bannerDismissed || updateState.kind !== "available");
 
   return (
-    <div className="window" lang={language} dir={language === "ar" ? "rtl" : "ltr"}>
+    <div className="window">
       <aside className="sidebar" data-tauri-drag-region>
         <div className="traffic">
           <button
@@ -709,6 +706,22 @@ export function App() {
               <div id="weather-settings">
                 <WeatherSettings config={config} texts={t} onChange={update} />
               </div>
+              <Card>
+                <Row icon={<SettingIcon name="startMenu" />} label={t.startMenu} hint={t.startMenuHint}>
+                  <Toggle
+                    label={t.startMenu}
+                    checked={config.startMenu ?? true}
+                    onChange={(startMenu) => update({ startMenu })}
+                  />
+                </Row>
+                <SubRow label={t.startMenuKey} hint={t.startMenuKeyHint} open={config.startMenu ?? true}>
+                  <Toggle
+                    label={t.startMenuKey}
+                    checked={config.startMenuKey ?? true}
+                    onChange={(startMenuKey) => update({ startMenuKey })}
+                  />
+                </SubRow>
+              </Card>
               <Card>
                 <FeatureTiles
                   label={t.dockItems}
@@ -1043,17 +1056,6 @@ export function App() {
               <Card>
                 <Row icon={<SettingIcon name="start" />} label={t.autostart}>
                   <Toggle label={t.autostart} checked={autostart} onChange={changeAutostart} />
-                </Row>
-                <Row icon={<SettingIcon name="language" />} label={t.language}>
-                  <Select<Language>
-                    label={t.language}
-                    value={config.language}
-                    options={[
-                      { value: "auto", label: t.languageAuto },
-                      ...LANGUAGE_OPTIONS,
-                    ]}
-                    onChange={(language) => update({ language })}
-                  />
                 </Row>
               </Card>
               <Card title={t.updates}>

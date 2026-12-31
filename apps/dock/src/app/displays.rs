@@ -45,7 +45,7 @@ impl Displays {
 
     /// Of an app's `windows`, those its icon on `screen` stands for: the ones
     /// there or, open only elsewhere, all of them.
-    fn shown(&self, windows: Vec<isize>, screen: RECT) -> Vec<isize> {
+    pub(super) fn shown(&self, windows: Vec<isize>, screen: RECT) -> Vec<isize> {
         let here: Vec<isize> = windows
             .iter()
             .copied()

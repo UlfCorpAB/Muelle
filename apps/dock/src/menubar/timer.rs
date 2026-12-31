@@ -386,11 +386,8 @@ impl Painter<'_> {
     /// or in the middle on its own.
     fn number(&self, width: f32) -> Result<SpriteVisual> {
         let (sprite, own) = self.word(&self.minutes.to_string(), FONT, self.paint.ink)?;
-        let unit_first = unit_first();
         let left = if self.short {
             ((width - own) / 2.0).round()
-        } else if unit_first {
-            0.0
         } else {
             width - own
         };
@@ -460,11 +457,6 @@ impl Painter<'_> {
     }
 }
 
-/// Whether the unit is read before the number, from left to right.
-fn unit_first() -> bool {
-    strings::language() == Language::Ar
-}
-
 /// A sign goes faint once its button has nothing left to do.
 fn dim_signs(pieces: &[Drawn], minutes: u32) -> Result<()> {
     for piece in pieces {
@@ -522,7 +514,7 @@ impl MenuBar {
         };
         let time = timer.shown(Instant::now()).unwrap_or_default();
         let sizes = self.timer_sizes(&painter, face, &time)?;
-        let laid = |short| strip::strip(face, short, unit_first(), &sizes, look.scale);
+        let laid = |short| strip::strip(face, short, &sizes, look.scale);
         let (full, short) = (laid(false), laid(true));
         // The capsule reaches a touch past the icon.
         let end = right + px(strip::ICON_MARGIN);

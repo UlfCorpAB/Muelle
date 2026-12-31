@@ -15,6 +15,8 @@ pub mod lock_clock;
 pub mod menu;
 #[path = "gfx/numerals.rs"]
 pub mod numerals;
+#[path = "gfx/start_panel.rs"]
+pub mod start_panel;
 #[path = "gfx/timer.rs"]
 pub mod timer;
 #[cfg(test)]

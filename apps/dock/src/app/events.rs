@@ -923,6 +923,17 @@ pub(super) unsafe extern "system" fn wndproc(
         }),
         WM_TIMER if w.0 == super::caffeine::TIMER => with_app("cafeína", App::time_caffeine),
         WM_TIMER if w.0 == super::work_timer::TIMER => with_app("temporizador", App::time_work),
+        super::start_panel::KEY => with_app_then("menú de inicio", App::start_key),
+        super::start_panel::READ => with_app_then("menú de inicio", App::start_read),
+        super::start_panel::PICTURES => with_app("menú de inicio", App::start_pictures),
+        WM_TIMER if w.0 == super::start_panel::TIMER => with_app("menú de inicio", |app| {
+            app.start_timer();
+            Ok(())
+        }),
+        WM_TIMER if w.0 == super::start_panel::FIRST_TIMER => with_app("menú de inicio", |app| {
+            app.first_start_reading();
+            Ok(())
+        }),
         super::app_tray::READ => with_app("bandeja de aplicaciones", App::app_tray_read),
         super::app_tray::ANSWERED => {
             with_app_then("bandeja de aplicaciones", App::app_tray_answered);
@@ -1044,6 +1055,7 @@ pub(super) unsafe extern "system" fn wndproc(
                         app.refresh()?;
                     }
                     app.control_center_settings()?;
+                    app.renew_start_panel()?;
                     app.sync_desktop();
                     app.update_fullscreen()?;
                     app.power_moment();

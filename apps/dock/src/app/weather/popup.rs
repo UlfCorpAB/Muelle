@@ -21,25 +21,23 @@ impl App {
             edge: stage.key.edge,
             scale: stage.scale,
             look: stage.key.look,
-            language: card.key.language,
             revision: card.key.revision,
             hour: now() / 3600,
             has_data: self.weather.service.cached(Instant::now()).is_some(),
         })
     }
-    pub(super) fn weather_popup_data(&self, context: Context) -> Data {
+    pub(super) fn weather_popup_data(&self) -> Data {
         let selection = self
             .weather
             .popup
             .as_ref()
             .map_or_else(Selection::default, Popup::selection);
-        self.weather_popup_data_for(context, selection)
+        self.weather_popup_data_for(selection)
     }
-    fn weather_popup_data_for(&self, context: Context, selection: Selection) -> Data {
+    fn weather_popup_data_for(&self, selection: Selection) -> Data {
         let cache = self.weather.service.cached(Instant::now());
         let mut data = Data::for_selection(
             cache.as_ref().map(|c| c.forecast),
-            context.language,
             now(),
             Status {
                 stale: cache.as_ref().is_some_and(|c| c.stale),
@@ -74,7 +72,7 @@ impl App {
         self.hovering = false;
         self.hovered = None;
         self.amount.target = 0.0;
-        let data = self.weather_popup_data(context);
+        let data = self.weather_popup_data();
         let mut popup = Popup::new(&self.gfx, context, &data)?;
         if popup.show() {
             self.weather.popup = Some(popup);
@@ -129,7 +127,7 @@ impl App {
             .popup
             .as_ref()
             .filter(|p| p.needs_data(context))
-            .map(|_| self.weather_popup_data(context));
+            .map(|_| self.weather_popup_data());
         if data.is_some() {
             self.queue_weather_graphics_trim();
         }
@@ -161,7 +159,7 @@ impl App {
                 let Some(context) = self.weather_popup_context() else {
                     return Ok(None);
                 };
-                let data = self.weather_popup_data_for(context, selection);
+                let data = self.weather_popup_data_for(selection);
                 self.queue_weather_graphics_trim();
                 if let Some(popup) = &mut self.weather.popup
                     && let Err(error) = popup.update(&self.gfx, context, Some(&data))

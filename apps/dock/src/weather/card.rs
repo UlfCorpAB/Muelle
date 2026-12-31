@@ -38,7 +38,6 @@ pub struct Key {
     pub look: Look,
     pub scale: f32,
     pub revision: u64,
-    pub language: muelle_config::Language,
 }
 
 impl Key {
@@ -60,7 +59,6 @@ impl Key {
             && self.placement.compact == other.placement.compact
             && self.scale == other.scale
             && self.revision == other.revision
-            && self.language == other.language
     }
 }
 
@@ -115,7 +113,7 @@ impl Card {
             super::close_tree(&previous);
             self.crop(key)?;
         }
-        if self.key.revision != key.revision || self.key.language != key.language {
+        if self.key.revision != key.revision {
             self.caption(model)?;
         }
         self.reposition(key)
@@ -536,7 +534,6 @@ mod tests {
                                 },
                                 scale,
                                 revision: 0,
-                                language: muelle_config::Language::Es,
                             };
                             let model = Model {
                                 degrees: "-100°".into(),

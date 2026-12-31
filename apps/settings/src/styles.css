@@ -539,7 +539,7 @@ input:focus-visible {
 /* The Show Desktop button: the dock's own end past a cut, as deep as the dock
    and cut by its outline (see `EndButton` in scene.rs). At the bottom of a side
    dock. The `b` makes room for it, and its `::after` is drawn over the padding. */
-.preview-dock, .theme-dock { direction: ltr; overflow: hidden; --end: 6px; }
+.preview-dock, .theme-dock { overflow: hidden; --end: 6px; }
 .preview-dock b, .theme-dock b { flex: none; width: 3px; height: 3px; }
 .preview-dock[data-density="compact"] b { width: 5px; height: 5px; }
 .preview-dock b::after, .theme-dock b::after { content: ""; position: absolute; inset: 0 0 0 auto; width: var(--end); background: color-mix(in srgb, var(--text) 6%, transparent); box-shadow: inset 1px 0 var(--line); }
@@ -776,7 +776,6 @@ input:focus-visible {
 @media (prefers-reduced-motion: reduce) { .wallpaper-pending { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .wallpaper-image img, .wallpaper-name { transition: none; } .wallpaper-choice:hover .wallpaper-image img { transform: none; } }
 
-/* Physical controls and screen diagrams keep their screen coordinates in RTL. */
 /* On/off options as pictures (FeatureTiles): grey while off, lit while on. */
 .feature-tiles { clear: both; display: grid; gap: 10px; }
 .feature-tile {
@@ -885,9 +884,6 @@ input:focus-visible {
 /* AI usage logos in the bar tile. */
 .bar-logo { width: 14px; height: 14px; }
 
-.traffic, .toggle, .slider, .preview-screen, .preview-density { direction: ltr; }
-.window[dir="rtl"] .visual-legend { float: right; }
- .window[dir="rtl"] .row-hint { line-height: 1.6; }
 
 .weather-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .weather-city-search { display: flex; gap: 8px; width: 100%; }

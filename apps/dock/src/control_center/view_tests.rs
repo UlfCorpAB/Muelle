@@ -94,7 +94,7 @@ impl Panel {
     }
 
     fn show(&mut self) -> Result<()> {
-        let t = crate::strings::ENGLISH;
+        let t = crate::strings::text();
         let now = chrono::Local::now();
         let face = face::face(&self.tile, self.left.as_deref(), true, now, t);
         let words = Words::of(t);
@@ -390,44 +390,43 @@ fn native_panel_shows_every_control_light_and_large() -> Result<()> {
     every_control(2.0, true, "light")
 }
 
-/// Every word on a button, in full, in all eight languages.
+/// Every word on a button, in full.
 #[test]
 fn native_buttons_should_have_room_for_their_words() -> Result<()> {
     let (_queue, gfx) = private_gfx()?;
-    for t in crate::strings::ALL {
-        let words = Words::of(t);
-        let time = format!("120 {}", t.timer_unit);
-        let widths = [
-            (words.tabs[0], 0.0, 93.0),
-            (words.tabs[1], 0.0, 93.0),
-            (words.tabs[2], 0.0, 93.0),
-            (words.done, 18.0, 89.0),
-            (words.not_now, 0.0, 89.0),
-            (&time, 18.0, 89.0),
-            // Beside its two round buttons.
-            (words.start, 0.0, 70.0),
-        ];
-        for (word, beside, room) in widths {
-            let width = gfx.text_width(word, 12.5, true)? + beside + 8.0;
-            assert!(width <= room, "{word}: {width}");
-        }
-        let quiet = [
-            (words.minutes, 11.0, 60.0),
-            (words.working, 12.0, 124.0),
-            (words.play_on, 12.0, 282.0),
-            (words.no_apps, 12.5, 282.0),
-        ];
-        for (word, size, room) in quiet {
-            let width = gfx.text_width(word, size, false)?;
-            assert!(width <= room, "{word}: {width}");
-        }
-        let over = gfx.text_width(words.over, 12.0, true)?;
-        assert!(over <= 124.0, "{}: {over}", words.over);
-        // Between a cover and the dot.
-        for why in [t.desk_closed, t.desk_missing] {
-            let width = gfx.text_width(why, 12.5, false)?;
-            assert!(width <= 194.0, "{why}: {width}");
-        }
+    let t = crate::strings::text();
+    let words = Words::of(t);
+    let time = format!("120 {}", t.timer_unit);
+    let widths = [
+        (words.tabs[0], 0.0, 93.0),
+        (words.tabs[1], 0.0, 93.0),
+        (words.tabs[2], 0.0, 93.0),
+        (words.done, 18.0, 89.0),
+        (words.not_now, 0.0, 89.0),
+        (&time, 18.0, 89.0),
+        // Beside its two round buttons.
+        (words.start, 0.0, 70.0),
+    ];
+    for (word, beside, room) in widths {
+        let width = gfx.text_width(word, 12.5, true)? + beside + 8.0;
+        assert!(width <= room, "{word}: {width}");
+    }
+    let quiet = [
+        (words.minutes, 11.0, 60.0),
+        (words.working, 12.0, 124.0),
+        (words.play_on, 12.0, 282.0),
+        (words.no_apps, 12.5, 282.0),
+    ];
+    for (word, size, room) in quiet {
+        let width = gfx.text_width(word, size, false)?;
+        assert!(width <= room, "{word}: {width}");
+    }
+    let over = gfx.text_width(words.over, 12.0, true)?;
+    assert!(over <= 124.0, "{}: {over}", words.over);
+    // Between a cover and the dot.
+    for why in [t.desk_closed, t.desk_missing] {
+        let width = gfx.text_width(why, 12.5, false)?;
+        assert!(width <= 194.0, "{why}: {width}");
     }
     Ok(())
 }
@@ -462,7 +461,7 @@ fn native_text_should_stay_in_its_place() -> Result<()> {
             assert!(drawn.width <= width * scale, "{what}: {}", drawn.width);
             assert!(drawn.height <= most, "{what}: {} of {most}", drawn.height);
         }
-        let at = stops(text);
+        let at = super::super::field::stops(text);
         let places = gfx.caret_places(text, FIELD_SIZE, 1.0, &at)?;
         assert_eq!(places.len(), at.len());
         gfx.line_through(text, FIELD_SIZE, 1.0, (188.0, 28.0), 3000.0)?;

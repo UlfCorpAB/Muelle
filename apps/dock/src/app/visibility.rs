@@ -77,6 +77,7 @@ impl App {
             && (self.mascot.is_some()
                 || self.weather_holds_open()
                 || self.menu_open
+                || self.start_is_open()
                 || self.press.is_some()
                 || self.drag_over
                 || self.hovering

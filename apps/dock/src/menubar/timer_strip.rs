@@ -66,9 +66,8 @@ pub(super) struct Sizes {
     pub words: f32,
 }
 
-/// `short`: without the unit, and with a round Start button. `unit_first`:
-/// for a language read from right to left.
-pub(super) fn strip(face: Face, short: bool, unit_first: bool, sizes: &Sizes, scale: f32) -> Strip {
+/// `short`: without the unit, and with a round Start button.
+pub(super) fn strip(face: Face, short: bool, sizes: &Sizes, scale: f32) -> Strip {
     let px = |logical: f32| (logical * scale).round();
     let button = px(BUTTON);
     // Each piece, with the gap between it and the one to its right.
@@ -85,17 +84,12 @@ pub(super) fn strip(face: Face, short: bool, unit_first: bool, sizes: &Sizes, sc
         ),
         Face::Setting => {
             let start = (sizes.start + 2.0 * px(8.0)).max(px(40.0));
-            let mut time = [(Key::Unit, sizes.unit), (Key::Number, sizes.number)];
-            if unit_first {
-                time.reverse();
-            }
-            let [(first, first_width), (second, second_width)] = time;
             (
                 vec![
                     (Key::Start, 6.0, start),
                     (Key::More, 7.0, button),
-                    (first, 6.0, first_width),
-                    (second, 3.0, second_width),
+                    (Key::Unit, 6.0, sizes.unit),
+                    (Key::Number, 3.0, sizes.number),
                     (Key::Less, 3.0, button),
                 ],
                 END,
@@ -176,7 +170,7 @@ mod tests {
         Face::Over,
     ];
 
-    /// English, and words as long as they get.
+    /// The words as they are, and longer ones.
     fn sizes(scale: f32) -> [Sizes; 2] {
         [
             Sizes {
@@ -200,10 +194,8 @@ mod tests {
         for scale in [1.0, 1.25, 1.5, 2.0, 2.5] {
             for sizes in sizes(scale) {
                 for face in FACES {
-                    for (short, unit_first) in
-                        [(false, false), (true, false), (false, true), (true, true)]
-                    {
-                        check(face, &strip(face, short, unit_first, &sizes, scale), scale);
+                    for short in [false, true] {
+                        check(face, &strip(face, short, &sizes, scale), scale);
                     }
                 }
             }
@@ -227,7 +219,7 @@ mod tests {
     fn each_face_should_have_its_own_pieces() {
         let sizes = sizes(1.0)[0];
         let keys = |face, short| -> Vec<Key> {
-            strip(face, short, false, &sizes, 1.0)
+            strip(face, short, &sizes, 1.0)
                 .pieces
                 .iter()
                 .map(|piece| piece.key)
@@ -251,7 +243,7 @@ mod tests {
     #[test]
     fn the_short_form_should_save_a_third() {
         let sizes = sizes(1.0)[0];
-        let width = |short| strip(Face::Setting, short, false, &sizes, 1.0).width;
+        let width = |short| strip(Face::Setting, short, &sizes, 1.0).width;
         assert!(
             width(true) < width(false) * 0.7,
             "{} {}",

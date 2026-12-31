@@ -291,7 +291,7 @@ mod tests {
     fn a_card_should_say_where_it_is_and_how_long_it_takes() -> Result<()> {
         let now = Local::now();
         let mut tile = tile(now)?;
-        let t = crate::strings::ENGLISH;
+        let t = crate::strings::text();
         let Page::Card(card) = face(&tile, None, true, now, t).page else {
             anyhow::bail!("no card");
         };
@@ -326,7 +326,7 @@ mod tests {
         };
         let mut tile = tile(now)?;
         tile.press(Hit::Tab(Tab::Recent), Instant::now(), &mut |_| None);
-        let t = crate::strings::ENGLISH;
+        let t = crate::strings::text();
         let shown = face(&tile, None, true, now, t);
         let Page::Happened(rows) = shown.page else {
             anyhow::bail!("nothing happened");
@@ -378,7 +378,7 @@ mod tests {
         let mut tile = tile(now)?;
         tile.take(News::Gone, Instant::now());
         for installed in [true, false] {
-            let shown = face(&tile, None, installed, now, crate::strings::ENGLISH);
+            let shown = face(&tile, None, installed, now, crate::strings::text());
             assert!(shown.old && matches!(shown.page, Page::Card(_)));
             let Foot::Closed { cover, start, .. } = shown.foot else {
                 anyhow::bail!("something to add to");

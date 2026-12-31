@@ -808,6 +808,7 @@ impl App {
             self.remember_rect(hwnd);
         }
         self.calm_windows();
+        self.count_started_apps();
         let recent_before = self.roster.recent().to_vec();
         let mut refined = false;
         for window in &self.windows {

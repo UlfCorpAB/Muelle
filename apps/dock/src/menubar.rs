@@ -25,7 +25,7 @@ mod keyboard;
 mod timer;
 #[path = "menubar/timer_strip.rs"]
 mod timer_strip;
-use muelle_config::{IslandMaterial, IslandStyle, Language};
+use muelle_config::{IslandMaterial, IslandStyle};
 use muelle_shell::{
     accessories::{Kind as AccessoryKind, Snapshot as AccessorySnapshot},
     appbar::{AppBar, Edge},
@@ -473,7 +473,6 @@ struct Look {
     accessories: [Option<AccessoryReading>; 2],
     /// The system monitor's lines (see `MenuBar::monitor_lines`) while on.
     monitor: Option<[String; 4]>,
-    language: Language,
     screen: RECT,
     scale: f32,
     /// The theme's material; `light` and `glass` are its other two halves
@@ -3524,7 +3523,6 @@ impl MenuBar {
                 accessory_readings(&monitor.snapshot())
             }),
             monitor: self.monitor_lines(),
-            language: strings::language(),
             screen: monitor.screen,
             scale: monitor.scale,
             material: appearance.material,
@@ -3610,22 +3608,13 @@ impl MenuBar {
             return None;
         }
         let reading = self.monitor_reading;
-        let comma = matches!(
-            strings::language(),
-            Language::Es | Language::Fr | Language::Pt
-        );
         let share = |label: &str, value: Option<u8>| {
             value.map_or_else(|| format!("{label} —"), |value| format!("{label} {value}%"))
         };
         let speed = |arrow: char, value: Option<u64>| {
             value.map_or_else(
                 || format!("{arrow} —"),
-                |value| {
-                    format!(
-                        "{arrow} {}",
-                        muelle_shell::monitor::format_rate(value, comma)
-                    )
-                },
+                |value| format!("{arrow} {}", muelle_shell::monitor::format_rate(value)),
             )
         };
         Some([
@@ -10313,73 +10302,6 @@ mod island_tests {
                     assert!(bar.outside_click_hook.is_none());
                     assert_eq!(bar.panel, None);
                 }
-            }
-        }
-        Ok(())
-    }
-
-    #[test]
-    #[ignore = "Requires Windows desktop composition"]
-    fn changing_ui_language_redraws_unchanged_menu_bar_content() -> Result<()> {
-        use windows::Win32::System::WinRT::{
-            CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
-            DispatcherQueueOptions,
-        };
-        struct RestoreLanguage(Language);
-        impl Drop for RestoreLanguage {
-            fn drop(&mut self) {
-                strings::set_language(self.0);
-            }
-        }
-        let _restore = RestoreLanguage(strings::language());
-        let _queue = unsafe {
-            CreateDispatcherQueueController(DispatcherQueueOptions {
-                dwSize: size_of::<DispatcherQueueOptions>() as u32,
-                threadType: DQTYPE_THREAD_CURRENT,
-                apartmentType: DQTAT_COM_STA,
-            })?
-        };
-        let gfx = Gfx::new()?;
-        strings::set_language(Language::Es);
-        let mut bar = MenuBar::create(&gfx, false, true, true, MenuBarWidgets::default())?;
-        assert!(
-            bar.look
-                .as_ref()
-                .is_some_and(|look| look.language == Language::Es)
-        );
-        for language in [
-            Language::En,
-            Language::Fr,
-            Language::Zh,
-            Language::Hi,
-            Language::Ar,
-            Language::Bn,
-            Language::Pt,
-            Language::Es,
-        ] {
-            let previous = bar.surface.Children()?.First()?.Current()?;
-            strings::set_language(language);
-            bar.refresh(&gfx)?;
-            assert_ne!(
-                previous,
-                bar.surface.Children()?.First()?.Current()?,
-                "translation-only changes must rebuild the content"
-            );
-            assert!(
-                bar.look
-                    .as_ref()
-                    .is_some_and(|look| look.language == language)
-            );
-            // Exercise Windows shaping/font fallback and compact surface bounds,
-            // including mixed Arabic + Latin text and Hindi/Bengali conjuncts.
-            for text in [
-                strings::text().usage_title,
-                strings::text().media_title,
-                strings::text().usage_claude_sign_in,
-            ] {
-                let label = gfx.text_brush_fitted(text, 1.0, 13.0, false, Ink::Dark, 160.0)?;
-                assert!(label.width > 0.0 && label.width <= 160.0);
-                assert!(label.height > 0.0 && label.height < 100.0);
             }
         }
         Ok(())

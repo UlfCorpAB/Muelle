@@ -23,6 +23,7 @@ const PATHS = {
   mascot: <><path d="M6 13a6 6 0 0 0 12 0v-2H6zM8 11V7m8 4V7M4 9l-2-3m18 3 2-3M6 13H3m15 0h3M6 16l-3 3m15-3 3 3" /><circle cx="8" cy="6" r="1" /><circle cx="16" cy="6" r="1" /></>,
   indicators: <><rect x="3" y="4" width="7" height="10" rx="2" /><rect x="14" y="4" width="7" height="10" rx="2" /><circle cx="6.5" cy="19" r="1" fill="currentColor" /><circle cx="17.5" cy="19" r="1" fill="currentColor" /></>,
   recents: <><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6m2-3v5l3 2" /></>,
+  startMenu: <><rect x="3.5" y="3.5" width="17" height="17" rx="4" />{[8.5, 12, 15.5].flatMap((y) => [8.5, 12, 15.5].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r=".6" />))}</>,
   jumpList: <><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 7h5M8 11h8M8 14.5h8M8 18h8" /></>,
   folder: <path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
   windows: <><rect x="3" y="3" width="13" height="11" rx="2" /><path d="M8 17v2a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2" /><path d="M6 7h7" /></>,
@@ -35,7 +36,6 @@ const PATHS = {
   headphones: <><path d="M4 14v-3a8 8 0 0 1 16 0v3" /><rect x="3" y="12" width="4" height="8" rx="2" /><rect x="17" y="12" width="4" height="8" rx="2" /></>,
   slideshow: <><rect x="7" y="3" width="14" height="12" rx="2" /><path d="M3 8v10a3 3 0 0 0 3 3h11M7.5 12.5l4-3.5 3 2.5 2-1.5 4 3" /></>,
   start: <><path d="M12 3v9M6 5a9 9 0 1 0 12 0" /></>,
-  language: <><circle cx="12" cy="12" r="10" /><ellipse cx="12" cy="12" rx="4" ry="10" /><path d="M2 12h20" /></>,
   updates: <><path d="M20 8a8 8 0 0 0-14-3L3 8m0-5v5h5m-4 8a8 8 0 0 0 14 3l3-3m-5 0h5v5" /></>,
   reset: <><path d="M3 10a9 9 0 1 1 1 8M3 4v6h6" /></>,
   star: <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2-5.5-2.9-5.5 2.9 1-6.2L3 9.6l6.2-.9z" />,
@@ -155,7 +155,7 @@ function glassWhite(translucency: number) {
 }
 
 /** The lock-screen clock at 9:41, in thousandths of its numerals' height. The
- * date is written here, in the language of Settings; without one, only the
+ * date is written here; without one, only the
  * time is shown. */
 function LockClockFace({ style, glass, placement, height, date }: {
   style: LockClockStyle; glass: GlassNumerals; placement: LockClockPlacement; height?: number; date?: string;

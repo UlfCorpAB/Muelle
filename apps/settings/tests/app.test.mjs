@@ -22,11 +22,9 @@ for (const file of readdirSync(source).filter((name) => /\.tsx?$/.test(name))) {
   });
   compiled.set(filename, runInThisContext(`(function(require,module,exports){${code}\n})`, { filename }));
 }
-const texts = Object.fromEntries(["en", "es", "fr", "zh", "hi", "ar", "bn", "pt"].map((language) => [
-  language, JSON.parse(readFileSync(path.join(source, "i18n", `${language}.json`), "utf8")),
-]));
+const texts = JSON.parse(readFileSync(path.join(source, "i18n", "en.json"), "utf8"));
 const base = {
-  language: "en", menuBar: true, smartHide: false,
+  menuBar: true, smartHide: false,
   iconSize: 48, magnifiedSize: 77,
   magnification: true, dockPosition: "bottom", genie: true, genieSpeed: "normal",
   dockDensity: "normal", dockAutoHideSpeed: "normal", showStart: true,
@@ -85,7 +83,7 @@ function fixture(section = "menubar", config = {}, save = async () => {}, galler
     "@tauri-apps/api/window": { getCurrentWindow: () => nativeWindow },
     "@tauri-apps/api/core": { invoke: async (command, args) => {
       switch (command) {
-        case "search_weather_cities": weatherCalls.push({ search: args.query, language: args.language }); return galleryNative.searchCities?.(args.query);
+        case "search_weather_cities": weatherCalls.push({ search: args.query }); return galleryNative.searchCities?.(args.query);
         case "locate_weather": weatherCalls.push("locate"); return galleryNative.locateWeather?.();
         case "cancel_weather_location": weatherCalls.push("cancel"); return;
         case "open_weather_location_settings": weatherCalls.push("privacy"); return;
@@ -129,8 +127,8 @@ function fixture(section = "menubar", config = {}, save = async () => {}, galler
   const { WeatherSettings } = load(path.join(source, "WeatherSettings.tsx"));
   function render() {
     stateIndex = refIndex = 0; effects.length = 0;
-    return gallery ? WallpaperGallery({ texts: texts[loaded.language], onApplied: (preview) => wallpaperPreviews.push(preview) })
-      : weather ? WeatherSettings({ config: loaded, texts: texts[loaded.language], onChange: (patch) => { Object.assign(loaded, patch); calls.push(patch); } }) : App();
+    return gallery ? WallpaperGallery({ texts, onApplied: (preview) => wallpaperPreviews.push(preview) })
+      : weather ? WeatherSettings({ config: loaded, texts, onChange: (patch) => { Object.assign(loaded, patch); calls.push(patch); } }) : App();
   }
   function find(predicate) { const node = [...elements(render())].find(predicate); assert.ok(node); return node; }
   return {
@@ -187,17 +185,17 @@ test("a pending desktop preview cannot overwrite a new wallpaper chosen in Setti
   } finally { cleanup(); }
 });
 
-test("each section renders only its own controls, in every language and visibility state", () => {
+test("each section renders only its own controls, with and without the menu bar", () => {
   const markers = { appearance: "themeHint", dock: "dockHidingMode", windows: "genie", menubar: "menuBarShow", clock: "lockClockHint", system: "autostart" };
-  for (const language of Object.keys(texts)) for (const menuBar of [true, false]) {
+  for (const menuBar of [true, false]) {
     for (const section of Object.keys(markers)) {
-      const view = fixture(section, { language, menuBar });
+      const view = fixture(section, { menuBar });
       const body = view.body();
       const html = renderToStaticMarkup(body);
       assert.doesNotMatch(html, /section\s*===|\)\s*:\s*section/);
       for (const [other, key] of Object.entries(markers)) {
-        const escaped = renderToStaticMarkup(React.createElement("span", null, texts[language][key])).slice(6, -7);
-        assert.equal(html.includes(escaped), other === section, `${language}/${section}: ${other}`);
+        const escaped = renderToStaticMarkup(React.createElement("span", null, texts[key])).slice(6, -7);
+        assert.equal(html.includes(escaped), other === section, `${section}: ${other}`);
       }
       assert.equal(body.key, section, "navigation resets the scroll container");
     }
@@ -207,13 +205,13 @@ test("each section renders only its own controls, in every language and visibili
 test("both clocks are on unless switched off, in their own section alone", () => {
   const toggles = (view, label) => [...elements(view.body())]
     .filter((node) => "checked" in node.props && node.props.label === label);
-  for (const language of Object.keys(texts)) for (const saved of [undefined, true, false]) {
+  for (const saved of [undefined, true, false]) {
     for (const key of ["lockClock", "desktopClock"]) {
-      const config = { language, [key]: saved };
+      const config = { [key]: saved };
       for (const section of ["appearance", "dock", "windows", "menubar", "system"]) {
-        assert.equal(toggles(fixture(section, config), texts[language][key]).length, 0);
+        assert.equal(toggles(fixture(section, config), texts[key]).length, 0);
       }
-      const [toggle, ...others] = toggles(fixture("clock", config), texts[language][key]);
+      const [toggle, ...others] = toggles(fixture("clock", config), texts[key]);
       assert.equal(others.length, 0);
       assert.equal(toggle.props.checked, saved ?? true, "a config from before the clocks means on");
     }
@@ -225,17 +223,17 @@ test("the lock-screen clock starts as glass in the middle, and saves each choice
   const cleanup = await view.mount();
   try {
     const choice = (label) => [...elements(view.body())].find((node) => node.props.label === label && node.props.options);
-    const style = choice(texts.en.lockClockStyle);
+    const style = choice(texts.lockClockStyle);
     assert.equal(style.props.value, "glass");
     assert.deepEqual(style.props.options.map((option) => option.value), clockStyles);
-    const placement = choice(texts.en.lockClockPlacement);
+    const placement = choice(texts.lockClockPlacement);
     assert.equal(placement.props.value, "center");
     assert.deepEqual(placement.props.options.map((option) => option.value), ["top", "center", "bottomLeft", "bottomRight"]);
-    assert.equal(choice(texts.en.lockClockSize).props.value, "medium");
-    view.change(texts.en.lockClockStyle, "tide");
-    view.change(texts.en.lockClockPlacement, "bottomLeft");
-    view.change(texts.en.lockClockSize, "large");
-    view.change(texts.en.lockClock, false);
+    assert.equal(choice(texts.lockClockSize).props.value, "medium");
+    view.change(texts.lockClockStyle, "tide");
+    view.change(texts.lockClockPlacement, "bottomLeft");
+    view.change(texts.lockClockSize, "large");
+    view.change(texts.lockClock, false);
     for (const { delay } of [...view.timers.values()]) view.fire(delay);
     await settle();
     assert.deepEqual(Object.assign({}, ...view.calls),
@@ -257,24 +255,22 @@ test("the gallery draws every style of the lock-screen clock, and the chosen one
   }
 });
 
-test("each place of the lock-screen clock is drawn over the wallpaper, in every language", () => {
-  for (const language of Object.keys(texts)) {
-    const html = renderToStaticMarkup(fixture("clock", { language }).body());
-    for (const place of ["top", "center", "bottomLeft", "bottomRight"]) {
-      // The galleries of styles and typefaces have one of each in the middle.
-      const drawn = place === "center" ? 1 + clockStyles.length + clockFonts.length : 1;
-      assert.equal(html.split(`data-placement="${place}"`).length - 1, drawn, `${language}: ${place}`);
-    }
-    for (const style of clockStyles) {
-      const name = `lockClock${style[0].toUpperCase()}${style.slice(1)}`;
-      assert.ok(html.includes(texts[language][name]) && html.includes(texts[language][`${name}Hint`]), `${language}: ${style}`);
-    }
-    assert.doesNotMatch(html, /undefined|Invalid Date/);
+test("each place of the lock-screen clock is drawn over the wallpaper", () => {
+  const html = renderToStaticMarkup(fixture("clock").body());
+  for (const place of ["top", "center", "bottomLeft", "bottomRight"]) {
+    // The galleries of styles and typefaces have one of each in the middle.
+    const drawn = place === "center" ? 1 + clockStyles.length + clockFonts.length : 1;
+    assert.equal(html.split(`data-placement="${place}"`).length - 1, drawn, `${place}`);
   }
+  for (const style of clockStyles) {
+    const name = `lockClock${style[0].toUpperCase()}${style.slice(1)}`;
+    assert.ok(html.includes(texts[name]) && html.includes(texts[`${name}Hint`]), `${style}`);
+  }
+  assert.doesNotMatch(html, /undefined|Invalid Date/);
 });
 
 test("only the glass clock has a typeface, a thickness and a translucency, each saved alone", async () => {
-  const { lockClockFont, lockClockWeight, lockClockTranslucency } = texts.en;
+  const { lockClockFont, lockClockWeight, lockClockTranslucency } = texts;
   const control = (from, label) => [...elements(from.body())].find((node) => node.props.label === label && "value" in node.props);
   const open = (from, label) => [...elements(from.body())].find((node) => node.props.label === label && "open" in node.props).props.open;
   for (const label of [lockClockFont, lockClockWeight, lockClockTranslucency]) {
@@ -316,18 +312,16 @@ test("the glass clock is drawn in its typeface, thickness and translucency", () 
 const wallpaperButtons = (view) => [...elements(view.body())].filter((node) => node.type === "button" && "data-wallpaper-id" in node.props);
 
 test("the gallery bundles only offline previews and appears only inside Appearance", () => {
-  for (const language of Object.keys(texts)) {
-    assert.equal(texts[language].wallpaperNames.length, wallpaperCount);
-    for (const section of ["appearance", "dock", "windows", "menubar", "clock", "system"]) {
-      const view = fixture(section, { language });
-      const html = renderToStaticMarkup(view.body());
-      assert.equal((html.match(/class="wallpaper-choice"/g) ?? []).length, section === "appearance" ? wallpaperCount : 0);
-      if (section === "appearance") {
-        assert.equal((html.match(/loading="lazy"/g) ?? []).length, wallpaperCount);
-        assert.doesNotMatch(html, /https?:\/\//, "opening the gallery never loads remote images");
-      }
-      assert.deepEqual(view.wallpaperCalls, [], "rendering must never change the desktop");
+  assert.equal(texts.wallpaperNames.length, wallpaperCount);
+  for (const section of ["appearance", "dock", "windows", "menubar", "clock", "system"]) {
+    const view = fixture(section);
+    const html = renderToStaticMarkup(view.body());
+    assert.equal((html.match(/class="wallpaper-choice"/g) ?? []).length, section === "appearance" ? wallpaperCount : 0);
+    if (section === "appearance") {
+      assert.equal((html.match(/loading="lazy"/g) ?? []).length, wallpaperCount);
+      assert.doesNotMatch(html, /https?:\/\//, "opening the gallery never loads remote images");
     }
+    assert.deepEqual(view.wallpaperCalls, [], "rendering must never change the desktop");
   }
 });
 
@@ -363,7 +357,7 @@ test("a rejected wallpaper change preserves the previous selection and can be re
     assert.equal(wallpaperButtons(view).find((button) => button.props["aria-pressed"]).props["data-wallpaper-id"], 2);
     assert.equal(view.wallpaperPreviews.length, 0);
     assert.match(renderToStaticMarkup(view.body()), /role="alert"/);
-    assert.ok(renderToStaticMarkup(view.body()).includes(texts.en.wallpaperApplyError));
+    assert.ok(renderToStaticMarkup(view.body()).includes(texts.wallpaperApplyError));
     reject = false;
     await wallpaperButtons(view)[8].props.onClick();
     assert.doesNotMatch(renderToStaticMarkup(view.body()), /role="alert"/);
@@ -414,10 +408,10 @@ test("the gallery follows the slideshow when Settings comes back to the front", 
 
 test("the slideshow is off until asked for, and saves its interval as a number", async () => {
   const minutes = ["5", "15", "30", "45", "60"];
-  for (const language of Object.keys(texts)) {
-    const t = texts[language];
+  {
+    const t = texts;
     const nodes = (view, label) => [...elements(view.body())].filter((node) => node.props.label === label);
-    const view = fixture("appearance", { language });
+    const view = fixture("appearance");
     const toggle = nodes(view, t.wallpaperSlideshow).find((node) => "checked" in node.props);
     assert.equal(toggle.props.checked, false, "a config from before the slideshow means off");
     assert.equal(nodes(view, t.wallpaperSlideshowInterval).find((node) => "open" in node.props).props.open, false);
@@ -429,8 +423,8 @@ test("the slideshow is off until asked for, and saves its interval as a number",
   const view = fixture("appearance");
   const cleanup = await view.mount();
   try {
-    view.change(texts.en.wallpaperSlideshow, true);
-    view.change(texts.en.wallpaperSlideshowInterval, "45");
+    view.change(texts.wallpaperSlideshow, true);
+    view.change(texts.wallpaperSlideshowInterval, "45");
     for (const { delay } of [...view.timers.values()]) view.fire(delay);
     await settle();
     assert.deepEqual(Object.assign({}, ...view.calls), { wallpaperSlideshow: true, wallpaperSlideshowMinutes: 45 });
@@ -439,24 +433,24 @@ test("the slideshow is off until asked for, and saves its interval as a number",
 });
 
 test("Bluetooth has no duplicate setting even with an old saved visibility override", () => {
-  for (const language of Object.keys(texts)) for (const menuBarBluetooth of [false, true]) {
-    const view = fixture("menubar", { language, menuBar: true, menuBarBluetooth });
+  for (const menuBarBluetooth of [false, true]) {
+    const view = fixture("menubar", { menuBar: true, menuBarBluetooth });
     assert.doesNotMatch(renderToStaticMarkup(view.body()), /Bluetooth/i);
   }
 });
 
 test("retired Windows status-item overrides expose no controls and create no save", async () => {
-  for (const language of Object.keys(texts)) for (const old of [null, false, true]) {
-    const view = fixture("menubar", { language, menuBarSearch: old, menuBarTaskView: old,
+  for (const old of [null, false, true]) {
+    const view = fixture("menubar", { menuBarSearch: old, menuBarTaskView: old,
       menuBarWidgets: old, menuBarBatteryPercent: old });
     const unmount = await view.mount();
     try {
       const controls = [...elements(view.body())].filter((node) => "checked" in node.props);
-      assert.deepEqual(controls.map((node) => node.props.label), [texts[language].menuBarShow,
-        texts[language].menuBarMusic, texts[language].aiUsage,
-        texts[language].accessoryBattery, texts[language].menuBarSystemMonitor,
-        texts[language].menuBarNotifications, texts[language].menuBarAllDisplays,
-        texts[language].menuBarTimer, texts[language].oledNotch, texts[language].playerLyrics, texts[language].menuBarLyrics]);
+      assert.deepEqual(controls.map((node) => node.props.label), [texts.menuBarShow,
+        texts.menuBarMusic, texts.aiUsage,
+        texts.accessoryBattery, texts.menuBarSystemMonitor,
+        texts.menuBarNotifications, texts.menuBarAllDisplays,
+        texts.menuBarTimer, texts.oledNotch, texts.playerLyrics, texts.menuBarLyrics]);
       view.fire(60);
       await settle();
       assert.deepEqual(view.calls, []);
@@ -470,41 +464,41 @@ test("the notifications button is opt-in and the clock target can be chosen and 
   const native = { clockTarget: picked };
   const view = fixture("menubar", { menuBarNotifications: undefined, menuBarClockTarget: undefined }, async () => {}, native);
   const bell = () => [...elements(view.body())].find((node) =>
-    node.props.label === texts.en.menuBarNotifications && "checked" in node.props).props.checked;
+    node.props.label === texts.menuBarNotifications && "checked" in node.props).props.checked;
   const markup = () => renderToStaticMarkup(view.body());
   const unmount = await view.mount();
   try {
     assert.equal(bell(), false);
-    assert.match(markup(), new RegExp(texts.en.clockTargetDefault));
-    assert.doesNotMatch(markup(), new RegExp(texts.en.clockTargetReset));
-    view.change(texts.en.menuBarNotifications, true);
+    assert.match(markup(), new RegExp(texts.clockTargetDefault));
+    assert.doesNotMatch(markup(), new RegExp(texts.clockTargetReset));
+    view.change(texts.menuBarNotifications, true);
     view.fire(60);
     await settle();
     assert.equal(bell(), true);
     assert.deepEqual(view.calls, [{ menuBarNotifications: true }]);
 
-    view.button(texts.en.clockTargetChoose);
+    view.button(texts.clockTargetChoose);
     await settle();
     view.fire(60);
     await settle();
-    assert.deepEqual(view.clockPicks, [{ current: null, apps: texts.en.clockTargetApps, all: texts.en.clockTargetAllFiles }]);
+    assert.deepEqual(view.clockPicks, [{ current: null, apps: texts.clockTargetApps, all: texts.clockTargetAllFiles }]);
     assert.deepEqual(view.calls.at(-1), { menuBarClockTarget: picked });
     assert.ok(markup().includes(picked));
 
     // Cancelling the dialog changes nothing.
     native.clockTarget = null;
-    view.button(texts.en.clockTargetChoose);
+    view.button(texts.clockTargetChoose);
     await settle();
     view.fire(60);
     await settle();
     assert.equal(view.calls.length, 2);
     assert.equal(view.clockPicks.at(-1).current, picked);
 
-    view.button(texts.en.clockTargetReset);
+    view.button(texts.clockTargetReset);
     view.fire(60);
     await settle();
     assert.deepEqual(view.calls.at(-1), { menuBarClockTarget: null });
-    assert.match(markup(), new RegExp(texts.en.clockTargetDefault));
+    assert.match(markup(), new RegExp(texts.clockTargetDefault));
   } finally { unmount(); }
 });
 
@@ -515,24 +509,24 @@ test("Spotify connects in the browser, waits for it, shows a failure and disconn
   const markup = () => renderToStaticMarkup(view.body());
   const unmount = await view.mount();
   try {
-    assert.ok(markup().includes(texts.en.spotifyHint.split("'")[0]));
-    view.button(texts.en.spotifyConnect);
+    assert.ok(markup().includes(texts.spotifyHint.split("'")[0]));
+    view.button(texts.spotifyConnect);
     await settle();
-    assert.ok(markup().includes(texts.en.spotifyWaitingHint));
+    assert.ok(markup().includes(texts.spotifyWaitingHint));
     // Coming back from the browser before approving there keeps waiting.
     await view.focus();
-    assert.ok(markup().includes(texts.en.spotifyWaiting));
+    assert.ok(markup().includes(texts.spotifyWaiting));
     answer.reject(new Error("denied"));
     await settle();
     await view.focus();
-    assert.ok(markup().includes(texts.en.spotifyFailedHint));
-    view.button(texts.en.spotifyConnect);
+    assert.ok(markup().includes(texts.spotifyFailedHint));
+    view.button(texts.spotifyConnect);
     answer.resolve("connected");
     await settle();
-    assert.ok(markup().includes(texts.en.spotifyConnectedHint));
-    view.button(texts.en.spotifyDisconnect);
+    assert.ok(markup().includes(texts.spotifyConnectedHint));
+    view.button(texts.spotifyDisconnect);
     await settle();
-    assert.ok(markup().includes(texts.en.spotifyConnect));
+    assert.ok(markup().includes(texts.spotifyConnect));
     assert.deepEqual(view.spotifyCalls, ["connect", "connect", "disconnect"]);
     assert.deepEqual(view.calls, []);
   } finally { unmount(); }
@@ -543,23 +537,23 @@ test("an expired Spotify sign-in offers to connect again", async () => {
   const unmount = await view.mount();
   try {
     const markup = renderToStaticMarkup(view.body());
-    assert.ok(markup.includes(texts.en.spotifyExpiredHint) && markup.includes(texts.en.spotifyReconnect));
+    assert.ok(markup.includes(texts.spotifyExpiredHint) && markup.includes(texts.spotifyReconnect));
   } finally { unmount(); }
 });
 
 test("other workspaces are opt-in and save without changing other window preferences", async () => {
   const view = fixture("windows", { showOtherWorkspaces: undefined });
   const checked = () => [...elements(view.body())].find((node) =>
-    node.props.label === texts.en.showOtherWorkspaces && "checked" in node.props).props.checked;
+    node.props.label === texts.showOtherWorkspaces && "checked" in node.props).props.checked;
   const unmount = await view.mount();
   try {
     assert.equal(checked(), false);
-    view.change(texts.en.showOtherWorkspaces, true);
+    view.change(texts.showOtherWorkspaces, true);
     view.fire(60);
     await settle();
     assert.equal(checked(), true);
     assert.deepEqual(view.calls, [{ showOtherWorkspaces: true }]);
-    view.change(texts.en.showOtherWorkspaces, false);
+    view.change(texts.showOtherWorkspaces, false);
     view.fire(60);
     await settle();
     assert.equal(checked(), false);
@@ -572,19 +566,19 @@ test("one choice of three pictures preserves legacy modes and saves exclusive ch
     [false, false, "visible"], [true, false, "automatic"],
     [false, true, "intelligent"], [true, true, "automatic"],
   ];
-  for (const language of Object.keys(texts)) for (const [autoHide, smartHide, selected] of modes) {
-    const view = fixture("dock", { language, autoHide, smartHide });
+  for (const [autoHide, smartHide, selected] of modes) {
+    const view = fixture("dock", { autoHide, smartHide });
     const unmount = await view.mount();
     const selector = () => [...elements(view.body())].find((node) =>
-      node.props.label === texts[language].dockHidingMode && "value" in node.props);
+      node.props.label === texts.dockHidingMode && "value" in node.props);
     try {
       assert.equal(selector().props.value, selected);
       assert.deepEqual(selector().props.options.map((option) => option.value), ["visible", "automatic", "intelligent"]);
       assert.deepEqual(view.calls, [], "opening Settings must not normalize saved preferences");
       const controls = [...elements(view.body())];
-      assert.ok(!controls.some((node) => node.props.label === texts[language].dockHidingMode && "checked" in node.props));
+      assert.ok(!controls.some((node) => node.props.label === texts.dockHidingMode && "checked" in node.props));
       for (const mode of ["intelligent", "automatic", "visible"]) {
-        view.change(texts[language].dockHidingMode, mode);
+        view.change(texts.dockHidingMode, mode);
         view.fire(60);
         await settle();
         assert.equal(selector().props.value, mode);
@@ -602,8 +596,8 @@ test("reset selects the new intelligent default without changing pinned apps", a
   const view = fixture("system", { autoHide: true, smartHide: false });
   const unmount = await view.mount();
   try {
-    view.button(texts.en.resetButton);
-    view.button(texts.en.resetConfirm);
+    view.button(texts.resetButton);
+    view.button(texts.resetConfirm);
     await settle();
     view.fire(60);
     await settle();
@@ -615,13 +609,13 @@ test("reset selects the new intelligent default without changing pinned apps", a
 
 test("the mascot is Claude's crab unless another is chosen, and only while it is on", async () => {
   const picker = (view) => [...elements(view.body())].find((node) =>
-    node.props.label === texts.en.mascotCharacter && "value" in node.props);
+    node.props.label === texts.mascotCharacter && "value" in node.props);
   const off = fixture("dock", { mascot: false, mascotCharacter: undefined });
   const unmountOff = await off.mount();
   try {
     // Folded away (inert) while the mascot is off.
     const folded = [...elements(off.body())].find((node) =>
-      node.props.label === texts.en.mascotCharacter && "open" in node.props);
+      node.props.label === texts.mascotCharacter && "open" in node.props);
     assert.equal(folded.props.open, false);
   } finally { unmountOff(); }
   const view = fixture("dock", { mascot: true, mascotCharacter: undefined });
@@ -631,15 +625,15 @@ test("the mascot is Claude's crab unless another is chosen, and only while it is
     assert.deepEqual(picker(view).props.options.map((option) => option.value), ["crab", "capybara", "olga"]);
     // The break reminder is off unless chosen.
     const reminder = [...elements(view.body())].find((node) =>
-      node.props.label === texts.en.mascotBreak && "checked" in node.props);
+      node.props.label === texts.mascotBreak && "checked" in node.props);
     assert.equal(reminder.props.checked, false);
     const companion = [...elements(view.body())].find((node) =>
-      node.props.label === texts.en.mascotAlwaysVisible && "checked" in node.props);
+      node.props.label === texts.mascotAlwaysVisible && "checked" in node.props);
     // On by default, as in the dock.
     assert.equal(companion.props.checked, true);
-    view.change(texts.en.mascotCharacter, "olga");
-    view.change(texts.en.mascotAlwaysVisible, false);
-    view.change(texts.en.mascotBreak, true);
+    view.change(texts.mascotCharacter, "olga");
+    view.change(texts.mascotAlwaysVisible, false);
+    view.change(texts.mascotBreak, true);
     view.fire(60);
     await settle();
     assert.deepEqual(view.calls, [{ mascotCharacter: "olga", mascotAlwaysVisible: false, mascotBreakReminder: true }]);
@@ -651,17 +645,17 @@ test("mascot selections and reselects request one preview of the latest choice o
   const unmount = await view.mount();
   try {
     assert.deepEqual(view.mascotPreviews, [], "opening Settings must not play a preview");
-    view.change(texts.en.mascotCharacter, "olga");
-    view.change(texts.en.mascotCharacter, "capybara");
+    view.change(texts.mascotCharacter, "olga");
+    view.change(texts.mascotCharacter, "capybara");
     view.fire(60); await settle();
     assert.deepEqual(view.calls, [{ mascotCharacter: "capybara" }]);
     assert.deepEqual(view.mascotPreviews, [true]);
     const picker = [...elements(view.body())].find((node) =>
-      node.props.label === texts.en.mascotCharacter && "onReselect" in node.props);
+      node.props.label === texts.mascotCharacter && "onReselect" in node.props);
     picker.props.onReselect("capybara");
     view.fire(60); await settle();
     assert.deepEqual(view.mascotPreviews, [true, true]);
-    view.change(texts.en.mascotBreak, true);
+    view.change(texts.mascotBreak, true);
     view.fire(60); await settle();
     assert.deepEqual(view.mascotPreviews, [true, true, false]);
   } finally { unmount(); }
@@ -674,10 +668,10 @@ test("a failed mascot save retries its preview with the newer selected character
   });
   const unmount = await view.mount();
   try {
-    view.change(texts.en.mascotCharacter, "olga");
+    view.change(texts.mascotCharacter, "olga");
     view.fire(60); await settle();
     fail = false;
-    view.change(texts.en.mascotCharacter, "capybara");
+    view.change(texts.mascotCharacter, "capybara");
     view.fire(60); await settle();
     assert.deepEqual(view.calls, [{ mascotCharacter: "olga" }, { mascotCharacter: "capybara" }]);
     assert.deepEqual(view.mascotPreviews, [true, true]);
@@ -689,10 +683,10 @@ test("menu bar visibility is one choice of three, like the dock's", async () => 
   const unmount = await view.mount();
   try {
     const select = [...elements(view.body())].find((node) =>
-      node.props.label === texts.en.menuBarHidingMode && "value" in node.props);
+      node.props.label === texts.menuBarHidingMode && "value" in node.props);
     assert.equal(select.props.value, "visible");
-    view.change(texts.en.menuBarHidingMode, "intelligent");
-    view.change(texts.en.menuBarHidingMode, "automatic");
+    view.change(texts.menuBarHidingMode, "intelligent");
+    view.change(texts.menuBarHidingMode, "automatic");
     view.fire(60);
     await settle();
     assert.deepEqual(view.calls, [{ menuBarAutoHide: true, menuBarSmartHide: false }]);
@@ -704,16 +698,16 @@ test("failed writes remain retryable and prevent closing until saved", async () 
   const view = fixture("menubar", {}, async () => { if (fail) throw new Error("disk busy"); });
   const unmount = await view.mount();
   try {
-    view.change(texts.en.menuBarMusic, false);
+    view.change(texts.menuBarMusic, false);
     view.fire(60);
     await settle();
     assert.equal(await view.close(), true);
     assert.equal(view.calls.length, 2);
-    assert.ok(renderToStaticMarkup(view.body()).includes(texts.en.saveError));
+    assert.ok(renderToStaticMarkup(view.body()).includes(texts.saveError));
     fail = false;
     assert.equal(await view.close(), false);
     assert.deepEqual(view.calls, Array(3).fill({ menuBarMusic: false }));
-    assert.ok(!renderToStaticMarkup(view.body()).includes(texts.en.saveError));
+    assert.ok(!renderToStaticMarkup(view.body()).includes(texts.saveError));
   } finally { unmount(); }
 });
 
@@ -723,11 +717,11 @@ test("a queued newer choice wins over an earlier failed write", async () => {
     ? new Promise((_, reject) => { rejectFirst = reject; }) : Promise.resolve());
   const unmount = await view.mount();
   try {
-    view.change(texts.en.menuBarMusic, false);
+    view.change(texts.menuBarMusic, false);
     view.fire(60);
     await settle();
-    view.change(texts.en.menuBarMusic, true);
-    view.change(texts.en.aiUsage, false);
+    view.change(texts.menuBarMusic, true);
+    view.change(texts.aiUsage, false);
     view.fire(60);
     rejectFirst(new Error("disk busy"));
     await settle();
@@ -741,12 +735,12 @@ test("confirming reset cancels its old confirmation timer", async () => {
   const view = fixture("system");
   const unmount = await view.mount();
   try {
-    view.button(texts.en.resetButton);
+    view.button(texts.resetButton);
     assert.equal([...view.timers.values()].filter((timer) => timer.delay === 4000).length, 1);
-    view.button(texts.en.resetConfirm);
+    view.button(texts.resetConfirm);
     assert.equal([...view.timers.values()].filter((timer) => timer.delay === 4000).length, 0);
     await settle();
-    view.button(texts.en.resetButton);
+    view.button(texts.resetButton);
     assert.equal([...view.timers.values()].filter((timer) => timer.delay === 4000).length, 1);
   } finally { unmount(); }
 });
@@ -762,12 +756,12 @@ test("Dock display and edge distance choices save independently and allow 24px i
     const html = renderToStaticMarkup(view.body());
     assert.ok(html.includes("External"));
     assert.ok(html.includes('min="24"'));
-    view.change(texts.en.dockMonitor, "monitor-b");
-    view.change(texts.en.dockEdgeGap, 32);
-    view.change(texts.en.size, 24);
+    view.change(texts.dockMonitor, "monitor-b");
+    view.change(texts.dockEdgeGap, 32);
+    view.change(texts.size, 24);
     view.fire(60); await settle();
     assert.deepEqual(view.calls, [{ dockMonitor: "monitor-b", dockEdgeGap: 32, iconSize: 24 }]);
-    view.change(texts.en.dockMonitor, "");
+    view.change(texts.dockMonitor, "");
     view.fire(60); await settle();
     assert.deepEqual(view.calls.at(-1), { dockMonitor: null });
   } finally { cleanup(); }
@@ -780,12 +774,12 @@ test("a disconnected Dock display stays selected and refreshes only on focus", a
     { displays: () => { reads++; return connected; } });
   const cleanup = await view.mount();
   try {
-    assert.ok(renderToStaticMarkup(view.body()).includes(texts.en.dockMonitorDisconnected));
+    assert.ok(renderToStaticMarkup(view.body()).includes(texts.dockMonitorDisconnected));
     connected = [{ id: "MONITOR-B", name: "External", width: 2560, height: 1440, primary: true }];
     await view.focus();
     const html = renderToStaticMarkup(view.body());
-    assert.ok(!html.includes(texts.en.dockMonitorDisconnected));
-    const select = [...elements(view.body())].find((node) => node.props.label === texts.en.dockMonitor && node.props.options);
+    assert.ok(!html.includes(texts.dockMonitorDisconnected));
+    const select = [...elements(view.body())].find((node) => node.props.label === texts.dockMonitor && node.props.options);
     assert.equal(select?.props.value, "MONITOR-B");
     assert.deepEqual(view.calls, []);
     assert.equal(reads, 2);
@@ -797,24 +791,40 @@ test("dock choices save only the selected preferences and preserve icon size", a
   const view = fixture("dock", { autoHide: true, iconSize: 64 });
   const unmount = await view.mount();
   try {
-    view.change(texts.en.showStart, false);
-    view.change(texts.en.pinExplorer, false);
-    view.change(texts.en.showTrash, false);
-    view.change(texts.en.showDownloads, false);
-    view.change(texts.en.dockDensity, "compact");
-    view.change(texts.en.dockAutoHideSpeed, "fast");
+    view.change(texts.showStart, false);
+    view.change(texts.pinExplorer, false);
+    view.change(texts.showTrash, false);
+    view.change(texts.showDownloads, false);
+    view.change(texts.dockDensity, "compact");
+    view.change(texts.dockAutoHideSpeed, "fast");
     view.fire(60);
     await settle();
     assert.deepEqual(view.calls, [{ showStart: false, pinExplorer: false, showTrash: false, showDownloads: false,
       dockDensity: "compact", dockAutoHideSpeed: "fast" }]);
     const controls = [...elements(view.body())];
-    for (const label of [texts.en.showStart, texts.en.pinExplorer, texts.en.showTrash, texts.en.showDownloads]) {
+    for (const label of [texts.showStart, texts.pinExplorer, texts.showTrash, texts.showDownloads]) {
       assert.equal(controls.find((node) => node.props.label === label && "checked" in node.props).props.checked, false);
     }
-    assert.equal(controls.find((node) => node.props.label === texts.en.size && "value" in node.props).props.value, 64);
+    assert.equal(controls.find((node) => node.props.label === texts.size && "value" in node.props).props.value, 64);
     const html = renderToStaticMarkup(view.body());
     assert.ok(html.includes('checked="" value="compact"'));
     assert.ok(html.includes('checked="" value="fast"'));
+  } finally { unmount(); }
+});
+
+test("the start menu and its key are on until switched off", async () => {
+  const view = fixture("dock");
+  const unmount = await view.mount();
+  const checked = (label) => [...elements(view.body())]
+    .find((node) => node.props.label === label && "checked" in node.props).props.checked;
+  try {
+    assert.equal(checked(texts.startMenu), true);
+    assert.equal(checked(texts.startMenuKey), true);
+    view.change(texts.startMenuKey, false);
+    view.change(texts.startMenu, false);
+    view.fire(60);
+    await settle();
+    assert.deepEqual(view.calls, [{ startMenuKey: false, startMenu: false }]);
   } finally { unmount(); }
 });
 
@@ -826,29 +836,29 @@ test("returning to Settings reflects dock removals without overwriting local edi
     .find((node) => node.props.label === label && "checked" in node.props).props.checked;
   try {
     view.external({ showDownloads: false });
-    assert.equal(checked(texts.en.showDownloads), true);
+    assert.equal(checked(texts.showDownloads), true);
     await view.focus();
-    assert.equal(checked(texts.en.showDownloads), false);
-    view.change(texts.en.showDownloads, true);
+    assert.equal(checked(texts.showDownloads), false);
+    view.change(texts.showDownloads, true);
     await view.focus(); // Flushes the unsaved change before requesting another snapshot.
-    view.change(texts.en.showTrash, false);
+    view.change(texts.showTrash, false);
     finishSave();
     await settle();
-    assert.equal(checked(texts.en.showDownloads), true);
-    assert.equal(checked(texts.en.showTrash), false);
+    assert.equal(checked(texts.showDownloads), true);
+    assert.equal(checked(texts.showTrash), false);
     assert.deepEqual(view.calls, [{ showDownloads: true }]);
   } finally { unmount(); }
 });
 
 test("the glass picker offers frosted and liquid glass with previews and saves only the choice", async () => {
-  for (const language of Object.keys(texts)) {
-    const view = fixture("appearance", { language });
-    const picker = [...elements(view.body())].find((node) => node.props.label === texts[language].theme);
+  {
+    const view = fixture("appearance");
+    const picker = [...elements(view.body())].find((node) => node.props.label === texts.theme);
     assert.deepEqual(picker.props.options.map((option) => option.value), ["frosted", "liquidGlass"]);
     assert.ok(picker.props.options.every((option) => option.preview && option.label));
     // The automatic theme of older files is frosted glass in all but name.
     assert.equal(picker.props.value, "frosted");
-    const modes = [...elements(view.body())].find((node) => node.props.label === texts[language].themeMode);
+    const modes = [...elements(view.body())].find((node) => node.props.label === texts.themeMode);
     assert.deepEqual(modes.props.options.map((option) => option.value), ["auto", "light", "dark"]);
     assert.ok(modes.props.options.every((option) => option.preview && option.label));
     assert.equal(modes.props.value, "auto");
@@ -857,13 +867,13 @@ test("the glass picker offers frosted and liquid glass with previews and saves o
   const unmount = await view.mount();
   try {
     assert.deepEqual(view.themes, [null], "automatic follows Windows");
-    view.change(texts.en.theme, "liquidGlass");
+    view.change(texts.theme, "liquidGlass");
     view.fire(60);
     await settle();
     assert.deepEqual(view.calls, [{ appearance: "liquidGlass" }]);
     for (const [old, glass] of [[undefined, "frosted"], ["light", "frosted"], ["dark", "frosted"], ["clear", "liquidGlass"]]) {
       const file = fixture("appearance", { appearance: old });
-      const picker = [...elements(file.body())].find((node) => node.props.label === texts.en.theme);
+      const picker = [...elements(file.body())].find((node) => node.props.label === texts.theme);
       assert.equal(picker.props.value, glass, String(old));
     }
   } finally { unmount(); }
@@ -884,7 +894,7 @@ test("only an explicit light or dark mode sets Settings' own window theme", asyn
   const view = fixture("appearance");
   const unmount = await view.mount();
   try {
-    view.change(texts.en.themeMode, "dark");
+    view.change(texts.themeMode, "dark");
     view.fire(60);
     await settle();
     assert.deepEqual(view.calls, [{ appearanceMode: "dark" }]);
@@ -893,11 +903,11 @@ test("only an explicit light or dark mode sets Settings' own window theme", asyn
 
 test("the automatic mode previews both palettes and an explicit one only its own", () => {
   const view = fixture("appearance", { appearance: "frosted" });
-  const glasses = [...elements(view.body())].find((node) => node.props.label === texts.en.theme);
+  const glasses = [...elements(view.body())].find((node) => node.props.label === texts.theme);
   const frosted = renderToStaticMarkup(glasses.props.options.find((option) => option.value === "frosted").preview);
   assert.equal((frosted.match(/data-glass="frosted"/g) ?? []).length, 2);
   assert.match(frosted, /data-half=""/);
-  const modes = [...elements(view.body())].find((node) => node.props.label === texts.en.themeMode);
+  const modes = [...elements(view.body())].find((node) => node.props.label === texts.themeMode);
   for (const mode of ["light", "dark"]) {
     const html = renderToStaticMarkup(modes.props.options.find((option) => option.value === mode).preview);
     assert.equal((html.match(/data-glass="frosted"/g) ?? []).length, 1, mode);
@@ -909,20 +919,20 @@ test("Liquid Glass replaces Aurora and Clear, and transparency is a percentage t
   // Each fixture installs its own timers: compare the previews before the one that saves.
   const preview = (transparency) => {
     const nodes = [...elements(fixture("appearance", { transparency }).body())];
-    const glasses = nodes.find((node) => node.props.label === texts.en.theme);
+    const glasses = nodes.find((node) => node.props.label === texts.theme);
     return renderToStaticMarkup(glasses.props.options.find((option) => option.value === "frosted").preview);
   };
   assert.notEqual(preview(0), preview(100), "the previews show the chosen transparency");
   const view = fixture("appearance", { appearanceMode: "light" });
-  const picker = [...elements(view.body())].find((node) => node.props.label === texts.en.theme);
+  const picker = [...elements(view.body())].find((node) => node.props.label === texts.theme);
   assert.ok(!picker.props.options.some((option) => ["aurora", "clear", "auto", "light", "dark"].includes(option.value)));
   const liquid = renderToStaticMarkup(picker.props.options.find((option) => option.value === "liquidGlass").preview);
   assert.equal((liquid.match(/data-glass="liquidGlass"/g) ?? []).length, 1);
-  const slider = [...elements(view.body())].find((node) => node.props.label === texts.en.transparency && "min" in node.props);
+  const slider = [...elements(view.body())].find((node) => node.props.label === texts.transparency && "min" in node.props);
   assert.deepEqual([slider.props.value, slider.props.min, slider.props.max, slider.props.unit], [50, 0, 100, "%"]);
   const unmount = await view.mount();
   try {
-    view.change(texts.en.transparency, 80);
+    view.change(texts.transparency, 80);
     view.fire(60);
     await settle();
     assert.deepEqual(view.calls, [{ transparency: 80 }]);
@@ -932,17 +942,17 @@ test("Liquid Glass replaces Aurora and Clear, and transparency is a percentage t
 test("the corner radius is one percentage for both glasses, macOS's by default, and the previews follow it", async () => {
   const radius = (dockCornerRadius) => {
     const nodes = [...elements(fixture("appearance", { dockCornerRadius }).body())];
-    const glasses = nodes.find((node) => node.props.label === texts.en.theme);
+    const glasses = nodes.find((node) => node.props.label === texts.theme);
     return glasses.props.options.map((option) => renderToStaticMarkup(option.preview).match(/--radius:([\d.]+)px/)?.[1]);
   };
   assert.deepEqual(radius(undefined), ["4.50", "4.50"], "frosted and liquid share the default");
   assert.deepEqual(radius(100), ["7.50", "7.50"]);
   const view = fixture("appearance");
-  const slider = [...elements(view.body())].find((node) => node.props.label === texts.en.cornerRadius && "min" in node.props);
+  const slider = [...elements(view.body())].find((node) => node.props.label === texts.cornerRadius && "min" in node.props);
   assert.deepEqual([slider.props.value, slider.props.min, slider.props.max, slider.props.unit], [60, 0, 100, "%"]);
   const unmount = await view.mount();
   try {
-    view.change(texts.en.cornerRadius, 35);
+    view.change(texts.cornerRadius, 35);
     view.fire(60);
     await settle();
     assert.deepEqual(view.calls, [{ dockCornerRadius: 35 }]);
@@ -950,38 +960,38 @@ test("the corner radius is one percentage for both glasses, macOS's by default, 
 });
 
 test("the menu bar shares the dock theme until given its own, which saves on its own key", async () => {
-  for (const language of Object.keys(texts)) {
-    const view = fixture("appearance", { language, appearance: "liquidGlass", menuBarAppearance: undefined });
+  {
+    const view = fixture("appearance", { appearance: "liquidGlass", menuBarAppearance: undefined });
     const nodes = [...elements(view.body())];
-    const same = nodes.find((node) => node.props.label === texts[language].menuBarThemeSame && "checked" in node.props);
+    const same = nodes.find((node) => node.props.label === texts.menuBarThemeSame && "checked" in node.props);
     assert.equal(same.props.checked, true);
-    const second = nodes.find((node) => node.props.label === texts[language].menuBarTheme && node.props.options);
+    const second = nodes.find((node) => node.props.label === texts.menuBarTheme && node.props.options);
     assert.equal(second.props.value, "liquidGlass", "the closed picker shows the dock's theme");
-    const row = nodes.find((node) => node.props.label === texts[language].menuBarTheme && "open" in node.props);
+    const row = nodes.find((node) => node.props.label === texts.menuBarTheme && "open" in node.props);
     assert.equal(row.props.open, false);
   }
 
   const view = fixture("appearance", { appearance: "liquidGlass", menuBarAppearance: null });
   const unmount = await view.mount();
   try {
-    view.change(texts.en.menuBarThemeSame, false);
+    view.change(texts.menuBarThemeSame, false);
     view.fire(60);
     await settle();
     // Starts from the dock's theme: nothing changes until another is picked.
     assert.deepEqual(view.calls, [{ menuBarAppearance: "liquidGlass" }]);
     const nodes = [...elements(view.body())];
-    assert.ok(nodes.find((node) => node.props.label === texts.en.themeDock && node.props.options));
-    assert.equal(nodes.find((node) => node.props.label === texts.en.menuBarTheme && "open" in node.props).props.open, true);
-    view.change(texts.en.menuBarTheme, "dark");
+    assert.ok(nodes.find((node) => node.props.label === texts.themeDock && node.props.options));
+    assert.equal(nodes.find((node) => node.props.label === texts.menuBarTheme && "open" in node.props).props.open, true);
+    view.change(texts.menuBarTheme, "dark");
     view.fire(60);
     await settle();
     assert.deepEqual(view.calls.at(-1), { menuBarAppearance: "dark" });
     // The dock's picker still saves only the dock's theme.
-    view.change(texts.en.themeDock, "light");
+    view.change(texts.themeDock, "light");
     view.fire(60);
     await settle();
     assert.deepEqual(view.calls.at(-1), { appearance: "light" });
-    view.change(texts.en.menuBarThemeSame, true);
+    view.change(texts.menuBarThemeSame, true);
     view.fire(60);
     await settle();
     assert.deepEqual(view.calls.at(-1), { menuBarAppearance: null });
@@ -996,42 +1006,9 @@ test("the alert bounce and the preview close button are always on, with no switc
 });
 
 
-test("all translations have complete keys, wallpaper names and intact placeholders", () => {
-  const placeholders = (text) => [...text.matchAll(/\{[^}]+\}/g)].map(([match]) => match).sort();
-  for (const [language, catalog] of Object.entries(texts)) {
-    assert.deepEqual(Object.keys(catalog).sort(), Object.keys(texts.en).sort(), language);
-    for (const [key, original] of Object.entries(texts.en)) {
-      const values = Array.isArray(original) ? catalog[key] : [catalog[key]];
-      const originals = Array.isArray(original) ? original : [original];
-      assert.equal(values.length, originals.length, `${language}/${key}`);
-      values.forEach((value, index) => {
-        assert.equal(typeof value, "string");
-        assert.ok(value.trim(), `${language}/${key}`);
-        assert.deepEqual(placeholders(value), placeholders(originals[index]), `${language}/${key}`);
-      });
-    }
-  }
-});
-
-test("language uses one dropdown and changing it preserves other preferences", async () => {
-  for (const language of Object.keys(texts)) {
-    const view = fixture("system", { language });
-    const control = [...elements(view.body())].find((node) => node.props.label === texts[language].language && typeof node.props.onChange === "function");
-    const html = renderToStaticMarkup(control);
-    assert.match(html, /<select /);
-    assert.doesNotMatch(html, /radiogroup/);
-    assert.equal((html.match(/<option /g) ?? []).length, 9);
-    for (const other of Object.keys(texts)) {
-      view.change(texts[language].language, other);
-      view.fire(60); await settle();
-      assert.deepEqual(view.calls.at(-1), { language: other });
-      const root = view.render();
-      assert.equal(root.props.lang, other);
-      assert.equal(root.props.dir, other === "ar" ? "rtl" : "ltr");
-      // Return through the current locale's control, not a stale label.
-      view.change(texts[other].language, language);
-      view.fire(60); await settle();
-    }
+test("every text is filled in", () => {
+  for (const [key, text] of Object.entries(texts)) {
+    for (const words of [text].flat()) assert.ok(typeof words === "string" && words.trim(), key);
   }
 });
 
@@ -1044,7 +1021,7 @@ test("weather navigation reaches its controls in new and already open Settings w
       if (!initial) await view.weatherTarget();
       const html = renderToStaticMarkup(view.body());
       assert.ok(html.includes('id="weather-settings"'));
-      assert.ok(html.includes(texts.en.weatherShow));
+      assert.ok(html.includes(texts.weatherShow));
       assert.deepEqual(view.calls, []);
     } finally { unmount(); }
   }
@@ -1095,7 +1072,7 @@ test("a location read blocked by initial focus retries on focus but never repeat
     await view.focus();
     assert.equal(attempts, 2);
     assert.equal(view.timers.size, 0);
-    assert.ok(renderToStaticMarkup(view.body()).includes(texts.en.weatherDenied));
+    assert.ok(renderToStaticMarkup(view.body()).includes(texts.weatherDenied));
   } finally { unmount(); }
 });
 
@@ -1106,9 +1083,9 @@ test("disabled weather ignores a late location after disabling", async () => {
   try {
     assert.deepEqual(view.weatherCalls, []);
     assert.equal(view.timers.size, 0);
-    view.change(texts.en.weatherShow, true);
+    view.change(texts.weatherShow, true);
     assert.deepEqual(view.weatherCalls, ["locate"]);
-    view.change(texts.en.weatherShow, false);
+    view.change(texts.weatherShow, false);
     resolve({ latitudeE2: 3872, longitudeE2: -914, updatedAt: 123 });
     await settle();
     assert.deepEqual(view.calls, [{ weather: true }, { weather: false, weatherLocation: null, weatherAutoCity: null }]);
@@ -1121,9 +1098,9 @@ test("quick weather off/on serializes location prompts and keeps only the latest
   const view = fixture("weather", {}, undefined, { locateWeather: () => new Promise((done) => resolvers.push(done)) });
   const unmount = await view.mount();
   try {
-    view.change(texts.en.weatherShow, true);
-    view.change(texts.en.weatherShow, false);
-    view.change(texts.en.weatherShow, true);
+    view.change(texts.weatherShow, true);
+    view.change(texts.weatherShow, false);
+    view.change(texts.weatherShow, true);
     assert.equal(resolvers.length, 1);
     resolvers[0]({ latitudeE2: 100, longitudeE2: 100, updatedAt: 123 });
     await settle();
@@ -1140,12 +1117,12 @@ test("weather permission denial has recovery controls and never invents a locati
   const view = fixture("weather", {}, undefined, { locateWeather: async () => { throw "denied"; } });
   const unmount = await view.mount();
   try {
-    view.change(texts.en.weatherShow, true);
+    view.change(texts.weatherShow, true);
     await settle();
     assert.deepEqual(view.calls.at(-1), { weatherLocation: null, weatherAutoCity: null });
     const html = renderToStaticMarkup(view.body());
-    assert.ok(html.includes(texts.en.weatherDenied));
-    view.button(texts.en.weatherLocationPrivacy);
+    assert.ok(html.includes(texts.weatherDenied));
+    view.button(texts.weatherLocationPrivacy);
     await settle();
     assert.deepEqual(view.weatherCalls, ["locate", "privacy"]);
     assert.equal(view.timers.size, 0);
@@ -1177,14 +1154,14 @@ test("manual weather searches only on submit, saves a city and reuses the automa
   const unmount = await view.mount();
   try {
     assert.deepEqual(view.weatherCalls, []);
-    view.input(texts.en.weatherCity, "Lima");
+    view.input(texts.weatherCity, "Lima");
     assert.deepEqual(view.weatherCalls, [], "typing must never perform HTTP");
     view.submit(); view.submit();
-    assert.deepEqual(view.weatherCalls, [{ search: "Lima", language: "en" }]);
+    assert.deepEqual(view.weatherCalls, [{ search: "Lima" }]);
     finish([city]); await settle();
     view.button(city.label);
     assert.deepEqual(view.calls.at(-1), { weatherCity: city });
-    view.change(texts.en.weatherLocation, "auto");
+    view.change(texts.weatherLocation, "auto");
     assert.deepEqual(view.calls.at(-1), { weatherLocationMode: "auto" });
     assert.equal(view.weatherCalls.length, 1, "fresh automatic fix needs no new permission request");
     assert.equal(view.timers.size, 0);
@@ -1199,13 +1176,13 @@ test("changing weather mode ignores late Windows fixes and city search responses
   });
   const unmount = await view.mount();
   try {
-    view.change(texts.en.weatherShow, true);
-    view.change(texts.en.weatherLocation, "city");
+    view.change(texts.weatherShow, true);
+    view.change(texts.weatherLocation, "city");
     locate({ latitudeE2: 100, longitudeE2: 100, updatedAt: 123 });
     await settle();
     assert.ok(!view.calls.some((patch) => patch.weatherLocation));
-    view.input(texts.en.weatherCity, "Paris"); view.submit();
-    view.change(texts.en.weatherShow, false);
+    view.input(texts.weatherCity, "Paris"); view.submit();
+    view.change(texts.weatherShow, false);
     search([{ label: "Paris, France", latitudeE2: 4886, longitudeE2: 235 }]);
     await settle();
     assert.ok(!renderToStaticMarkup(view.body()).includes("Paris, France"));
@@ -1220,14 +1197,14 @@ test("city search shows empty results, ignores edited queries and stays off on m
     { searchCities: () => new Promise((done) => { resolve = done; }) });
   const unmount = await view.mount();
   try {
-    view.input(texts.en.weatherCity, "A"); view.submit();
+    view.input(texts.weatherCity, "A"); view.submit();
     assert.deepEqual(view.weatherCalls, []);
-    view.input(texts.en.weatherCity, "Paris"); view.submit();
-    view.input(texts.en.weatherCity, "Lima");
+    view.input(texts.weatherCity, "Paris"); view.submit();
+    view.input(texts.weatherCity, "Lima");
     resolve([{ label: "Paris, France", latitudeE2: 4886, longitudeE2: 235 }]); await settle();
     assert.ok(!renderToStaticMarkup(view.body()).includes("Paris, France"));
     view.submit(); resolve([]); await settle();
-    assert.ok(renderToStaticMarkup(view.body()).includes(texts.en.weatherNoCities));
+    assert.ok(renderToStaticMarkup(view.body()).includes(texts.weatherNoCities));
   } finally { unmount(); }
 });
 
@@ -1239,11 +1216,11 @@ test("city search can retry after a network failure without changing the saved c
     { searchCities: async () => { if (++attempts === 1) throw "unavailable"; return []; } });
   const unmount = await view.mount();
   try {
-    view.input(texts.en.weatherCity, "Paris"); view.submit(); await settle();
-    assert.ok(renderToStaticMarkup(view.body()).includes(texts.en.weatherSearchError));
+    view.input(texts.weatherCity, "Paris"); view.submit(); await settle();
+    assert.ok(renderToStaticMarkup(view.body()).includes(texts.weatherSearchError));
     view.submit(); await settle();
     assert.equal(attempts, 2);
-    assert.ok(renderToStaticMarkup(view.body()).includes(texts.en.weatherNoCities));
+    assert.ok(renderToStaticMarkup(view.body()).includes(texts.weatherNoCities));
     assert.deepEqual(view.calls, []);
   } finally { unmount(); }
 });
@@ -1255,12 +1232,12 @@ test("automatic weather saves and displays the resolved city without the removed
   const view = fixture("weather", {}, undefined, { locateWeather: async () => ({ ...fix, city }) });
   const unmount = await view.mount();
   try {
-    view.change(texts.en.weatherShow, true); await settle();
+    view.change(texts.weatherShow, true); await settle();
     assert.deepEqual(view.calls.at(-1), { weatherLocation: fix, weatherAutoCity: city });
     const html = renderToStaticMarkup(view.body());
     assert.ok(html.includes("Lima"));
-    assert.ok(!html.includes(texts.en.weatherLocationSaved));
-    assert.ok(!html.includes(texts.en.weatherAttribution));
+    assert.ok(!html.includes(texts.weatherLocationSaved));
+    assert.ok(!html.includes(texts.weatherAttribution));
     assert.equal(view.timers.size, 0);
   } finally { unmount(); }
 });

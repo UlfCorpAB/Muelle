@@ -152,7 +152,7 @@ async fn pick_folder(
 }
 
 /// An app, shortcut or file for the menu bar clock to open. `apps` and `all`
-/// name the dialog's file types in the language Settings shows.
+/// name the dialog's file types, in Settings' own words.
 #[tauri::command]
 async fn pick_clock_target(
     window: tauri::WebviewWindow,

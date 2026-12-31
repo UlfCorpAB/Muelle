@@ -1,7 +1,5 @@
 import type { UpdateInfo } from "./config";
-import type es from "./i18n/es.json";
-
-type Texts = typeof es;
+import type { Texts } from "./i18n";
 
 interface UpdateBannerProps {
   t: Texts;

@@ -11,7 +11,6 @@ use crate::{appearance::Look, gfx::Gfx};
 use anyhow::Result;
 use data::{Data, Selection};
 use layout::{Hit, Layout};
-use muelle_config::Language;
 use muelle_core::frame::DockEdge;
 use std::sync::OnceLock;
 use windows::{
@@ -45,7 +44,6 @@ pub struct Context {
     pub edge: DockEdge,
     pub scale: f32,
     pub look: Look,
-    pub language: Language,
     pub revision: u64,
     pub hour: i64,
     pub has_data: bool,
@@ -55,7 +53,6 @@ impl Context {
         self.screen == other.screen
             && self.scale == other.scale
             && self.look == other.look
-            && self.language == other.language
             && self.revision == other.revision
             && self.hour == other.hour
             && self.has_data == other.has_data
@@ -455,7 +452,6 @@ mod tests {
             .collect();
         let data = Data::new(
             Some(&forecast),
-            Language::Es,
             forecast.current.time,
             data::Status {
                 has_location: true,
@@ -489,7 +485,6 @@ mod tests {
                                 glass,
                                 transparency: 50,
                             },
-                            language: Language::Es,
                             revision: 1,
                             hour: 0,
                             has_data: true,
@@ -523,7 +518,6 @@ mod tests {
                         assert_eq!(selection.day, Some(forecast.days[1].time));
                         let future = Data::for_selection(
                             Some(&forecast),
-                            Language::Es,
                             forecast.current.time,
                             data::Status {
                                 has_location: true,
@@ -552,7 +546,6 @@ mod tests {
                         assert_eq!(hour_selection.hour, future.hours[1].time);
                         let hourly = Data::for_selection(
                             Some(&forecast),
-                            Language::Es,
                             forecast.current.time,
                             data::Status {
                                 has_location: true,

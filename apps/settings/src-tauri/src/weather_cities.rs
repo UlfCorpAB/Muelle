@@ -65,11 +65,7 @@ fn parse(bytes: &[u8]) -> Result<Vec<WeatherCity>, String> {
     Ok(cities)
 }
 
-fn search(query: &str, language: &str) -> Result<Vec<WeatherCity>, String> {
-    let language = match language {
-        "es" | "fr" | "pt" | "zh" | "hi" | "ar" | "bn" => language,
-        _ => "en",
-    };
+fn search(query: &str) -> Result<Vec<WeatherCity>, String> {
     let client = reqwest::blocking::Client::builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
@@ -84,7 +80,7 @@ fn search(query: &str, language: &str) -> Result<Vec<WeatherCity>, String> {
     url.query_pairs_mut().extend_pairs([
         ("name", query),
         ("count", "6"),
-        ("language", language),
+        ("language", "en"),
         ("format", "json"),
     ]);
     let response = client
@@ -106,7 +102,6 @@ fn search(query: &str, language: &str) -> Result<Vec<WeatherCity>, String> {
 #[tauri::command]
 pub async fn search_weather_cities(
     query: String,
-    language: String,
     state: tauri::State<'_, CitySearch>,
 ) -> Result<Vec<WeatherCity>, String> {
     let query = query.trim().to_owned();
@@ -120,7 +115,7 @@ pub async fn search_weather_cities(
     let busy = Busy(state.0.clone());
     tauri::async_runtime::spawn_blocking(move || {
         let _busy = busy;
-        search(&query, &language)
+        search(&query)
     })
     .await
     .map_err(|_| "unavailable".to_owned())?

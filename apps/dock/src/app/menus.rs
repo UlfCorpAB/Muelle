@@ -608,6 +608,10 @@ impl App {
             self.app_tray_command(icon, at, &ways, command);
             return Ok(None);
         }
+        if matches!(&target, MenuTarget::StartPower) {
+            self.start_power_command(command);
+            return Ok(None);
+        }
         if let MenuTarget::Caffeine(anchor) = target {
             return self.caffeine_command(command, anchor);
         }
@@ -649,7 +653,7 @@ impl App {
                 self.refresh()?;
                 None
             }
-            CMD_OPEN if role == Role::Start => Some(Outside::OpenStart),
+            CMD_OPEN if role == Role::Start => self.toggle_start()?,
             CMD_OPEN if role == Role::Window => {
                 window_of(&id).and_then(|hwnd| self.activating(vec![hwnd]))
             }

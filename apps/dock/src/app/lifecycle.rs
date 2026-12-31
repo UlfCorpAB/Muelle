@@ -46,9 +46,7 @@ use windows::{
     core::{BOOL, Interface, w},
 };
 
-use crate::{
-    assets::Visuals, drop::DropTarget, gfx::Gfx, peek::Peek, strings, thumbnails::Thumbnails,
-};
+use crate::{assets::Visuals, drop::DropTarget, gfx::Gfx, peek::Peek, thumbnails::Thumbnails};
 
 use super::{
     APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
@@ -212,7 +210,6 @@ pub fn run() -> Result<()> {
 
         muelle_config::migrate_legacy_folder();
         let config = load_config();
-        strings::set_language(config.language);
         crate::appearance::set(
             config.appearance,
             config.appearance_mode,
@@ -315,6 +312,7 @@ pub fn run() -> Result<()> {
             slideshow: super::slideshow::State::default(),
             control: super::control_center::State::default(),
             app_tray: super::app_tray::State::default(),
+            start: super::start_panel::State::default(),
             ahead: None,
             ahead_aim: None,
             // Initial registration notifications establish the baseline after
@@ -363,6 +361,7 @@ pub fn run() -> Result<()> {
         app.apply_menu_bar_setting();
         app.sync_desktop();
         app.sync_slideshow();
+        app.apply_start_setting();
         // Otherwise the bar shows no app name until the user switches windows.
         if let Err(error) = app.update_menu_bar_app() {
             eprintln!("muelle: barra superior: {error:#}");

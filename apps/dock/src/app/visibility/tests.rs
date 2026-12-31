@@ -149,6 +149,7 @@ impl Fixture {
             slideshow: super::super::slideshow::State::default(),
             control: super::super::control_center::State::default(),
             app_tray: super::super::app_tray::State::default(),
+            start: super::super::start_panel::State::default(),
             ahead: None,
             ahead_aim: None,
             // Initial registration notifications establish the baseline after
@@ -453,7 +454,6 @@ fn native_weather_hover_keeps_the_dock_open_and_disabling_releases_it() -> Resul
         },
         scale: 1.0,
         revision: 0,
-        language: muelle_config::Language::En,
     };
     let make_card = |gfx: &Gfx| {
         Card::new(
@@ -558,12 +558,11 @@ fn native_forecast_popup_holds_autohide_ignores_foreign_events_and_closes() -> R
             glass: false,
             transparency: 50,
         },
-        language: muelle_config::Language::Es,
         revision: 0,
         hour: 0,
         has_data: false,
     };
-    let data = Data::new(None, context.language, 0, Default::default());
+    let data = Data::new(None, 0, Default::default());
     let popup = Popup::new(&app.gfx, context, &data)?;
     let source = popup.hwnd();
     app.weather.popup = Some(popup);

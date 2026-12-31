@@ -8,7 +8,7 @@
     "publisher": "Muelle",
     "copyright": "Copyright (c) 2026 Muelle contributors",
     "homepage": "https://github.com/crafter-station/Muelle",
-    "shortDescription": "Dock estilo macOS para Windows",
+    "shortDescription": "macOS-style dock for Windows",
     "category": "Utility",
     "externalBin": [
       "binaries/muelle"
@@ -19,9 +19,7 @@
         "installerHooks": "installer/hooks.nsh",
         "installMode": "currentUser",
         "languages": [
-          "English",
-          "Spanish",
-          "French"
+          "English"
         ],
         "displayLanguageSelector": false,
         "installerIcon": "icons/icon.ico"

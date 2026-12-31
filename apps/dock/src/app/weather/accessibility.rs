@@ -6,8 +6,8 @@ impl App {
             return Ok(None);
         };
         self.close_weather_popup();
-        let data = self.weather_popup_data(context);
-        let items = items(&data, context.language);
+        let data = self.weather_popup_data();
+        let items = items(&data);
         let r = context.anchor;
         let (anchor, placement) = match context.edge {
             muelle_core::frame::DockEdge::Bottom => (
@@ -44,9 +44,9 @@ impl App {
     }
 }
 
-fn items(data: &weather::popup::data::Data, language: muelle_config::Language) -> Vec<MenuItem> {
-    let t = weather::text::text(language);
-    let words = weather::popup::text::text(language);
+fn items(data: &weather::popup::data::Data) -> Vec<MenuItem> {
+    let t = &weather::text::TEXT;
+    let words = &weather::popup::text::TEXT;
     let mut lines = vec![format!(
         "{} · {} · {}",
         data.location, data.condition, data.degrees
@@ -99,14 +99,13 @@ mod tests {
         ))?;
         let data = Data::new(
             Some(&forecast),
-            muelle_config::Language::Es,
             forecast.current.time,
             Status {
                 has_location: true,
                 ..Default::default()
             },
         );
-        let rows = items(&data, muelle_config::Language::Es);
+        let rows = items(&data);
         let mut info = 0;
         for row in rows {
             if let MenuItem::Action {

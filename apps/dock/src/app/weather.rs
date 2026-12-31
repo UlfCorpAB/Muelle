@@ -211,7 +211,6 @@ impl App {
                 .revision
                 .wrapping_mul(4)
                 .wrapping_add(cache_kind),
-            language: crate::strings::language(),
         };
         if key.visible_bounds().is_none() {
             self.suspend_weather_view();
@@ -236,7 +235,7 @@ impl App {
             .as_ref()
             .is_none_or(|view| view.key != key);
         if redraw && self.weather.view_retry.is_none_or(|after| now >= after) {
-            let text = weather::text::text(key.language);
+            let text = &weather::text::TEXT;
             let saved = self.config.weather_location_mode == WeatherLocationMode::Auto
                 && self.config.weather_location.is_some_and(|loc| {
                     SystemTime::now()
@@ -546,7 +545,7 @@ impl App {
             return Ok(None);
         }
         let r = card.key.placement.bounds;
-        let text = weather::text::text(card.key.language);
+        let text = &weather::text::TEXT;
         let mut items = vec![MenuItem::Header(text.title.to_owned())];
         if let Some(cache) = self.weather.service.cached(Instant::now()) {
             items.push(MenuItem::Header(format!(

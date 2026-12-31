@@ -79,6 +79,10 @@ pub struct Config {
     pub show_downloads: bool,
     /// Keep Explorer pinned; otherwise it appears only while its windows are open.
     pub pin_explorer: bool,
+    /// Muelle's own start menu, above the dock, in place of Windows' own.
+    pub start_menu: bool,
+    /// The Windows key alone opens it.
+    pub start_menu_key: bool,
     /// Genie effect when minimizing. On by default; while enabled, the dock
     /// turns off the system's own window transitions (see plan, "Efecto genio").
     pub genie: bool,
@@ -177,7 +181,6 @@ pub struct Config {
     /// With `check_updates`: once a day, while the user is away from the
     /// computer, new versions are downloaded and installed without asking.
     pub auto_update: bool,
-    pub language: Language,
     /// The glass of the dock, the menu bar and their menus and panels:
     /// `Frosted` or `LiquidGlass`. Older themes read as one of them with a
     /// mode (see `sanitized`).
@@ -513,25 +516,6 @@ pub enum IslandMaterial {
     Black,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Language {
-    Es,
-    En,
-    Fr,
-    Zh,
-    Hi,
-    Ar,
-    Bn,
-    Pt,
-    /// Follow the Windows display language. Also what a language added by a
-    /// newer version reads as, so the file stays valid for older versions
-    /// (serde requires this fallback to be the last variant).
-    #[default]
-    #[serde(other)]
-    Auto,
-}
-
 /// The themes Settings offers, as macOS offers its appearances. Every glass
 /// theme falls back to a solid one while Windows has transparency off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -823,6 +807,8 @@ impl Default for Config {
             show_trash: true,
             show_downloads: true,
             pin_explorer: true,
+            start_menu: true,
+            start_menu_key: true,
             magnified_size: 77,
             genie: true,
             genie_speed: GenieSpeed::Fast,
@@ -860,7 +846,6 @@ impl Default for Config {
             mascot_break_reminder: false,
             check_updates: true,
             auto_update: true,
-            language: Language::Auto,
             appearance: Appearance::Frosted,
             appearance_mode: AppearanceMode::Auto,
             transparency: DEFAULT_TRANSPARENCY,
@@ -1362,6 +1347,7 @@ mod tests {
         assert!(
             config.show_start && config.show_trash && config.show_downloads && config.pin_explorer
         );
+        assert!(config.start_menu && config.start_menu_key);
         assert_eq!(config.dock_density.spacing(), (12.0, 9.0));
         assert_eq!(config.dock_auto_hide_speed.omega(), 24.0);
         Ok(())
@@ -1373,6 +1359,7 @@ mod tests {
         let config: Config = serde_json::from_str(
             r#"{
             "showStart":false,"showTrash":false,"showDownloads":false,"pinExplorer":false,
+            "startMenu":false,"startMenuKey":false,
             "dockDensity":"compact","dockAutoHideSpeed":"fast"
         }"#,
         )?;
@@ -1382,6 +1369,7 @@ mod tests {
                 && !config.show_downloads
                 && !config.pin_explorer
         );
+        assert!(!config.start_menu && !config.start_menu_key);
         assert_eq!(config.dock_density.spacing(), (8.0, 6.0));
         assert_eq!(config.dock_auto_hide_speed.omega(), 36.0);
         assert_eq!(
@@ -1655,47 +1643,15 @@ mod tests {
     }
 
     #[test]
-    fn supported_languages_round_trip_without_changing_other_settings()
-    -> Result<(), serde_json::Error> {
-        for (code, language) in [
-            ("auto", Language::Auto),
-            ("en", Language::En),
-            ("es", Language::Es),
-            ("fr", Language::Fr),
-            ("zh", Language::Zh),
-            ("hi", Language::Hi),
-            ("ar", Language::Ar),
-            ("bn", Language::Bn),
-            ("pt", Language::Pt),
-        ] {
-            let value = serde_json::json!({"language": code, "iconSize": 56});
-            let config: Config = serde_json::from_value(value)?;
-            assert_eq!(config.language, language);
-            assert_eq!(config.icon_size, 56);
-            assert_eq!(serde_json::to_value(&config)?["language"], code);
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn load_should_read_french() {
-        let path = scratch("french");
+    fn load_should_leave_out_the_language_of_older_versions() {
+        let path = scratch("older-language");
         save(&path, &Config::default()).ok();
-        fs::write(&path, r#"{"language":"fr"}"#).ok();
+        fs::write(&path, r#"{"language":"fr","iconSize":56}"#).ok();
         let config = load(&path).ok().flatten().unwrap_or_default();
-        assert_eq!(config.language, Language::Fr);
-    }
-
-    #[test]
-    fn load_should_read_an_unknown_language_as_auto() {
-        let path = scratch("unknown-language");
-        save(&path, &Config::default()).ok();
-        fs::write(&path, r#"{"language":"de","iconSize":56}"#).ok();
-        let config = load(&path).ok().flatten();
-        assert_eq!(
-            config.map(|config| (config.language, config.icon_size)),
-            Some((Language::Auto, 56))
-        );
+        assert_eq!(config.icon_size, 56);
+        save(&path, &config).ok();
+        let saved = fs::read_to_string(&path).unwrap_or_default();
+        assert!(saved.contains("iconSize") && !saved.contains("language"));
     }
 
     #[test]

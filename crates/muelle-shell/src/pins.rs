@@ -493,7 +493,7 @@ fn opens(link: &Path, id: &str) -> bool {
 ///
 /// # Safety
 /// `text` must be null or a string allocated with `CoTaskMemAlloc`.
-unsafe fn take_string(text: PWSTR) -> Option<String> {
+pub(crate) unsafe fn take_string(text: PWSTR) -> Option<String> {
     if text.is_null() {
         return None;
     }

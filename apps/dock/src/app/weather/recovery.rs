@@ -82,7 +82,6 @@ mod tests {
         let mut saved = muelle_config::Config {
             weather: true,
             icon_size: 64,
-            language: muelle_config::Language::Fr,
             ..Default::default()
         };
         muelle_config::save(&path, &saved)?;
@@ -144,7 +143,6 @@ mod tests {
                 look,
                 scale: 1.0,
                 revision: 0,
-                language: muelle_config::Language::Es,
             },
             &Model {
                 degrees: "19°".into(),

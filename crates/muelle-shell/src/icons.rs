@@ -11,7 +11,8 @@ use windows::{
         UI::{
             Shell::{
                 IShellItem, IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName,
-                SHDefExtractIconW, SIIGBF_ICONONLY,
+                SHDefExtractIconW, SHGSI_ICONLOCATION, SHGetStockIconInfo, SHSTOCKICONINFO,
+                SIID_DOCNOASSOC, SIIGBF_ICONONLY,
             },
             WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO},
         },
@@ -71,6 +72,13 @@ pub fn load_icon(parsing_name: &str, size: u32) -> Result<IconImage, IconError> 
     {
         return Ok(icon);
     }
+    // A game that its launcher opens by an address.
+    if parsing_name.contains("://")
+        && let Some((file, index)) = crate::link_icons::icon_of(parsing_name)
+        && let Some(icon) = icon_at(&file, index, size)
+    {
+        return Ok(icon);
+    }
     // A Store app's logo as its taskbar button shows it, without its tile.
     if let Some(icon) = packaged_icon(parsing_name, size, crate::system::uses_light_theme()) {
         return Ok(icon);
@@ -103,7 +111,7 @@ const SMALL_LOGO: PROPERTYKEY = PROPERTYKEY {
     pid: 2,
 };
 /// `System.AppUserModel.PackageInstallPath`: a Store app's package folder.
-const PACKAGE_FOLDER: PROPERTYKEY = PROPERTYKEY {
+pub(crate) const PACKAGE_FOLDER: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0x9f4c_2855_9f79_4b39_a8d0_e1d4_2de1_d5f3),
     pid: 15,
 };
@@ -190,6 +198,32 @@ pub fn item_icon(item: &IShellItem, size: u32) -> Option<IconImage> {
         )
     };
     read_pixels(&bitmap)
+}
+
+/// Whether `icon` is the blank page that the shell gives for what has no icon
+/// of its own.
+#[must_use]
+pub fn is_blank_page(icon: &IconImage) -> bool {
+    let mut about = SHSTOCKICONINFO {
+        cbSize: size_of::<SHSTOCKICONINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Writes the place of the icon into the structure above.
+    let told = unsafe { SHGetStockIconInfo(SIID_DOCNOASSOC, SHGSI_ICONLOCATION, &raw mut about) };
+    if told.is_err() {
+        return false;
+    }
+    let length = about.szPath.iter().position(|&letter| letter == 0);
+    let file = String::from_utf16_lossy(&about.szPath[..length.unwrap_or(about.szPath.len())]);
+    // The two ways to read an icon round its colours differently.
+    icon_at(&file, about.iIcon, icon.width).is_some_and(|blank| {
+        blank.bgra.len() == icon.bgra.len()
+            && blank
+                .bgra
+                .iter()
+                .zip(&icon.bgra)
+                .all(|(one, other)| one.abs_diff(*other) < 4)
+    })
 }
 
 /// The first icon in a program's resources at `size` pixels; `None` when the

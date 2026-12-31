@@ -274,24 +274,26 @@ impl App {
         open.find_map(|window| project_in(&tracker::title(window.hwnd)))
     }
 
-    /// Whether the control center or the app tray is.
+    /// Whether the control center, the app tray or the start menu is.
     pub(super) fn panel_is_open(&self) -> bool {
-        self.control.open.is_some() || self.app_tray_is_open()
+        self.control.open.is_some() || self.app_tray_is_open() || self.start_is_open()
     }
 
     /// Whether a window is that of one of them.
     pub(super) fn is_panel(&self, hwnd: isize) -> bool {
-        self.is_control_center(hwnd) || self.is_app_tray(hwnd)
+        self.is_control_center(hwnd) || self.is_app_tray(hwnd) || self.is_start_panel(hwnd)
     }
 
     pub(super) fn close_panels(&mut self) {
         self.close_control_center();
         self.close_app_tray();
+        self.close_start_panel();
     }
 
     pub(super) fn drop_panels(&mut self) {
         self.drop_control_center();
         self.drop_app_tray();
+        self.drop_start_panel();
     }
 
     fn is_control_center(&self, hwnd: isize) -> bool {

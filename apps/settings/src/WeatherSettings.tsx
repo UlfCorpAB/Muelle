@@ -24,8 +24,6 @@ export function WeatherSettings({ config, texts: t, onChange }: {
   const pending = useRef<Promise<LocatedWeather> | null>(null);
   const waitingForFocus = useRef(false);
   const focusRetry = useRef(false);
-  const locale = useRef(config.language);
-  locale.current = config.language;
   const attempted = useRef("");
   const change = useRef(onChange);
   change.current = onChange;
@@ -43,8 +41,7 @@ export function WeatherSettings({ config, texts: t, onChange }: {
     focusRetry.current = false;
     const expected = generation.current;
     setStatus("locating");
-    const language = locale.current === "auto" ? navigator.language.split("-")[0] : locale.current;
-    const request = locateWeather(language);
+    const request = locateWeather();
     pending.current = request;
     request.then((location) => {
       if (mounted.current && desired.current && generation.current === expected) {
@@ -133,8 +130,7 @@ export function WeatherSettings({ config, texts: t, onChange }: {
     const expected = ++searchGeneration.current;
     searchPending.current = true;
     setSearching(true); setResults([]); setSearchStatus("");
-    const language = config.language === "auto" ? navigator.language.split("-")[0] : config.language;
-    void searchWeatherCities(name, language).then((cities) => {
+    void searchWeatherCities(name).then((cities) => {
       if (!mounted.current || !searchEnabled.current || searchGeneration.current !== expected) return;
       setResults(cities);
       setSearchStatus(cities.length ? "" : "empty");

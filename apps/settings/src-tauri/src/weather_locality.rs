@@ -34,7 +34,7 @@ fn parse(bytes: &[u8], fix: WeatherLocation) -> Option<WeatherCity> {
 
 /// A failed name lookup must never discard a valid Windows position. This is
 /// called on the location worker, only after consent and cancellation checks.
-pub fn resolve(fix: WeatherLocation, language: &str) -> Option<WeatherCity> {
+pub fn resolve(fix: WeatherLocation) -> Option<WeatherCity> {
     if let Some(city) = muelle_config::load(&muelle_config::default_path())
         .ok()
         .flatten()
@@ -43,10 +43,6 @@ pub fn resolve(fix: WeatherLocation, language: &str) -> Option<WeatherCity> {
     {
         return Some(city);
     }
-    let language = match language {
-        "es" | "en" | "fr" | "pt" | "zh" | "hi" | "ar" | "bn" => language,
-        _ => "en",
-    };
     let client = reqwest::blocking::Client::builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
@@ -67,7 +63,7 @@ pub fn resolve(fix: WeatherLocation, language: &str) -> Option<WeatherCity> {
             "longitude",
             format!("{:.2}", f64::from(fix.longitude_e2) / 100.0),
         ),
-        ("localityLanguage", language.to_owned()),
+        ("localityLanguage", "en".to_owned()),
     ]);
     let response = client
         .get(url)

@@ -40,6 +40,7 @@ mod press_watch;
 mod recovery;
 mod scene;
 mod shell_work;
+mod start_panel;
 mod strings;
 mod thumbnails;
 mod tray;

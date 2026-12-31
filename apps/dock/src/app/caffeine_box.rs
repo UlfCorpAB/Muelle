@@ -4,7 +4,6 @@
 //! here, so that the dialog manager brings the keyboard (Tab, Enter, Escape),
 //! screen readers and the scale of each display.
 use crate::{menu, strings};
-use muelle_config::Language;
 use std::{
     cell::Cell,
     ffi::c_void,
@@ -178,15 +177,12 @@ fn template() -> Vec<u32> {
     const CLICKS: u32 = 0x100;
     const SCROLL: u32 = 0x80;
     const TOOL_WINDOW: u32 = 0x80;
-    const RIGHT_TO_LEFT: u32 = 0x0040_0000;
     const BUTTON: u16 = 0x80;
     const EDIT: u16 = 0x81;
     const STATIC: u16 = 0x82;
 
     let t = strings::text();
     let minutes = t.caffeine_for.replace("{most}", &MOST.to_string());
-    let ltr = strings::language() != Language::Ar;
-    let extended = TOOL_WINDOW | if ltr { 0 } else { RIGHT_TO_LEFT };
     // In dialog units: x, y, width, height.
     let field = CHILD | TAB_STOP | BORDER | SCROLL;
     let name = CHILD | CLICKS;
@@ -238,7 +234,7 @@ fn template() -> Vec<u32> {
     let string =
         |words: &mut Vec<u16>, text: &str| words.extend(text.encode_utf16().chain(Some(0)));
     long(&mut words, DIALOG);
-    long(&mut words, extended);
+    long(&mut words, TOOL_WINDOW);
     // Its controls, place and size; no menu, the usual class.
     words.extend([controls.len() as u16, 0, 0, 230, 91, 0, 0]);
     string(&mut words, t.caffeine_name);

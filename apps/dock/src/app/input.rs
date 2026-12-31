@@ -204,6 +204,7 @@ impl App {
     pub(super) fn after_menu(&mut self) -> Result<()> {
         self.menu_open = false;
         self.app_tray_after_menu()?;
+        self.start_after_menu();
         let mut point = POINT::default();
         // SAFETY: Read-only queries.
         let pointer = unsafe {
@@ -289,6 +290,7 @@ impl App {
 
     pub(super) fn on_press(&mut self) -> Result<()> {
         self.close_preview();
+        self.note_start_press();
         self.close_panels();
         // Any press on the dock closes an unfolded group; on the group
         // itself, `on_click` then leaves it closed.
@@ -399,7 +401,7 @@ impl App {
                 }
                 None
             }
-            Role::Start => Some(Outside::OpenStart),
+            Role::Start => self.toggle_start()?,
             // The window `aim_peek` shows for it.
             Role::Away => match self.shown_windows(&id).first() {
                 Some(&hwnd) => self.bring_here(hwnd)?,

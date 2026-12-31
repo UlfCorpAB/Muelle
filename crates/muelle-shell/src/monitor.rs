@@ -180,31 +180,22 @@ fn network_bytes() -> Option<(u64, u64)> {
 }
 
 /// A network speed as the bar shows it, at most 4 characters plus the
-/// unit: "0 KB/s", "850 KB/s", "1.2 MB/s", "35 MB/s", "1.1 GB/s". `comma`
-/// writes the decimal mark as a comma (Spanish, French, Portuguese).
+/// unit: "0 KB/s", "850 KB/s", "1.2 MB/s", "35 MB/s", "1.1 GB/s".
 #[must_use]
-pub fn format_rate(bytes_per_second: u64, comma: bool) -> String {
+pub fn format_rate(bytes_per_second: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
     const GB: f64 = MB * 1024.0;
     let value = bytes_per_second as f64;
-    let decimal = |amount: f64, unit: &str| {
-        let text = format!("{amount:.1} {unit}");
-        if comma {
-            text.replacen('.', ",", 1)
-        } else {
-            text
-        }
-    };
     // Each unit starts where the previous one would round to 4 digits.
     if value < 999.5 * KB {
         format!("{} KB/s", (value / KB).round())
     } else if value < 9.95 * MB {
-        decimal((value / MB).max(1.0), "MB/s")
+        format!("{:.1} MB/s", (value / MB).max(1.0))
     } else if value < 999.5 * MB {
         format!("{} MB/s", (value / MB).round())
     } else {
-        decimal(value / GB, "GB/s")
+        format!("{:.1} GB/s", value / GB)
     }
 }
 
@@ -229,16 +220,15 @@ mod tests {
     }
 
     #[test]
-    fn speeds_keep_to_four_digits_and_the_chosen_decimal_mark() {
-        assert_eq!(format_rate(0, false), "0 KB/s");
-        assert_eq!(format_rate(300, false), "0 KB/s");
-        assert_eq!(format_rate(850 * 1024, false), "850 KB/s");
-        assert_eq!(format_rate(1024 * 1024 * 6 / 5, false), "1.2 MB/s");
-        assert_eq!(format_rate(1024 * 1024 * 6 / 5, true), "1,2 MB/s");
+    fn speeds_keep_to_four_digits() {
+        assert_eq!(format_rate(0), "0 KB/s");
+        assert_eq!(format_rate(300), "0 KB/s");
+        assert_eq!(format_rate(850 * 1024), "850 KB/s");
+        assert_eq!(format_rate(1024 * 1024 * 6 / 5), "1.2 MB/s");
         // Just under a megabyte reads as one, not as "1000 KB/s".
-        assert_eq!(format_rate(1000 * 1024, false), "1.0 MB/s");
-        assert_eq!(format_rate(35 * 1024 * 1024, false), "35 MB/s");
-        assert_eq!(format_rate(1200 * 1024 * 1024, true), "1,2 GB/s");
+        assert_eq!(format_rate(1000 * 1024), "1.0 MB/s");
+        assert_eq!(format_rate(35 * 1024 * 1024), "35 MB/s");
+        assert_eq!(format_rate(1200 * 1024 * 1024), "1.2 GB/s");
     }
 
     #[test]

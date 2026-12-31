@@ -6,6 +6,7 @@ pub mod face;
 pub mod field;
 pub mod layout;
 pub mod live;
+pub mod text_line;
 pub mod tile;
 pub mod view;
 pub mod window;

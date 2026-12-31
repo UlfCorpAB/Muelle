@@ -106,7 +106,6 @@ fn wait<T: windows_core::RuntimeType + 'static>(
 
 #[tauri::command]
 pub async fn locate_weather(
-    language: String,
     window: tauri::WebviewWindow,
     request: State<'_, LocationRequest>,
 ) -> Result<LocatedWeather, String> {
@@ -222,7 +221,7 @@ pub async fn locate_weather(
             if generation.load(Ordering::Acquire) != expected {
                 return Err("cancelled".into());
             }
-            let city = crate::weather_locality::resolve(location, &language);
+            let city = crate::weather_locality::resolve(location);
             if generation.load(Ordering::Acquire) != expected {
                 return Err("cancelled".into());
             }

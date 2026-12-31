@@ -2,7 +2,6 @@
 use super::text;
 use crate::gfx::WeatherGlyph;
 use anyhow::Result;
-use muelle_config::Language;
 use muelle_weather::Forecast;
 use windows::{
     Foundation::DateTime, Globalization::DateTimeFormatting::DateTimeFormatter, core::HSTRING,
@@ -76,18 +75,8 @@ fn datetime(unix: i64) -> Option<DateTime> {
     })
 }
 impl Clock {
-    fn new(language: Language, zone: &str) -> Result<Self> {
-        let locale = match language {
-            Language::Es => "es",
-            Language::Fr => "fr",
-            Language::Pt => "pt",
-            Language::Zh => "zh-Hans",
-            Language::Hi => "hi",
-            Language::Ar => "ar",
-            Language::Bn => "bn",
-            _ => "en",
-        };
-        let languages: IIterable<HSTRING> = vec![HSTRING::from(locale)].into();
+    fn new(zone: &str) -> Result<Self> {
+        let languages: IIterable<HSTRING> = vec![HSTRING::from("en")].into();
         Ok(Self {
             hour: DateTimeFormatter::CreateDateTimeFormatterLanguages(
                 &HSTRING::from("hour"),
@@ -134,12 +123,11 @@ fn degrees(value: f32) -> String {
 }
 impl Data {
     #[cfg(test)]
-    pub fn new(forecast: Option<&Forecast>, language: Language, now: i64, state: Status) -> Self {
-        Self::for_selection(forecast, language, now, state, Selection::default())
+    pub fn new(forecast: Option<&Forecast>, now: i64, state: Status) -> Self {
+        Self::for_selection(forecast, now, state, Selection::default())
     }
     pub fn for_selection(
         forecast: Option<&Forecast>,
-        language: Language,
         now: i64,
         state: Status,
         selection: Selection,
@@ -152,8 +140,8 @@ impl Data {
             saved,
         } = state;
         let stale = stale || forecast.is_some_and(|f| now.saturating_sub(f.current.time) > 30 * 60);
-        let t = crate::weather::text::text(language);
-        let p = text::text(language);
+        let t = &crate::weather::text::TEXT;
+        let p = &text::TEXT;
         let location = if saved {
             t.saved_location
         } else {
@@ -197,7 +185,7 @@ impl Data {
         let Some(forecast) = forecast else {
             return view;
         };
-        let clock = Clock::new(language, &forecast.timezone).ok();
+        let clock = Clock::new(&forecast.timezone).ok();
         let time = |unix, day| {
             clock.as_ref().map_or_else(
                 || "—".into(),
@@ -376,14 +364,13 @@ mod tests {
             has_location: true,
             ..Default::default()
         };
-        let current = Data::new(Some(&forecast), Language::Es, now, status());
+        let current = Data::new(Some(&forecast), now, status());
         assert_eq!(current.glyph, WeatherGlyph::Sun);
         assert_eq!(current.days[0].glyph, WeatherGlyph::Storm);
         assert_eq!(current.hours[0].glyph, WeatherGlyph::Sun);
         let target = forecast.hours[1].time;
         let selected = Data::for_selection(
             Some(&forecast),
-            Language::Es,
             now,
             status(),
             Selection {
@@ -401,7 +388,6 @@ mod tests {
         // Selecting Now restores the observation instead of the day's storm.
         let again = Data::for_selection(
             Some(&forecast),
-            Language::Es,
             now,
             status(),
             Selection {
@@ -413,13 +399,7 @@ mod tests {
         assert!(again.hours[0].selected);
         forecast.hours[1].condition = Condition::Clear;
         forecast.hours[1].is_day = Some(false);
-        let night = Data::for_selection(
-            Some(&forecast),
-            Language::Es,
-            now,
-            status(),
-            selected.selection,
-        );
+        let night = Data::for_selection(Some(&forecast), now, status(), selected.selection);
         assert_eq!(
             night.glyph,
             WeatherGlyph::Moon,
@@ -448,7 +428,6 @@ mod tests {
             .collect();
         let data = Data::for_selection(
             Some(&forecast),
-            Language::Es,
             forecast.current.time,
             Status {
                 has_location: true,
@@ -471,10 +450,9 @@ mod tests {
         assert!(data.days[1].selected && !data.days[0].selected);
         assert_eq!(data.hours.len(), 6);
         assert!(data.next_hours && !data.previous_hours);
-        assert!(data.hours.iter().all(|h| h.label != "Ahora"));
+        assert!(data.hours.iter().all(|h| h.label != "Now"));
         let page = Data::for_selection(
             Some(&forecast),
-            Language::Es,
             forecast.current.time,
             Status {
                 has_location: true,
@@ -489,10 +467,9 @@ mod tests {
         assert_eq!(page.selection.page, 3);
         assert_eq!(page.hours[0].degrees, "18°");
         assert!(page.previous_hours && !page.next_hours);
-        assert!(data.title.contains("Clima") && data.hourly_title.contains("Por horas"));
+        assert!(data.title.contains("Weather") && data.hourly_title.contains("Hourly"));
         let rolled = Data::for_selection(
             Some(&forecast),
-            Language::Es,
             forecast.current.time,
             Status {
                 has_location: true,
@@ -516,7 +493,6 @@ mod tests {
         let now = forecast.current.time;
         let data = Data::new(
             Some(&forecast),
-            Language::Es,
             now,
             Status {
                 has_location: true,
@@ -524,11 +500,10 @@ mod tests {
             },
         );
         assert!(data.hours.len() <= 6 && data.days.len() <= 5);
-        assert_eq!(data.hours[0].label, "Ahora");
-        assert_eq!(data.days[0].label, "Hoy");
+        assert_eq!(data.hours[0].label, "Now");
+        assert_eq!(data.days[0].label, "Today");
         let old = Data::new(
             Some(&forecast),
-            Language::Es,
             now + 3600,
             Status {
                 stale: true,
@@ -536,14 +511,13 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(old.status, "Datos anteriores");
-        assert!(old.hours.iter().all(|h| h.label != "Ahora"));
-        let missing = Data::new(None, Language::Es, now, Status::default());
+        assert_eq!(old.status, "Earlier data");
+        assert!(old.hours.iter().all(|h| h.label != "Now"));
+        let missing = Data::new(None, now, Status::default());
         assert!(missing.hours.is_empty() && missing.days.is_empty());
         assert_eq!(missing.degrees, "—");
         let offline = Data::new(
             Some(&forecast),
-            Language::Es,
             now,
             Status {
                 has_location: true,
@@ -551,8 +525,8 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(offline.status, "Sin conexión");
-        assert!(offline.hours.iter().all(|h| h.label != "Ahora"));
+        assert_eq!(offline.status, "Offline");
+        assert!(offline.hours.iter().all(|h| h.label != "Now"));
         Ok(())
     }
     #[test]
@@ -571,7 +545,7 @@ mod tests {
             )?;
         }
         let _com = Com;
-        let clock = Clock::new(Language::Es, "America/New_York")?;
+        let clock = Clock::new("America/New_York")?;
         // 2026-11-01 05:30 / 06:30 UTC: repeated 01:30 at the DST transition.
         let a = chrono::DateTime::parse_from_rfc3339("2026-11-01T05:30:00Z")?.timestamp();
         let b = a + 3600;

@@ -103,7 +103,7 @@ const OWN: u32 = WM_APP + 3;
 /// Runs a test of this program on a desktop that is not shown, with every
 /// thread and program it starts. One at a time, as those of `app_menu`:
 /// Windows' menu fade is off for all of them meanwhile.
-fn run_unseen(test: &str) -> Result<()> {
+pub(in crate::app) fn run_unseen(test: &str) -> Result<()> {
     // SAFETY: A desktop and a program of our own; both are given back. The
     // mutex is kept until this program ends.
     unsafe {

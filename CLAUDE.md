@@ -262,7 +262,7 @@ cd apps\settings; pnpm test; pnpm build
     - Only a bottom dock, on the display it is on, and also while it is hidden. `refresh` runs
       when either shows or hides, in case Windows placed it again. Quitting puts them back.
 
-16. **The menu bar is called "Notch" in Settings** (2026-12-21), in all eight languages: only
+16. **The menu bar is called "Notch" in Settings** (2026-12-21): only
     the texts in `apps/settings/src/i18n` changed; the code and `config.json` still say
     `menuBar`. The dark notch is pure black (0, 0, 0) and solid, for OLED displays, closed and
     grown into its Black panel (`notch_fill`), unless "Full black notch" is off
@@ -394,7 +394,7 @@ cd apps\settings; pnpm test; pnpm build
     - A new style: a variant of `LockClockStyle` (`muelle-config`, `apps/settings/src/config.ts`),
       its `Measures`, `paint_under`/`paint_over`/`date_ink`, then `scripts/Export-ClockStyles.ps1`
       (the dock's code draws the pictures of the gallery in Settings: run it after any change of
-      looks), `LOCK_CLOCKS` in `visuals.tsx`, the gallery in `App.tsx`, and names in eight languages.
+      looks), `LOCK_CLOCKS` in `visuals.tsx`, the gallery in `App.tsx`, and its name in `en.json`.
     - To look at one over a picture: the ignored test `preview_lock_clock`. To see a digit change:
       `native_lock_clock_changes_in_every_style` does it in a real window past the edge of the
       displays, and writes the frames (BGRA) to `MUELLE_LOCK_FRAMES`.
@@ -600,8 +600,44 @@ cd apps\settings; pnpm test; pnpm build
     - Dragged among the open apps it still belongs to its group; among the pins it gets a place of its own and
       leaves the group for good (`has_own_pin`, not `is_pinned`, tells the two apart).
 
+34. **English only** (2026-12-30, the owner's wish): the other seven languages are gone from the dock, Settings and the
+    installer, with the language setting and the right-to-left layout. Write new words in English alone:
+    `apps/dock/src/strings/en.rs`, `apps/dock/src/weather/text.rs`, `weather/popup/text.rs`, `apps/settings/src/i18n/en.json`.
+    - A `language` in an older `config.json` is ignored and dropped at the next save.
+    - Dates and names from Windows (the menu bar's clock, the lock-screen clock, app menus) still come as Windows gives them.
+    - The code's log lines are in Spanish, as upstream writes them. Merging upstream: leave out its other languages.
+
+35. **Start menu of our own** (2026-12-31; design: `docs/superpowers/specs/2026-12-31-start-menu-design.md`): the Windows
+    key alone, or the dock's Start icon, opens a glass panel above the dock: search, group tabs, Most used, and tiles
+    of apps. Ctrl+Esc still opens Windows' own. Settings → Dock has a switch for it and one for the key
+    (`Config::start_menu`, `start_menu_key`, both on).
+    - **The key** (`crates/muelle-core/src/win_key.rs`: the rule; `crates/muelle-shell/src/win_key.rs`: a keyboard hook on
+      its own thread): let go with nothing else pressed, an unused key is sent before it, so Windows' Start stays shut.
+      Shortcuts with the key are passed on untouched. With a program running as administrator in front, Windows hides
+      the keys from us and its own Start opens.
+    - **The apps** (`muelle-shell/src/app_list.rs`): Windows' own list without links, documents, shortcuts to programs that
+      are gone and Store apps whose drive is gone; manuals and uninstallers are set aside, found only by their whole
+      name. Ids are the dock's, so windows, pins and chosen icons match (`start_panel/catalog.rs`).
+    - **Icons** (`start_panel/pictures.rs`, `IconCache::small`): a Steam game's comes from its shortcut
+      (`muelle-shell/src/link_icons.rs`), a tiny logo is enlarged (`imagery::filling`), and an app that has none gets its
+      first letter, not Windows' blank page. `native_icons_of_this_pc` (ignored test) lists what still looks wrong.
+    - **Groups and Most used**: `muelle-core/src/apps.rs` (`guess`, `find`, `Use`: a use weighs half as much after 14
+      days), `start_panel/book.rs` (`%LOCALAPPDATA%\Muelle\start-menu.json`, begun
+      from the dock's pins and recents and from Windows' own counts, which stop once Muelle has replaced the taskbar).
+    - `start_panel/layout.rs` (where), `view.rs` (drawing and motion), `app/start_panel.rs` (life cycle, keys, launching),
+      `muelle-shell/src/power_off.rs` (Sleep, Restart, Shut Down).
+    - An app opened from it must not come up always on top (item 24): `MenuOwner` has the keyboard meanwhile.
+    - What is typed, found or opened is never logged.
+    - No test opens the owner's apps, presses their Windows key or restarts the PC. `native_start_menu_should_work...`
+      goes through all of it with made-up apps on a desktop that is not shown; `native_key_should_let...` needs a PC
+      idle for ten seconds. `MUELLE_START_REAL=1` pictures the owner's own apps (`MUELLE_START_FRAMES`): keep those here.
+
 ## Open items
 
+- Settings is cramped, and the owner asked for a rework. The first one (ten short pages with dropdowns, local branch
+  `settings-rework`) they tried on 2026-12-30 and had rolled back: compacted it looked worse and was harder to
+  navigate. Go through it with them before building another. On 2026-12-31 they
+  asked to be reminded of it once the start menu is done.
 - `0.1.28-ulf.4` (corner radius) was pushed without watching the build: if Settings never
   offered it, check the Actions tab and fix the build first.
 - Tune the glass from the owner's screenshots. Knobs: tint alphas in `Theme::new`/`for_bar`

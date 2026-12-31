@@ -30,6 +30,8 @@ pub enum Sign {
     Bin,
     Apart,
     ToScreen,
+    Search,
+    Moon,
     /// Drawn by the menus themselves.
     Tick,
     More,
@@ -78,6 +80,10 @@ impl Sign {
             Self::Apart => r#"<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/>"#,
             Self::ToScreen => {
                 r#"<path d="M3 5.500h11v9.500H3zM6 19h5M16.500 10.250H22M19.500 7.750l2.500 2.500-2.500 2.500"/>"#
+            }
+            Self::Moon => r#"<path d="M19.500 14.500A8 8 0 0 1 9.500 4.500a8 8 0 1 0 10 10z"/>"#,
+            Self::Search => {
+                r#"<circle cx="10.500" cy="10.500" r="6.500" stroke-width="2.4"/><path d="M15.500 15.500l5 5" stroke-width="2.4"/>"#
             }
             Self::Tick => r#"<path d="M4 12.500l5.500 5.500L20 6.500" stroke-width="3.2"/>"#,
             Self::More => r#"<path d="M8 4l8 8-8 8" stroke-width="3.2"/>"#,

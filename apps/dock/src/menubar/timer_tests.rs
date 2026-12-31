@@ -51,7 +51,7 @@ fn nothing_should_collide_or_leave_the_bar() {
                         providers,
                     };
                     let sizes = sizes(scale);
-                    let laid = |short| strip::strip(face, short, false, &sizes, scale).width;
+                    let laid = |short| strip::strip(face, short, &sizes, scale).width;
                     let place = island.place(face, right, laid(false), laid(true));
                     let what = format!("{style:?} {face:?} {width} {name} {right} {scale}");
                     assert!(place.fit.left >= 0.0, "{what}");
@@ -698,45 +698,4 @@ fn native_timer_pushes_the_notch_aside() -> Result<()> {
         assert!(!changed.iter().any(|x| name.contains(x)), "frame {index}");
     }
     film.bar.set_visible(false)
-}
-
-#[test]
-#[ignore = "shows a bar past the edge of the displays"]
-fn native_timer_speaks_european_languages() -> Result<()> {
-    speak(&[
-        ("es", Language::Es),
-        ("fr", Language::Fr),
-        ("pt", Language::Pt),
-    ])
-}
-
-#[test]
-#[ignore = "shows a bar past the edge of the displays"]
-fn native_timer_speaks_asian_languages() -> Result<()> {
-    speak(&[
-        ("ar", Language::Ar),
-        ("bn", Language::Bn),
-        ("hi", Language::Hi),
-        ("zh", Language::Zh),
-    ])
-}
-
-/// The words are of other lengths in other languages, and in Arabic the
-/// unit comes on the other side.
-fn speak(languages: &[(&'static str, Language)]) -> Result<()> {
-    for &(name, language) in languages {
-        strings::set_language(language);
-        let mut film = Filmed::new(name, 1.0, |look| look.light = false)?;
-        film.press(Press::Icon, "1open", &[700])?;
-        let (number, unit) = (film.place(Key::Number)?, film.place(Key::Unit)?);
-        assert_eq!(unit.end <= number.start, language == Language::Ar);
-        film.press(Press::Start, "2start", &[600])?;
-        work_timer::change(|timer| timer.ran_out(Instant::now() + Duration::from_secs(9000)));
-        film.bar.timer_tick(&film.gfx)?;
-        crate::lock_clock::tests::pump(Duration::from_millis(600));
-        film.keep("3over")?;
-        film.press(Press::Capsule, "4gone", &[])?;
-        film.bar.set_visible(false)?;
-    }
-    Ok(())
 }

@@ -1,7 +1,7 @@
 //! The styles of the lock-screen clock other than glass. Each one draws a
 //! sign of the time as what lies under every sign (its shadow, its glow) and
 //! the sign itself. Measures are parts of the numerals' height.
-use super::{super::numerals::Shapes, strokes::*, *};
+use super::{super::numerals::Shapes, *};
 use muelle_config::LockClockStyle;
 use windows::Win32::Graphics::{
     Direct2D::{
@@ -14,22 +14,15 @@ use windows::Win32::Graphics::{
     },
 };
 
-/// The hour of the day that a drawing is of, a sign, and its place in the time.
+/// Where the two dots of a colon are, down from the top.
+const DOTS: [f32; 2] = [0.29, 0.71];
+
+/// A sign, and its place in the time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Piece {
     pub sign: char,
     /// From the right, where the minutes always are.
     pub place: usize,
-    /// Since midnight.
-    pub minute: u16,
-}
-
-impl Piece {
-    /// Whether another one is drawn just the same.
-    pub fn looks_like(self, other: Self, style: LockClockStyle) -> bool {
-        (self.sign, self.place) == (other.sign, other.place)
-            && (style != LockClockStyle::Tide || self.minute % 60 == other.minute % 60)
-    }
 }
 
 /// A sign's place in its drawing.
@@ -46,16 +39,6 @@ impl Cell {
             (self.width + self.room * 2.0).ceil() as u32,
             (self.height + self.room * 2.0).ceil() as u32,
         )
-    }
-
-    /// The frame of a line that a pen this wide follows.
-    fn frame(&self, pen: f32) -> Frame {
-        Frame {
-            left: self.room + pen / 2.0,
-            top: self.room + pen / 2.0,
-            width: self.width - pen,
-            height: self.height - pen,
-        }
     }
 
     fn at(&self, x: f32, y: f32) -> Vector2 {
@@ -91,7 +74,7 @@ impl<'a> Page<'a> {
             gfx,
             dc,
             cell,
-            shapes: Shapes::new(factory)?,
+            shapes: Shapes::new(factory),
             pen,
         })
     }
@@ -172,98 +155,21 @@ fn shade((r, g, b): (f32, f32, f32), by: f32) -> (f32, f32, f32) {
 /// What lies under every sign.
 pub(super) fn paint_under(page: &Page, style: LockClockStyle, piece: Piece) -> Result<()> {
     match style {
-        LockClockStyle::Neon => neon_glow(page, piece),
         LockClockStyle::Flip => flip_shadow(page, piece),
-        LockClockStyle::Stars => star_dusk(page, piece),
-        LockClockStyle::Tide => {
-            let shape = vessel(page, piece.sign)?;
-            paint_shadow(page.dc, page.px(SHADOW), |dc| {
-                fill(dc, &shape, rgb(0.0, 0.0, 0.0, 0.30))
-            })
-        }
         LockClockStyle::Horizon => thin_shadow(page, piece),
         LockClockStyle::Bricks => brick_shadow(page, piece),
-        LockClockStyle::Glass => Ok(()),
+        LockClockStyle::Glass | LockClockStyle::Frosted => Ok(()),
     }
 }
 
-/// The sign itself. `glass`: there is frosted glass behind.
-pub(super) fn paint_over(
-    page: &Page,
-    style: LockClockStyle,
-    piece: Piece,
-    glass: bool,
-) -> Result<()> {
+/// The sign itself.
+pub(super) fn paint_over(page: &Page, style: LockClockStyle, piece: Piece) -> Result<()> {
     match style {
-        LockClockStyle::Neon => neon_tube(page, piece),
         LockClockStyle::Flip => flip_card(page, piece),
-        LockClockStyle::Stars => stars(page, piece),
-        LockClockStyle::Tide => water(page, piece, glass),
         LockClockStyle::Horizon => thin_sign(page, piece, page.dc, white(0.97)),
         LockClockStyle::Bricks => bricks(page, piece),
-        LockClockStyle::Glass => Ok(()),
+        LockClockStyle::Glass | LockClockStyle::Frosted => Ok(()),
     }
-}
-
-/* ------------------------------------------------------------------ Neon */
-
-const TUBE: f32 = 0.056;
-const PINK: (f32, f32, f32) = (1.0, 0.18, 0.56);
-const BLUE: (f32, f32, f32) = (0.10, 0.72, 1.0);
-const VIOLET: (f32, f32, f32) = (0.64, 0.30, 1.0);
-
-/// The hours are of one colour, the minutes of another.
-const fn neon_color(piece: Piece) -> (f32, f32, f32) {
-    match piece.place {
-        0 | 1 => BLUE,
-        2 => VIOLET,
-        _ => PINK,
-    }
-}
-
-/// The colon is two short tubes.
-fn tube(page: &Page, sign: char) -> Result<ID2D1Geometry> {
-    let width = page.px(TUBE);
-    let frame = page.cell.frame(width);
-    let factory = page.factory()?;
-    if sign.is_ascii_digit() {
-        return line(&factory, sign, frame);
-    }
-    let half = page.px(0.035);
-    let x = page.cell.room + page.cell.width / 2.0;
-    let [upper, lower] = DOTS.map(|part| page.cell.at(0.0, part).Y);
-    page.shapes.lines(&[
-        &[(x, upper - half), (x, upper + half)],
-        &[(x, lower - half), (x, lower + half)],
-    ])
-}
-
-fn neon_glow(page: &Page, piece: Piece) -> Result<()> {
-    let line = tube(page, piece.sign)?;
-    let color = neon_color(piece);
-    // Dark behind, or the light would be lost on a bright wallpaper.
-    for (spread, width, ink) in [
-        (0.075, 0.20, rgb(0.03, 0.0, 0.06, 0.55)),
-        (0.070, 0.13, tint(color, 0.80)),
-        (0.024, 0.09, tint(color, 0.85)),
-    ] {
-        paint_shadow(page.dc, page.px(spread), |dc| {
-            page.trace(dc, &line, page.px(width), ink)
-        })?;
-    }
-    Ok(())
-}
-
-fn neon_tube(page: &Page, piece: Piece) -> Result<()> {
-    let line = tube(page, piece.sign)?;
-    let color = neon_color(piece);
-    let trace = |width: f32, ink| page.trace(page.dc, &line, page.px(width), ink);
-    trace(TUBE, tint(shade(color, -0.12), 1.0))?;
-    trace(TUBE * 0.80, tint(color, 1.0))?;
-    trace(TUBE * 0.56, tint(shade(color, 0.45), 1.0))?;
-    paint_shadow(page.dc, page.px(0.004), |dc| {
-        page.trace(dc, &line, page.px(TUBE * 0.36), white(1.0))
-    })
 }
 
 /* ------------------------------------------------------------------ Flip */
@@ -479,227 +385,6 @@ fn write_digit(
     // SAFETY: The layout and the brush live through the call.
     unsafe { dc.DrawTextLayout(at, &layout, ink, D2D1_DRAW_TEXT_OPTIONS_NONE) };
     Ok(())
-}
-
-/* ----------------------------------------------------------------- Stars */
-
-/// Of the lines between the stars of a numeral, and of the dark behind.
-const THREAD: f32 = 0.010;
-
-fn sky(page: &Page) -> Frame {
-    page.cell.frame(page.px(0.10))
-}
-
-/// Night, just around the constellation: stars need it.
-fn star_dusk(page: &Page, piece: Piece) -> Result<()> {
-    let Constellation { stars, lines } = constellation(piece.sign);
-    let frame = sky(page);
-    let night = |dc: &ID2D1DeviceContext, width: f32, color| -> Result<()> {
-        for &(from, to) in lines {
-            let (from, to) = (frame.at(stars[from]), frame.at(stars[to]));
-            let line = page.shapes.lines(&[&[(from.X, from.Y), (to.X, to.Y)]])?;
-            page.trace(dc, &line, page.px(width), color)?;
-        }
-        for &star in stars {
-            disc(dc, frame.at(star), page.px(width * 0.62), color)?;
-        }
-        Ok(())
-    };
-    paint_shadow(page.dc, page.px(0.070), |dc| {
-        night(dc, 0.17, rgb(0.03, 0.03, 0.16, 0.62))
-    })?;
-    paint_shadow(page.dc, page.px(0.030), |dc| {
-        night(dc, 0.055, rgb(0.45, 0.60, 1.0, 0.50))
-    })
-}
-
-fn stars(page: &Page, piece: Piece) -> Result<()> {
-    let dc = page.dc;
-    let Constellation { stars, lines } = constellation(piece.sign);
-    let frame = sky(page);
-    let colon = !piece.sign.is_ascii_digit();
-    // Always the same for the same sign, and different for each star.
-    let chance = |star: usize, of: u32| {
-        let mixed = (piece.sign as u32)
-            .wrapping_mul(2_654_435_761)
-            .wrapping_add((star as u32 + 1).wrapping_mul(40_503 * of));
-        (mixed >> 7) % 1000
-    };
-    let size = |star: usize| {
-        if colon {
-            return 0.034;
-        }
-        // At least one of them is bright.
-        if star == piece.sign as usize % stars.len() {
-            return 0.031;
-        }
-        0.019 + chance(star, 3) as f32 / 1000.0 * 0.013
-    };
-    for &(from, to) in lines {
-        // A line stops short of the stars that it joins.
-        let (a, b) = (frame.at(stars[from]), frame.at(stars[to]));
-        let (x, y) = (b.X - a.X, b.Y - a.Y);
-        let long = x.hypot(y).max(1.0);
-        let short = |star: usize| page.px(size(star) + 0.022) / long;
-        let line = page.shapes.lines(&[&[
-            (a.X + x * short(from), a.Y + y * short(from)),
-            (b.X - x * short(to), b.Y - y * short(to)),
-        ]])?;
-        page.trace(dc, &line, page.px(THREAD), rgb(0.86, 0.92, 1.0, 0.78))?;
-    }
-    // Dust, too far away to belong to it.
-    for grain in 0..(if colon { 2 } else { 9 }) {
-        let place = |of| chance(grain + 20, of) as f32 / 1000.0;
-        let at = frame.at((place(5) * 1.1 - 0.05, place(11)));
-        let radius = page.px(0.0035 + place(17) * 0.0045);
-        disc(dc, at, radius, white(0.45 + place(23) * 0.4))?;
-    }
-    for (star, &at) in stars.iter().enumerate() {
-        let (at, radius) = (frame.at(at), page.px(size(star)));
-        let color = [
-            (1.0, 1.0, 1.0),
-            (0.80, 0.89, 1.0),
-            (1.0, 0.93, 0.78),
-            (1.0, 1.0, 1.0),
-        ][chance(star, 7) as usize % 4];
-        paint_shadow(dc, radius * 0.9, |dc| {
-            disc(dc, at, radius * 1.5, tint(color, 0.85))
-        })?;
-        disc(dc, at, radius, tint(color, 1.0))?;
-        // The larger ones sparkle.
-        if colon || size(star) > 0.025 {
-            let (long, thin) = (radius * 3.4, radius * 0.42);
-            let mut points = Vec::with_capacity(8);
-            for turn in 0..8 {
-                let angle = turn as f32 * std::f32::consts::FRAC_PI_4;
-                let reach = if turn % 2 == 0 { long } else { thin };
-                points.push((at.X + angle.sin() * reach, at.Y - angle.cos() * reach));
-            }
-            fill(dc, &page.shapes.polygon(&points)?, tint(color, 0.95))?;
-        }
-    }
-    Ok(())
-}
-
-/* ------------------------------------------------------------------ Tide */
-
-const VESSEL: f32 = 0.215;
-/// How thick the glass around the water is.
-const WALL: f32 = 0.020;
-
-/// A numeral as a vessel.
-pub(super) fn vessel(page: &Page, sign: char) -> Result<ID2D1Geometry> {
-    let pen = page.px(VESSEL);
-    if sign.is_ascii_digit() {
-        let line = line(&page.factory()?, sign, page.cell.frame(pen))?;
-        return page.shapes.thick(&line, pen, &page.pen);
-    }
-    let x = page.cell.room + page.cell.width / 2.0;
-    let drop = |part: f32| -> Result<ID2D1Geometry> {
-        let y = page.cell.at(0.0, part).Y;
-        let line = page.shapes.lines(&[&[(x, y), (x, y + 0.01)]])?;
-        page.shapes.thick(&line, page.px(0.20), &page.pen)
-    };
-    page.shapes.join(&drop(DOTS[0])?, &drop(DOTS[1])?)
-}
-
-/// How far down the surface of the water is: full at the end of the hour.
-fn surface(minute: u16) -> f32 {
-    0.95 - f32::from(minute % 60) / 59.0 * 0.90
-}
-
-fn water(page: &Page, piece: Piece, glass: bool) -> Result<()> {
-    let dc = page.dc;
-    let shape = vessel(page, piece.sign)?;
-    let factory = page.factory()?;
-    let Cell {
-        width,
-        height,
-        room,
-    } = page.cell;
-    let (up, down) = (Vector2::new(0.0, room), Vector2::new(0.0, room + height));
-    let empty = if glass { 1.0 } else { 1.5 };
-    let body = blend(
-        dc,
-        up,
-        down,
-        &[(0.0, white(0.34 * empty)), (1.0, white(0.22 * empty))],
-    )?;
-    // SAFETY: The shapes and the brushes live through the calls.
-    unsafe { dc.FillGeometry(&shape, &body, None) };
-
-    // The water, with a wave on it and a lighter line along the wave.
-    let inside = page
-        .shapes
-        .cut(&shape, &page.shapes.outline(&shape, page.px(WALL * 2.0))?)?;
-    let level = room + surface(piece.minute) * height;
-    let wave = |down: f32| -> Result<ID2D1Geometry> {
-        const STEPS: usize = 40;
-        let (left, right) = (room - 4.0, room + width + 4.0);
-        let mut points: Vec<(f32, f32)> = (0..=STEPS)
-            .map(|step| {
-                let x = left + (right - left) * step as f32 / STEPS as f32;
-                let turn = x / height * 11.0 + piece.place as f32 * 1.7;
-                (x, level + down + turn.sin() * height * 0.013)
-            })
-            .collect();
-        let floor = room + height + 4.0;
-        points.extend([(right, floor), (left, floor)]);
-        page.shapes.polygon(&points)
-    };
-    let deep = page.shapes.common(&inside, &wave(0.0)?)?;
-    let sea = blend(
-        dc,
-        Vector2::new(0.0, level),
-        down,
-        &[
-            (0.0, rgb(0.20, 0.80, 0.98, 0.90)),
-            (0.45, rgb(0.04, 0.52, 0.93, 0.93)),
-            (1.0, rgb(0.03, 0.27, 0.74, 0.96)),
-        ],
-    )?;
-    unsafe { dc.FillGeometry(&deep, &sea, None) };
-    let foam = page.shapes.cut(&deep, &wave(page.px(0.016))?)?;
-    fill(dc, &foam, rgb(0.86, 0.98, 1.0, 0.95))?;
-    // A few bubbles, on their way up.
-    for bubble in 0..7u32 {
-        let mixed = (piece.sign as u32 * 31 + bubble).wrapping_mul(2_654_435_761) >> 8;
-        let part = |shift: u32| ((mixed >> shift) & 0xff) as f32 / 255.0;
-        let radius = page.px(0.007 + part(16) * 0.011);
-        let at = Vector2::new(
-            room + part(0) * width,
-            level + page.px(0.05) + part(8) * (room + height - level),
-        );
-        // SAFETY: Read-only, on a shape of our own.
-        let wet = unsafe {
-            let deep = page.shapes.cut(
-                &deep,
-                &page.shapes.outline(&deep, radius * 2.0 + page.px(0.02))?,
-            )?;
-            deep.FillContainsPoint(at, None, 0.25)?.as_bool()
-        };
-        if wet {
-            disc(dc, at, radius, white(0.30))?;
-            disc(
-                dc,
-                Vector2::new(at.X - radius * 0.3, at.Y - radius * 0.3),
-                radius * 0.35,
-                white(0.75),
-            )?;
-        }
-    }
-
-    // The glass around it.
-    let cell = &page.cell;
-    let part = edge(&factory, &shape, page.px(0.016))?;
-    paint_slope(dc, &shape, cell, &part, white(0.55), page.px(0.016))?;
-    let (along, across) = (page.px(0.018), page.px(0.030));
-    let part = facing(&factory, &shape, (-along, -across))?;
-    let dark = rgb(0.0, 0.08, 0.25, 0.22);
-    paint_slope(dc, &shape, cell, &part, dark, page.px(0.012))?;
-    let part = facing(&factory, &shape, (along, across))?;
-    paint_slope(dc, &shape, cell, &part, white(0.55), page.px(0.012))?;
-    fill(dc, &edge(&factory, &shape, page.px(0.0075))?, white(0.88))
 }
 
 /* --------------------------------------------------------------- Horizon */
@@ -1103,8 +788,6 @@ pub(super) struct DateInk {
     pub weight: DWRITE_FONT_WEIGHT,
     pub color: D2D1_COLOR_F,
     pub shadow: f32,
-    /// The light around the letters.
-    pub glow: Option<D2D1_COLOR_F>,
 }
 
 pub(super) fn date_ink(style: LockClockStyle) -> DateInk {
@@ -1112,21 +795,8 @@ pub(super) fn date_ink(style: LockClockStyle) -> DateInk {
         weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
         color: white(0.97),
         shadow: 0.34,
-        glow: None,
     };
     match style {
-        LockClockStyle::Neon => DateInk {
-            color: tint(shade(VIOLET, 0.86), 1.0),
-            shadow: 0.60,
-            glow: Some(tint(VIOLET, 1.0)),
-            ..plain
-        },
-        LockClockStyle::Stars => DateInk {
-            weight: DWRITE_FONT_WEIGHT_NORMAL,
-            shadow: 0.50,
-            glow: Some(rgb(0.45, 0.60, 1.0, 0.45)),
-            ..plain
-        },
         LockClockStyle::Horizon => DateInk {
             weight: DWRITE_FONT_WEIGHT_SEMI_LIGHT,
             shadow: 0.45,
@@ -1137,7 +807,7 @@ pub(super) fn date_ink(style: LockClockStyle) -> DateInk {
             shadow: 0.45,
             ..plain
         },
-        LockClockStyle::Flip | LockClockStyle::Tide | LockClockStyle::Glass => plain,
+        LockClockStyle::Flip | LockClockStyle::Glass | LockClockStyle::Frosted => plain,
     }
 }
 
@@ -1167,41 +837,11 @@ mod tests {
     }
 
     #[test]
-    fn the_water_should_rise_through_the_hour_and_start_again() {
-        assert!(surface(0) > 0.9 && surface(59) < 0.1);
-        assert!((1..60).all(|minute| surface(minute) < surface(minute - 1)));
-        assert_eq!(surface(60), surface(0));
-    }
-
-    #[test]
     fn the_sun_should_be_up_from_six_to_six_and_the_moon_the_rest_of_the_day() {
         assert_eq!(on_its_way(6 * 60), (true, 0.0));
         assert_eq!(on_its_way(12 * 60), (true, 0.5));
         assert_eq!(on_its_way(18 * 60), (false, 0.0));
         assert_eq!(on_its_way(0), (false, 0.5));
         assert!(!on_its_way(5 * 60 + 59).0 && on_its_way(17 * 60 + 59).0);
-    }
-
-    #[test]
-    fn only_the_tide_should_draw_a_sign_again_for_another_minute() {
-        let piece = |sign, place, minute| Piece {
-            sign,
-            place,
-            minute,
-        };
-        let (now, next) = (piece('4', 1, 581), piece('4', 1, 582));
-        for style in [
-            LockClockStyle::Glass,
-            LockClockStyle::Neon,
-            LockClockStyle::Flip,
-            LockClockStyle::Stars,
-            LockClockStyle::Horizon,
-            LockClockStyle::Bricks,
-        ] {
-            assert!(now.looks_like(next, style));
-            assert!(!now.looks_like(piece('5', 1, 581), style));
-        }
-        assert!(!now.looks_like(next, LockClockStyle::Tide));
-        assert!(now.looks_like(now, LockClockStyle::Tide));
     }
 }

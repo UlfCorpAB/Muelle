@@ -355,6 +355,8 @@ static SHELL_HOOK: OnceLock<u32> = OnceLock::new();
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
 /// Broadcast by the settings app after it saves the configuration.
 static CONFIG_CHANGED: OnceLock<u32> = OnceLock::new();
+/// Posted by the settings app while a slider of the lock-screen clock moves.
+static CLOCK_LOOKS: OnceLock<u32> = OnceLock::new();
 /// Dock visual window, used to close it from the Ctrl+C handler running on
 /// another thread.
 static MAIN_WINDOW: AtomicIsize = AtomicIsize::new(0);

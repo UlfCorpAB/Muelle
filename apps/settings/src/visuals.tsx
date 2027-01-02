@@ -1,12 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { AppearanceMode, ClockSize, DockDensity, DockPosition, GenieSpeed, Glass, IslandStyle, LockClockFont, LockClockPlacement, LockClockStyle, MascotCharacter, StartMenuPlace } from "./config";
+import { isGlassClock } from "./config";
 import { MASCOT_PALETTE, MASCOT_SPRITES } from "./mascots";
 import bricksClock from "./assets/clock/bricks.png";
 import flipClock from "./assets/clock/flip.png";
 import horizonClock from "./assets/clock/horizon.png";
-import neonClock from "./assets/clock/neon.png";
-import starsClock from "./assets/clock/stars.png";
-import tideClock from "./assets/clock/tide.png";
 import clockLayouts from "./assets/clock/styles.json";
 import glassNumerals from "./assets/clock/numerals.json";
 import claudeLogo from "./assets/usage/claude.svg";
@@ -107,8 +105,8 @@ export function ThemePreview({ glass, mode, transparency, corner, wallpaper }: {
 
 /** Drawn by the dock itself: `scripts/Export-ClockStyles.ps1`. */
 const LOCK_CLOCKS = {
-  neon: neonClock, flip: flipClock, stars: starsClock, tide: tideClock, horizon: horizonClock, bricks: bricksClock,
-} satisfies Record<Exclude<LockClockStyle, "glass">, string>;
+  flip: flipClock, horizon: horizonClock, bricks: bricksClock,
+} satisfies Record<Exclude<LockClockStyle, "glass" | "frosted">, string>;
 
 /** Shares of the display's height, as in `lock_clock/placement.rs`. */
 export const LOCK_CLOCK_SHARE = { small: 12, medium: 18, large: 26 } satisfies Record<ClockSize, number>;
@@ -116,11 +114,12 @@ export const LOCK_CLOCK_SHARE = { small: 12, medium: 18, large: 26 } satisfies R
 /** What can be chosen for the glass numerals. */
 export interface GlassNumerals { font: LockClockFont; weight: number; translucency: number }
 
-/** From solid white over the frosted glass of macOS, at 60, to nearly clear:
- * as `milk` and `frost` in the dock's `gfx/lock_clock.rs` look on a wallpaper. */
-function glassWhite(translucency: number) {
-  const clear = Math.min(Math.max(translucency, 0), 100);
-  return clear < 60 ? .97 - (clear / 60) * .42 : .55 - ((clear - 60) / 40) * .45;
+/** From solid white to clear: as `milk` and `frost` in the dock's
+ * `gfx/lock_clock.rs` look on a wallpaper. */
+function glassWhite(style: "glass" | "frosted", translucency: number) {
+  const clear = Math.min(Math.max(translucency, 0), 100) / 100;
+  if (style === "frosted") return .24 + .73 * (1 - clear) ** 1.35;
+  return clear < .6 ? .97 - (clear / .6) * .67 : .3 - ((clear - .6) / .4) * .22;
 }
 
 /** The lock-screen clock at 9:41, in thousandths of its numerals' height. The
@@ -133,11 +132,11 @@ export function LockClockFace({ style, glass, placement, height, date }: {
   const over = date ? clockLayouts[style].over : 0;
   let width: number;
   let time: ReactNode;
-  if (style === "glass") {
+  if (isGlassClock(style)) {
     // The outlines come in steps of ten.
     const numerals = glassNumerals[glass.font][Math.round(Math.min(Math.max(glass.weight, 0), 100) / 10)];
     width = numerals.width;
-    time = <path className="lock-glass" d={numerals.path} fillOpacity={glassWhite(glass.translucency)} />;
+    time = <path className="lock-glass" d={numerals.path} fillOpacity={glassWhite(style, glass.translucency)} />;
   } else {
     const { width: drawn, picture: [x, y, wide, tall] } = clockLayouts[style];
     width = drawn;

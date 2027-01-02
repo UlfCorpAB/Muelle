@@ -1,4 +1,4 @@
-import type { ClockSize, Config, LockClockFont, LockClockPlacement, LockClockStyle } from "../config";
+import { type ClockSize, type Config, isGlassClock, type LockClockFont, type LockClockPlacement, type LockClockStyle } from "../config";
 import { Need, Row, Segmented, Slider, SubRow, Toggle, VisualChoices } from "../controls";
 import { texts as t } from "../i18n";
 import { type GlassNumerals, LockClockPreview, LockClockStylePreview } from "../visuals";
@@ -40,10 +40,8 @@ export function clockStyle({ config, update, wallpaper }: Page): Cards {
           value={style}
           options={([
             ["glass", t.lockClockGlass, t.lockClockGlassHint],
-            ["neon", t.lockClockNeon, t.lockClockNeonHint],
+            ["frosted", t.lockClockFrosted, t.lockClockFrostedHint],
             ["flip", t.lockClockFlip, t.lockClockFlipHint],
-            ["stars", t.lockClockStars, t.lockClockStarsHint],
-            ["tide", t.lockClockTide, t.lockClockTideHint],
             ["horizon", t.lockClockHorizon, t.lockClockHorizonHint],
             ["bricks", t.lockClockBricks, t.lockClockBricksHint],
           ] as const).map(([value, label, hint]) => ({
@@ -65,7 +63,7 @@ export function clockStyle({ config, update, wallpaper }: Page): Cards {
 export function clockNumerals(page: Page): Cards {
   const { config, update, wallpaper } = page;
   const { on, style, glass } = lockClockOf(config);
-  const open = on && style === "glass";
+  const open = on && isGlassClock(style);
   return [
     on && !open ? [
       <Need key="need" what={t.numeralsGlass} why={t.numeralsGlassHint} action={t.useGlass}

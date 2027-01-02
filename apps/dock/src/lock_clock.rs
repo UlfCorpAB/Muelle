@@ -38,8 +38,7 @@ use placement::{Align, Spot};
 
 /// How long each half of a card takes to turn over.
 const FLIP: Duration = Duration::from_millis(230);
-/// A tube of light coming on, and a brick falling into place.
-const FLICKER: Duration = Duration::from_millis(560);
+/// A brick falling into place.
 const DROP: Duration = Duration::from_millis(520);
 
 /// What the clock says.
@@ -157,7 +156,18 @@ impl LockClock {
         &self.reading
     }
 
-    /// Where its numerals and its date are on screen.
+    pub fn spot(&self) -> Spot {
+        self.spot
+    }
+
+    /// Draws all of it `by` pixels higher. The window stays where it is, and has
+    /// the room for it.
+    pub fn lift(&self, by: f32) -> Result<()> {
+        self.root.SetOffset(Vector3::new(0.0, -by, 0.0))?;
+        Ok(())
+    }
+
+    /// Where its numerals and its date are on screen, when it is not lifted.
     pub fn card(&self) -> RECT {
         let height = self.spot.height as f32;
         let Design { style, .. } = self.spot.design;
@@ -203,8 +213,13 @@ impl LockClock {
         // A style that was just chosen shows how it comes in.
         let animate = animate && spot.design.style != self.spot.design.style;
         let redraw = glass != self.glass
-            || (spot.height, spot.align, spot.design)
-                != (self.spot.height, self.spot.align, self.spot.design);
+            || (spot.height, spot.top, spot.align, spot.design)
+                != (
+                    self.spot.height,
+                    self.spot.top,
+                    self.spot.align,
+                    self.spot.design,
+                );
         if spot.window != self.spot.window {
             move_window(self.window, spot.window);
         }
@@ -251,7 +266,6 @@ impl LockClock {
     fn tell_time(&mut self, gfx: &Gfx, reading: &Reading, animate: bool) -> Result<()> {
         let height = self.spot.height as f32;
         let room = self.room();
-        let Design { style, .. } = self.spot.design;
         let (places, width) = line_up(self.spot.design, &reading.time);
         let (left, _) = self.extent(width);
         // From the right: at ten o'clock the minutes are still the minutes.
@@ -259,14 +273,10 @@ impl LockClock {
         let mut signs = Vec::with_capacity(places.len());
         for (place, (sign, start)) in places.into_iter().rev().enumerate() {
             let x = (left + start * height).round() - room;
-            let piece = Piece {
-                sign,
-                place,
-                minute: reading.minute,
-            };
+            let piece = Piece { sign, place };
             let old = before.pop();
             signs.push(match old {
-                Some(mut same) if same.piece.looks_like(piece, style) => {
+                Some(mut same) if same.piece == piece => {
                     if same.x != x {
                         for part in [&same.shadow, &same.body] {
                             slide(gfx, part, Vector3::new(x, self.top(), 0.0), animate)?;
@@ -274,14 +284,6 @@ impl LockClock {
                         same.x = x;
                     }
                     same
-                }
-                Some(old) if old.piece.sign == sign => {
-                    // A little more water: nothing to make a show of.
-                    let new = self.draw_sign(gfx, piece, x)?;
-                    for part in [old.shadow, old.body] {
-                        take_out(&part)?;
-                    }
-                    new
                 }
                 old => {
                     let new = self.draw_sign(gfx, piece, x)?;
@@ -321,7 +323,6 @@ impl LockClock {
                     let glass = c.CreateSpriteVisual()?;
                     glass.SetSize(size)?;
                     glass.SetBrush(&brush)?;
-                    glass.SetOpacity(design.frost())?;
                     body.Children()?.InsertAtTop(&glass)?;
                 }
                 None => art = gfx.lock_sign(design, piece, height, false)?,
@@ -357,11 +358,7 @@ impl LockClock {
         }
         for part in [&new.shadow, &new.body] {
             part.SetOpacity(0.0)?;
-            if self.spot.design.style == LockClockStyle::Neon {
-                flicker(gfx, part)?;
-            } else {
-                fade(gfx, part, 1.0)?;
-            }
+            fade(gfx, part, 1.0)?;
         }
         if self.spot.design.style == LockClockStyle::Bricks {
             for part in [&new.shadow, &new.body] {
@@ -525,26 +522,6 @@ fn take_out(part: &ContainerVisual) -> Result<()> {
     Ok(())
 }
 
-/// As a tube of light comes on: not at the first try.
-fn flicker(gfx: &Gfx, visual: &ContainerVisual) -> Result<()> {
-    let flicker = gfx.compositor.CreateScalarKeyFrameAnimation()?;
-    for (at, light) in [
-        (0.0, 0.0),
-        (0.10, 0.85),
-        (0.18, 0.10),
-        (0.34, 0.15),
-        (0.40, 0.95),
-        (0.50, 0.35),
-        (0.62, 1.0),
-        (1.0, 1.0),
-    ] {
-        flicker.InsertKeyFrame(at, light)?;
-    }
-    flicker.SetDuration(FLICKER.into())?;
-    visual.StartAnimation(h!("Opacity"), &flicker)?;
-    Ok(())
-}
-
 /// Down to `to` from a little over it, with a small bounce.
 fn fall(gfx: &Gfx, visual: &ContainerVisual, to: Vector3, height: f32) -> Result<()> {
     let c = &gfx.compositor;
@@ -581,7 +558,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::gfx::lock_clock::private_gfx;
     pub(crate) use crate::gfx::trial::{picture_of, pump};
-    use muelle_config::{ClockSize, Config, LockClockPlacement};
+    use muelle_config::{ClockSize, Config, LockClockFont, LockClockPlacement};
     use std::time::Instant;
     use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow};
 
@@ -628,10 +605,8 @@ pub(crate) mod tests {
         }
         for (name, style) in [
             ("glass", LockClockStyle::Glass),
-            ("neon", LockClockStyle::Neon),
+            ("frosted", LockClockStyle::Frosted),
             ("flip", LockClockStyle::Flip),
-            ("stars", LockClockStyle::Stars),
-            ("tide", LockClockStyle::Tide),
             ("horizon", LockClockStyle::Horizon),
             ("bricks", LockClockStyle::Bricks),
         ] {
@@ -666,6 +641,141 @@ pub(crate) mod tests {
             assert!(clock.leaving.is_empty() && clock.turning.is_empty());
             assert_ne!(before, after, "{name}: the new time should show");
             assert!(before.iter().any(|&byte| byte != 0), "{name}: blank");
+        }
+        Ok(())
+    }
+
+    /// A clock in a corner, in its place and lifted for a dock: the same picture
+    /// higher up, with nothing of it cut off.
+    #[test]
+    #[ignore = "shows a window past the edge of the displays"]
+    fn native_lock_clock_should_be_whole_when_it_is_lifted() -> Result<()> {
+        let (_queue, gfx) = private_gfx()?;
+        let screen = RECT {
+            left: 20_000,
+            top: 0,
+            right: 22_560,
+            bottom: 1440,
+        };
+        let monitor = muelle_shell::system::Monitor {
+            screen,
+            work_left: screen.left,
+            work_top: 28,
+            work_right: screen.right,
+            work_bottom: screen.bottom,
+            scale: 1.0,
+        };
+        let spot = placement::spot(
+            Design::of(&Config::default()),
+            LockClockPlacement::BottomRight,
+            ClockSize::Small,
+            &monitor,
+        );
+        let rise = spot.rise_over(RECT {
+            left: screen.left,
+            top: 1440 - 200,
+            right: screen.right,
+            bottom: 1428,
+        });
+        let (width, height) = (
+            spot.window.right - spot.window.left,
+            spot.window.bottom - spot.window.top,
+        );
+        // Without glass: what shows through it is not the same higher up.
+        let mut clock = LockClock::new(&gfx, spot, false)?;
+        // SAFETY: Our own window.
+        unsafe {
+            let _ = ShowWindow(clock.window, SW_SHOWNOACTIVATE);
+        }
+        let reading = Reading {
+            time: "05:43".into(),
+            date: "Sat 2 Jan".into(),
+            minute: 343,
+        };
+        clock.tell(&gfx, reading, false)?;
+        pump(Duration::from_millis(300));
+        let before = picture_of(clock.window, width, height)?;
+        clock.lift(rise as f32)?;
+        pump(Duration::from_millis(300));
+        let after = picture_of(clock.window, width, height)?;
+        let line = (width * 4) as usize;
+        let up = rise as usize * line;
+        // By its colours: the picture of a window is solid throughout.
+        let drawn = |pixels: &[u8]| pixels.chunks(4).any(|pixel| pixel[..3] != [0; 3]);
+        assert!(rise > 100, "{rise}");
+        assert!(drawn(&before), "blank");
+        assert!(!drawn(&before[..up]), "no room over it");
+        assert!(before[up..] == after[..after.len() - up], "not the same");
+        Ok(())
+    }
+
+    /// A slider in Settings moves: the window stays where it is, and each step is
+    /// drawn well within a frame or two. Prints how long they take.
+    #[test]
+    #[ignore = "shows a window past the edge of the displays"]
+    fn native_lock_clock_should_keep_up_with_a_slider() -> Result<()> {
+        let (_queue, gfx) = private_gfx()?;
+        let screen = RECT {
+            left: 20_000,
+            top: 0,
+            right: 22_560,
+            bottom: 1440,
+        };
+        let monitor = muelle_shell::system::Monitor {
+            screen,
+            work_left: screen.left,
+            work_top: 28,
+            work_right: screen.right,
+            work_bottom: screen.bottom,
+            scale: 1.0,
+        };
+        for font in [
+            LockClockFont::Standard,
+            LockClockFont::Rounded,
+            LockClockFont::Stencil,
+            LockClockFont::Serif,
+            LockClockFont::Slab,
+            LockClockFont::Rails,
+        ] {
+            let at = |weight, translucency| {
+                let config = Config {
+                    lock_clock_font: font,
+                    lock_clock_weight: weight,
+                    lock_clock_translucency: translucency,
+                    ..Config::default()
+                };
+                let place = LockClockPlacement::BottomRight;
+                placement::spot(Design::of(&config), place, ClockSize::Small, &monitor)
+            };
+            let mut clock = LockClock::new(&gfx, at(0, 55), true)?;
+            // SAFETY: Our own window.
+            unsafe {
+                let _ = ShowWindow(clock.window, SW_SHOWNOACTIVATE);
+            }
+            let reading = Reading {
+                time: "06:58".into(),
+                date: "Sat 2 Jan".into(),
+                minute: 418,
+            };
+            clock.tell(&gfx, reading, false)?;
+            let mut took = |steps: &mut dyn Iterator<Item = Spot>| -> Result<(f32, f32)> {
+                let (mut all, mut longest, mut count) = (0.0, 0.0_f32, 0.0);
+                for spot in steps {
+                    assert_eq!(spot.window, clock.spot().window, "{font:?}");
+                    let start = std::time::Instant::now();
+                    clock.arrange(&gfx, spot, true, true)?;
+                    let took = start.elapsed().as_secs_f32() * 1000.0;
+                    (all, longest, count) = (all + took, longest.max(took), count + 1.0);
+                    pump(Duration::from_millis(4));
+                }
+                Ok((all / count, longest))
+            };
+            let thick = took(&mut (1..=50).map(|step| at(step * 2, 55)))?;
+            let clear = took(&mut (1..=50).map(|step| at(100, step * 2)))?;
+            eprintln!(
+                "{font:?}: thickness {:.1} ms (at most {:.1}), translucency {:.1} ms (at most {:.1})",
+                thick.0, thick.1, clear.0, clear.1
+            );
         }
         Ok(())
     }

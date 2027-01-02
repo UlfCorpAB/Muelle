@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
-use muelle_shell::{launcher, power, start_menu, taskbar, tracker};
+use muelle_shell::{dock_link::ClockLooks, launcher, power, start_menu, taskbar, tracker};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
     System::Ole::DROPEFFECT,
@@ -15,12 +15,13 @@ use windows::Win32::{
             EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED,
             EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
             EVENT_SYSTEM_MOVESIZEEND, GWL_EXSTYLE, GWL_STYLE, GetWindowLongW, HMENU, IsIconic,
-            KillTimer, MA_ACTIVATE, MA_NOACTIVATE, OBJID_WINDOW, PostMessageW, PostQuitMessage,
-            SPI_SETDESKWALLPAPER, SetTimer, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE,
-            WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_INITMENUPOPUP, WM_LBUTTONDOWN,
-            WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-            WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER,
-            WM_WTSSESSION_CHANGE, WS_CHILD, WS_EX_TOPMOST, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+            KillTimer, MA_ACTIVATE, MA_NOACTIVATE, MSG, OBJID_WINDOW, PM_REMOVE, PeekMessageW,
+            PostMessageW, PostQuitMessage, SPI_SETDESKWALLPAPER, SetTimer, WM_CAPTURECHANGED,
+            WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED,
+            WM_INITMENUPOPUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+            WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
+            WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE, WS_CHILD, WS_EX_TOPMOST,
+            WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
         },
     },
 };
@@ -29,7 +30,7 @@ use crate::{edge_watch, folder_menu, multi_window_view::MultiWindowAction, press
 
 use super::{
     APP_BADGES_CHANGED, APPBAR_CALLBACK, ARM_TIMER, ARMED_WINDOW, ASSETS_DELAY_MS, ASSETS_READY,
-    ASSETS_TIMER, App, BIN_CHANGED, BIN_DELAY_MS, BIN_STATE, BIN_TIMER, BREAK_TIMER,
+    ASSETS_TIMER, App, BIN_CHANGED, BIN_DELAY_MS, BIN_STATE, BIN_TIMER, BREAK_TIMER, CLOCK_LOOKS,
     CONFIG_CHANGED, DOCK_MOVED, DRAG_CANCELLED, DRAG_TIMER, DROP_RUN, EDGE_TIMER, FULLSCREEN_TIMER,
     HEALTH_CHECK, HIDE_TIMER, HSHELL_FLASH, HSHELL_LANGUAGE, HSHELL_REDRAW,
     HSHELL_RUDEAPPACTIVATED, HSHELL_WINDOWACTIVATED, HSHELL_WINDOWDESTROYED, LAST_FRONT,
@@ -43,6 +44,18 @@ use super::{
     lifecycle::{is_tracked, main_window},
     with_app, with_app_then,
 };
+
+/// One message and all of the same kind that wait behind it, as one: a slider
+/// sends them faster than a slow computer draws.
+fn take_waiting<T>(hwnd: HWND, msg: u32, first: T, and: impl Fn(T, WPARAM) -> T) -> T {
+    let mut all = first;
+    let mut next = MSG::default();
+    // SAFETY: The structure is live, and the messages are this thread's own.
+    while unsafe { PeekMessageW(&mut next, Some(hwnd), msg, msg, PM_REMOVE) }.as_bool() {
+        all = and(all, next.wParam);
+    }
+    all
+}
 
 const BACKDROP_REFRESH: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 11;
 static BACKDROP_PENDING: AtomicBool = AtomicBool::new(false);
@@ -1106,13 +1119,27 @@ pub(super) unsafe extern "system" fn wndproc(
                 Ok(())
             });
         }
-        _ if CONFIG_CHANGED.get() == Some(&msg) => with_app("ajustes", |app| {
-            app.reload_config()?;
-            if w.0 == muelle_shell::dock_link::PREVIEW_MASCOT {
-                app.preview_mascot();
-            }
-            Ok(())
-        }),
+        _ if CONFIG_CHANGED.get() == Some(&msg) => {
+            // Reading the file once is enough for all of those that wait.
+            let asked = |w: WPARAM| w.0 == muelle_shell::dock_link::PREVIEW_MASCOT;
+            let preview = take_waiting(hwnd, msg, asked(w), |before, w| before || asked(w));
+            with_app("ajustes", |app| {
+                app.reload_config()?;
+                if preview {
+                    app.preview_mascot();
+                }
+                Ok(())
+            });
+        }
+        _ if CLOCK_LOOKS.get() == Some(&msg) => {
+            let looks = take_waiting(hwnd, msg, ClockLooks::unpack(w.0), |before, w| {
+                before.then(ClockLooks::unpack(w.0))
+            });
+            with_app("reloj de bloqueo", |app| {
+                app.show_clock_looks(looks);
+                Ok(())
+            });
+        }
         APP_BADGES_CHANGED => with_app("insignias de Windows", App::app_badges_changed),
         crate::overlays::OVERLAYS_CHANGED => {
             with_app("insignias de apps", |app| {
@@ -1182,6 +1209,58 @@ mod backdrop_tests {
                 let _ = DestroyWindow(self.0);
             }
         }
+    }
+
+    #[test]
+    #[ignore = "own hidden window, no desktop changes"]
+    fn native_looks_that_wait_should_be_shown_as_one() -> Result<()> {
+        // SAFETY: A hidden window owned solely by this test thread, which gets
+        // messages without associated data.
+        unsafe {
+            let window = Window(CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!("Muelle clock looks"),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )?);
+            let (looks, other) = (BACKDROP_REFRESH + 1, BACKDROP_REFRESH + 2);
+            let send = |msg, weight, translucency| {
+                let sent = ClockLooks {
+                    weight,
+                    translucency,
+                };
+                PostMessageW(Some(window.0), msg, WPARAM(sent.pack()), LPARAM(0))
+            };
+            send(looks, Some(11), None)?;
+            send(looks, None, Some(40))?;
+            send(other, Some(99), Some(99))?;
+            send(looks, Some(12), None)?;
+            let first = ClockLooks {
+                weight: Some(10),
+                translucency: None,
+            };
+            let all = take_waiting(window.0, looks, first, |before, w| {
+                before.then(ClockLooks::unpack(w.0))
+            });
+            let newest = ClockLooks {
+                weight: Some(12),
+                translucency: Some(40),
+            };
+            assert_eq!(all, newest);
+            // None of its own kind is left, and the others still are.
+            let mut next = MSG::default();
+            assert!(!PeekMessageW(&mut next, Some(window.0), looks, looks, PM_REMOVE).as_bool());
+            assert!(PeekMessageW(&mut next, Some(window.0), other, other, PM_REMOVE).as_bool());
+        }
+        Ok(())
     }
 
     #[test]

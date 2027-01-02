@@ -22,8 +22,8 @@ try {
     if ($LASTEXITCODE) { throw "The styles could not be drawn." }
     $styles = Get-Content -Raw -Encoding UTF8 (Join-Path $work "styles.json") | ConvertFrom-Json
     foreach ($style in $styles.PSObject.Properties) {
-        # Settings draws the glass one itself.
-        if ($style.Name -eq "glass") { continue }
+        # Settings draws the glass ones itself.
+        if ($style.Name -in "glass", "frosted") { continue }
         $width, $height = $style.Value.pixels
         $pixels = [IO.File]::ReadAllBytes((Join-Path $work "$($style.Name).bgra"))
         $picture = [Windows.Media.Imaging.BitmapSource]::Create($width, $height, 96, 96,

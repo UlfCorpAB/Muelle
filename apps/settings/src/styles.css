@@ -623,8 +623,7 @@ input:focus-visible {
 .preview-lock-style .lock-clock[data-style="horizon"] { inset: 9% 6%; width: 88%; height: 80%; }
 .lock-glass { fill: #fff; stroke: #fffc; stroke-width: 14; stroke-linejoin: round; }
 .lock-clock text { fill: #fff; font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-weight: 600; }
-.lock-clock[data-style="neon"] text { fill: #f2e9ff; stroke: #8f3dff; stroke-width: 34; paint-order: stroke; }
-.lock-clock[data-style="stars"] text { font-weight: 400; }
+.lock-clock[data-style="glass"] .lock-glass { stroke: #fffc; stroke-width: 13; }
 .lock-clock[data-style="horizon"] text { font-weight: 350; }
 .lock-clock[data-style="bricks"] text { font-weight: 700; }
 .lock-clock[data-placement="top"] { left: 50%; top: 9%; transform: translateX(-50%); }

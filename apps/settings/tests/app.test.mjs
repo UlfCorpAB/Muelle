@@ -37,7 +37,7 @@ const base = {
 /** Every page: a topic, or one of its tabs. */
 const parts = ["dock", "behavior", "items", "start", "mascot", "weather", "notch", "contents", "music", "clocks", "numerals",
   "placement", "glass", "wallpaper", "windows", "muelle"];
-const clockStyles = ["glass", "neon", "flip", "stars", "tide", "horizon", "bricks"];
+const clockStyles = ["glass", "frosted", "flip", "horizon", "bricks"];
 const clockFonts = ["standard", "rounded", "stencil", "serif", "slab", "rails"];
 const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 function* elements(node) {
@@ -53,7 +53,7 @@ function fixture(section = "notch", config = {}, save = async () => {}, galleryN
   const gallery = section === "gallery";
   const weather = section === "weather-card";
   const weatherCalls = [];
-  const wallpaperCalls = [], wallpaperPreviews = [], clockPicks = [], mascotPreviews = [], spotifyCalls = [];
+  const wallpaperCalls = [], wallpaperPreviews = [], clockPicks = [], mascotPreviews = [], spotifyCalls = [], clockLooks = [];
   const browser = {
     addEventListener(event, callback) { assert.ok(!listeners.has(event)); listeners.set(event, callback); },
     removeEventListener(event) { listeners.delete(event); },
@@ -105,6 +105,7 @@ function fixture(section = "notch", config = {}, save = async () => {}, galleryN
         case "spotify_disconnect": spotifyCalls.push("disconnect"); return;
         case "pick_clock_target": clockPicks.push({ ...args }); return galleryNative.clockTarget ?? null;
         case "default_config": return { ...base, autoHide: false, smartHide: true };
+        case "show_clock_looks": clockLooks.push([args.weight, args.translucency]); return galleryNative.showClock?.();
         case "set_config": calls.push({ ...args.patch }); mascotPreviews.push(args.previewMascot ?? false); return save(args.patch);
         default: throw new Error(`Unexpected native call: ${command}`);
       }
@@ -138,7 +139,7 @@ function fixture(section = "notch", config = {}, save = async () => {}, galleryN
   }
   function find(predicate) { const node = [...elements(render())].find(predicate); assert.ok(node); return node; }
   return {
-    calls, timers, render, themes: nativeWindow.themes, wallpaperCalls, wallpaperPreviews, clockPicks, mascotPreviews, weatherCalls, spotifyCalls,
+    calls, timers, render, themes: nativeWindow.themes, wallpaperCalls, wallpaperPreviews, clockPicks, mascotPreviews, weatherCalls, spotifyCalls, clockLooks,
     external(patch) { Object.assign(loaded, patch); },
     async focus() { listeners.get("focus")?.(); await settle(); },
     async weatherTarget() { settingsTarget = "weather"; nativeEvents.get("settings-navigation")?.(); await settle(); },
@@ -241,7 +242,7 @@ test("what needs something that is off offers to turn it on", async () => {
     ["music", { menuBar: false }, texts.menuBarShow, { menuBar: true }],
     ["numerals", { lockClock: false }, texts.turnOn, { lockClock: true }],
     ["placement", { lockClock: false }, texts.turnOn, { lockClock: true }],
-    ["numerals", { lockClockStyle: "neon" }, texts.useGlass, { lockClockStyle: "glass" }],
+    ["numerals", { lockClockStyle: "flip" }, texts.useGlass, { lockClockStyle: "glass" }],
   ];
   for (const [part, off, action, saved] of cases) {
     const view = fixture(part, off);
@@ -258,7 +259,7 @@ test("what needs something that is off offers to turn it on", async () => {
     } finally { unmount(); }
   }
   // The placement of any style, and the numerals of glass, need nothing.
-  for (const [part, config] of [["placement", { lockClockStyle: "neon" }], ["numerals", {}], ["contents", {}], ["music", {}]]) {
+  for (const [part, config] of [["placement", { lockClockStyle: "flip" }], ["numerals", {}], ["numerals", { lockClockStyle: "frosted" }], ["contents", {}], ["music", {}]]) {
     assert.ok(![...elements(fixture(part, config).body())].some((node) => "onAction" in node.props), part);
   }
 });
@@ -472,7 +473,7 @@ test("the lock-screen clock starts as glass in the middle, and saves each choice
     const style = choice(texts.lockClockStyle);
     assert.equal(style.props.value, "glass");
     assert.deepEqual(style.props.options.map((option) => option.value), clockStyles);
-    view.change(texts.lockClockStyle, "tide");
+    view.change(texts.lockClockStyle, "horizon");
     view.tab("placement");
     const placement = choice(texts.lockClockPlacement);
     assert.equal(placement.props.value, "center");
@@ -485,7 +486,7 @@ test("the lock-screen clock starts as glass in the middle, and saves each choice
     for (const { delay } of [...view.timers.values()]) view.fire(delay);
     await settle();
     assert.deepEqual(Object.assign({}, ...view.calls),
-      { lockClockStyle: "tide", lockClockPlacement: "bottomLeft", lockClockSize: "large", lockClock: false });
+      { lockClockStyle: "horizon", lockClockPlacement: "bottomLeft", lockClockSize: "large", lockClock: false });
   } finally { cleanup(); }
 });
 
@@ -497,7 +498,7 @@ test("the gallery draws every style of the lock-screen clock, and the chosen one
     for (const style of clockStyles) {
       assert.equal(drawn(gallery, style), 1, `${chosen}: ${style}`);
       assert.equal(drawn(places, style), style === chosen ? 4 : 0, `${chosen}: ${style}`);
-      if (style === "glass") continue;
+      if (style === "glass" || style === "frosted") continue;
       const [picture] = gallery.match(new RegExp(`[^"]*/clock/${style}\\.png`));
       assert.ok(readFileSync(new URL(picture)).length > 1000);
     }
@@ -511,12 +512,13 @@ test("the gallery draws every style of the lock-screen clock, and the chosen one
   assert.doesNotMatch(html, /undefined|Invalid Date/);
 });
 
-test("only the glass clock has a typeface, a thickness and a translucency, each saved alone", async () => {
+test("only the glass clocks have a typeface, a thickness and a translucency, each saved alone", async () => {
   const { lockClockFont, lockClockWeight, lockClockTranslucency } = texts;
   const control = (from, label) => [...elements(from.body())].find((node) => node.props.label === label && "value" in node.props);
   const open = (from, label) => [...elements(from.body())].find((node) => node.props.label === label && "open" in node.props).props.open;
   for (const label of [lockClockFont, lockClockWeight, lockClockTranslucency]) {
-    assert.equal(open(fixture("numerals", { lockClockStyle: "neon" }), label), false);
+    assert.equal(open(fixture("numerals", { lockClockStyle: "flip" }), label), false);
+    assert.equal(open(fixture("numerals", { lockClockStyle: "frosted" }), label), true);
     assert.equal(open(fixture("numerals", { lockClock: false }), label), false);
     assert.equal(open(fixture("numerals"), label), true);
   }
@@ -534,13 +536,39 @@ test("only the glass clock has a typeface, a thickness and a translucency, each 
   } finally { cleanup(); }
 });
 
+test("the clock follows its sliders at once, and a drag is saved while it goes on", async () => {
+  // Without a dock to show it in, it is saved all the same.
+  for (const showClock of [undefined, () => { throw new Error("no dock"); }]) {
+    const view = fixture("numerals", {}, async () => {}, { showClock });
+    const unmount = await view.mount();
+    try {
+      view.change(texts.lockClockWeight, 60);
+      view.change(texts.lockClockWeight, 61);
+      assert.deepEqual(view.clockLooks, [[60, null], [61, null]], "every step, before any of it is saved");
+      assert.equal([...view.timers.values()].filter((timer) => timer.delay === 60).length, 1);
+      const [waiting] = view.timers.keys();
+      view.change(texts.lockClockWeight, 62);
+      assert.ok(view.timers.has(waiting), "moving on must not put the saving off");
+      view.fire(60); await settle();
+      assert.deepEqual(view.calls, [{ lockClockWeight: 62 }]);
+      view.change(texts.lockClockTranslucency, 80);
+      view.fire(60); await settle();
+      assert.deepEqual(view.calls.at(-1), { lockClockTranslucency: 80 });
+      assert.deepEqual(view.clockLooks.at(-1), [null, 80]);
+      view.change(texts.lockClockFont, "serif");
+      view.fire(60); await settle();
+      assert.equal(view.clockLooks.length, 4, "only for the sliders");
+    } finally { unmount(); }
+  }
+});
+
 test("the glass clock is drawn in its typeface, thickness and translucency", () => {
   const drawn = new Set();
   for (const lockClockFont of clockFonts) for (const lockClockWeight of [0, 47, 100]) {
     const paths = (part) => [...renderToStaticMarkup(fixture(part, { lockClockFont, lockClockWeight }).body())
       .matchAll(/class="lock-glass" d="([^"]+)"/g)].map(([, path]) => path);
     const [chosen, ...others] = paths("clocks");
-    assert.deepEqual(others, [], "glass is one of the styles");
+    assert.deepEqual(others, [chosen], "glass and frosted glass share their numerals");
     assert.deepEqual(paths("placement"), Array(4).fill(chosen));
     const typefaces = paths("numerals");
     assert.equal(typefaces.length, clockFonts.length);
@@ -549,8 +577,11 @@ test("the glass clock is drawn in its typeface, thickness and translucency", () 
   }
   assert.equal(drawn.size, clockFonts.length * 3);
   const white = [0, 60, 100].map((lockClockTranslucency) =>
-    Number(renderToStaticMarkup(fixture("clocks", { lockClockTranslucency }).body()).match(/fill-opacity="([^"]+)"/)[1]));
-  assert.ok(white[0] > .9 && white[0] > white[1] && white[1] > white[2] && white[2] < .2, String(white));
+    [...renderToStaticMarkup(fixture("clocks", { lockClockTranslucency }).body()).matchAll(/fill-opacity="([^"]+)"/g)].map(([, opacity]) => Number(opacity)));
+  for (const [style, clearest] of [[0, .2], [1, .3]]) {
+    const [solid, usual, clear] = white.map((opacities) => opacities[style]);
+    assert.ok(solid > .9 && solid > usual && usual > clear && clear < clearest, `${style}: ${white}`);
+  }
 });
 
 const wallpaperButtons = (view) => [...elements(view.body())].filter((node) => node.type === "button" && "data-wallpaper-id" in node.props);

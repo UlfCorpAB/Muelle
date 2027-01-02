@@ -9,6 +9,7 @@
 //! as they get heavier.
 use super::*;
 use muelle_config::LockClockFont;
+use std::{cell::RefCell, collections::HashMap};
 use windows::Win32::Graphics::Direct2D::{
     Common::{
         D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN, D2D1_FILL_MODE, D2D1_FILL_MODE_ALTERNATE,
@@ -16,7 +17,7 @@ use windows::Win32::Graphics::Direct2D::{
     },
     D2D1_CAP_STYLE, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_SQUARE,
     D2D1_COMBINE_MODE, D2D1_COMBINE_MODE_EXCLUDE, D2D1_COMBINE_MODE_INTERSECT,
-    D2D1_COMBINE_MODE_UNION, ID2D1Factory, ID2D1Geometry, ID2D1StrokeStyle,
+    D2D1_COMBINE_MODE_UNION, ID2D1Factory, ID2D1Geometry,
 };
 
 /// The height of a numeral. Everything else here is a part of it.
@@ -110,14 +111,26 @@ impl Path {
         self
     }
 
+    /// From the top or bottom of a six, `from` high, around its back to the other
+    /// end, `to`.
+    fn back(self, left: f32, from: f32, to: Point) -> Self {
+        self.bend((left, from), (left, WIDEST), BACK, SWEEP)
+            .bend((left, to.1), to, SWEEP, BACK)
+    }
+
     /// A closed bowl.
     fn bowl(at: &Box) -> Self {
+        Self::oval(at, SHOULDER, SIDE)
+    }
+
+    /// The same, as square as this at its top and bottom, and at its sides.
+    fn oval(at: &Box, top: f32, side: f32) -> Self {
         let (x, y) = ((at.left + at.right) / 2.0, (at.top + at.bottom) / 2.0);
         Self::from((x, at.top))
-            .fall((at.right, at.top), (at.right, y))
-            .rise((at.right, at.bottom), (x, at.bottom))
-            .fall((at.left, at.bottom), (at.left, y))
-            .rise((at.left, at.top), (x, at.top))
+            .bend((at.right, at.top), (at.right, y), top, side)
+            .bend((at.right, at.bottom), (x, at.bottom), side, top)
+            .bend((at.left, at.bottom), (at.left, y), top, side)
+            .bend((at.left, at.top), (x, at.top), side, top)
     }
 
     fn ends_where_it_starts(&self) -> bool {
@@ -258,18 +271,15 @@ impl Strokes {
                         .fall((left, bottom), (left, 0.735 - along)),
                 ]
             }
+            // See `pen_six`: its back, as far as its end and `past` it, and its bowl.
             6 | 9 => {
-                let bowl = 0.342 + down;
-                let side = (bowl + bottom) / 2.0;
+                let [(tip, end), _] = self.end_of_arm();
+                let (middle, past) = (self.middle_of_six(), past * 0.04);
+                let tip = (tip - self.stem * 0.4975 + past * 0.13, end + past);
                 vec![
-                    Path::from((right - 0.012, 0.238 + along))
-                        .rise((right - 0.060, top), (middle, top))
-                        .fall((left, top), (left, 0.560))
-                        .line((left, side))
-                        .rise((left, bottom), (middle, bottom))
-                        .fall((right, bottom), (right, side))
-                        .rise((right, bowl), (middle, bowl))
-                        .fall((left, bowl), (left, side)),
+                    self.over_arm(tip, top, middle)
+                        .back(left, top, (middle, bottom)),
+                    Path::oval(&self.bowl_of_six(), HOLE, HOLE),
                 ]
             }
             7 => {
@@ -293,11 +303,31 @@ impl Strokes {
             }
         }
     }
+
+    /// The bowl of a six that is drawn with a pen, along the middle of its
+    /// stroke.
+    fn bowl_of_six(&self) -> Box {
+        let hole = self.hole_of_six();
+        let (across, down) = (self.stem / 2.0, self.flat / 2.0);
+        area(
+            hole.left - across,
+            hole.top - down,
+            hole.right + across,
+            hole.bottom + down,
+        )
+    }
 }
 
 /// How square the bowls are: at their sides, and at their tops.
 const SIDE: f32 = 0.625;
 const SHOULDER: f32 = 0.575;
+/// The six, measured off one that its user chose: how far down its back is
+/// widest, how square the back is at its top and bottom, and beside them, and
+/// how round its bowl is inside.
+const WIDEST: f32 = 0.512;
+const BACK: f32 = 0.566;
+const SWEEP: f32 = 0.680;
+const HOLE: f32 = 0.567;
 
 /// What the measures of the numerals follow from.
 #[derive(Clone, Copy, Debug)]
@@ -324,16 +354,25 @@ impl Strokes {
         let weight = f32::from(weight.min(100)) / 100.0;
         let mix = |from: f32, to: f32| from + (to - from) * weight;
         let stem = mix(thin, thick);
+        let heavy = (stem - 0.092) / (0.256 - 0.092);
         Self {
             stem,
             flat: stem * mix(light, black),
-            heavy: (stem - 0.092) / (0.256 - 0.092),
+            heavy,
         }
     }
 
     /// A measure that is `light` in a light typeface and `heavy` in a heavy one.
     fn at(&self, light: f32, heavy: f32) -> f32 {
         light + (heavy - light) * self.heavy
+    }
+
+    /// A measure that is `chosen` where a stem is as thick as in the nine that its
+    /// user chose, and goes in one curve to `light` and to `heavy`.
+    fn around(&self, light: f32, chosen: f32, heavy: f32) -> f32 {
+        let (x, at) = (self.heavy, 0.460);
+        light * (x - at) * (x - 1.0) / at - chosen * x * (x - 1.0) / (at * (1.0 - at))
+            + heavy * x * (x - at) / (1.0 - at)
     }
 
     /// The space a stencil leaves between two parts.
@@ -556,44 +595,112 @@ impl Strokes {
         ]
     }
 
+    /// Where the top and the bottom of a six are.
+    fn middle_of_six(&self) -> f32 {
+        self.at(0.371, 0.423)
+    }
+
+    /// Where the arm of a six ends: outside, and inside.
+    fn end_of_arm(&self) -> [Point; 2] {
+        let end = self.at(0.236, 0.268);
+        let tip = self.width(6) - self.at(0.018, 0.012);
+        [(tip, end), (tip - self.stem * 0.995, end)]
+    }
+
+    /// From the end of the arm of a six over its top.
+    fn over_arm(&self, tip: Point, top: f32, middle: f32) -> Path {
+        let corner = (tip.0 - self.at(0.024, 0.040), top);
+        Path::from(tip).bend(corner, (middle, top), 0.348, 0.777)
+    }
+
+    /// And back to it on the inside.
+    fn under_arm(&self, path: Path, top: f32, tip: Point) -> Path {
+        path.bend(
+            (tip.0 - self.at(0.030, 0.047), top),
+            tip,
+            self.at(0.703, 0.572),
+            self.at(0.507, 0.792),
+        )
+    }
+
+    fn hole_of_six(&self) -> Box {
+        let Self { stem, flat, .. } = *self;
+        area(
+            stem + 0.012 + 0.018 * self.heavy,
+            self.at(0.349, 0.340) + flat * 0.92,
+            self.width(6) - stem,
+            1.0 - flat + OVER,
+        )
+    }
+
     fn six(&self) -> Vec<Path> {
+        let [tip, inner] = self.end_of_arm();
+        let arm = self.over_arm(tip, -OVER, self.middle_of_six());
+        let whole = self.under_arm(self.around_six(arm), self.flat - OVER, inner);
+        vec![whole, Path::oval(&self.hole_of_six(), HOLE, HOLE)]
+    }
+
+    /// The same with an arm that stays equally thick up to its round end. Its
+    /// user chose it, as a nine, and its measures in the middle are that one's.
+    /// The others were fitted to it: as even a stroke, and as even a curve.
+    fn round_six(&self) -> Vec<Path> {
+        let (middle, under) = (self.middle_of_six(), self.flat - OVER);
+        // How far its end reaches to the right, and down.
+        let right = self.width(6) - 0.033;
+        let low = self.end_of_arm()[0].1 + 0.023;
+        let along = |part: f32| middle + (right - middle) * part;
+        let side = (
+            right,
+            (low + OVER) * self.around(0.828, 0.743, 0.710) - OVER,
+        );
+        let bottom = (along(self.around(0.866, 0.796, 0.770)), low);
+        // On its inner side the arm swings out into its end: where it does, on
+        // the line between the corners of both curves.
+        let first = along(self.around(0.504, 0.312, 0.118));
+        let second = along(self.around(0.759, 0.669, 0.643));
+        let part = self.around(0.596, 0.435, 0.200);
+        let swing = (
+            first + (second - first) * part,
+            under + (low - under) * part,
+        );
+        let arm = Path::from(side).bend(
+            (right, -OVER),
+            (middle, -OVER),
+            self.around(0.332, 0.516, 0.664),
+            self.around(0.693, 0.574, 0.437),
+        );
+        let whole = self
+            .around_six(arm)
+            .bend(
+                (first, under),
+                swing,
+                0.960,
+                self.around(0.340, 0.416, 0.391),
+            )
+            .bend(
+                (second, low),
+                bottom,
+                self.around(0.527, 0.605, 0.613),
+                0.960,
+            )
+            .bend((right, low), side, 0.485, 0.720);
+        vec![whole, Path::oval(&self.hole_of_six(), HOLE, HOLE)]
+    }
+
+    /// From the top of a six, where its `arm` leads, around its back and its bowl
+    /// and up inside its back, to below its top.
+    fn around_six(&self, arm: Path) -> Path {
         let Self { stem, flat, .. } = *self;
         let width = self.width(6);
-        let end = self.at(0.236, 0.268);
-        let tip = width - self.at(0.018, 0.012);
-        let middle = self.at(0.380, 0.432);
-        let top = self.at(0.347, 0.338);
+        let middle = self.middle_of_six();
+        let top = self.at(0.349, 0.340);
         let side = self.at(0.678, 0.662);
-        let notch = (stem * 0.96, self.at(0.530, 0.494));
-        let inner = tip - stem * 0.98;
-        vec![
-            Path::from((tip, end))
-                .rise((tip - self.at(0.040, 0.066), -OVER), (middle, -OVER))
-                .fall((0.0, -OVER), (0.0, 0.530))
-                .line((0.0, 0.630))
-                .rise((0.0, 1.0 + OVER), (middle, 1.0 + OVER))
-                .fall((width, 1.0 + OVER), (width, side))
-                .rise((width, top), (self.at(0.390, 0.505), top))
-                .bend(
-                    (notch.0 + self.at(0.060, 0.075), top),
-                    notch,
-                    SHOULDER,
-                    0.55,
-                )
-                .bend(
-                    (notch.0, flat - OVER),
-                    (middle, flat - OVER),
-                    0.58,
-                    SHOULDER,
-                )
-                .fall((inner - self.at(0.030, 0.040), flat - OVER), (inner, end)),
-            Path::bowl(&area(
-                stem * 1.03,
-                top + flat * 0.92,
-                width - stem,
-                1.0 - flat + OVER,
-            )),
-        ]
+        let notch = (stem * 0.967, self.at(0.528, 0.492));
+        arm.back(0.0, -OVER, (middle, 1.0 + OVER))
+            .bend((width, 1.0 + OVER), (width, side), 0.553, 0.583)
+            .bend((width, top), (self.at(0.390, 0.505), top), 0.573, 0.589)
+            .bend((notch.0 + self.at(0.065, 0.082), top), notch, 0.738, 0.501)
+            .bend((notch.0, flat - OVER), (middle, flat - OVER), 0.655, 0.613)
     }
 
     /// The stem of a five or a six by itself, as a stencil has it, and where
@@ -613,21 +720,14 @@ impl Strokes {
             ]);
             return (path, left + stem * 0.80);
         }
-        let width = self.width(6);
-        let end = self.at(0.236, 0.268);
-        let tip = width - self.at(0.018, 0.012);
-        let middle = self.at(0.380, 0.432);
-        let inner = tip - stem * 0.98;
-        let path = Path::from((tip, end))
-            .rise((tip - self.at(0.040, 0.066), -OVER), (middle, -OVER))
-            .fall((0.0, -OVER), (0.0, 0.530))
-            .line((0.0, 0.630))
-            .rise((0.0, 1.0 + OVER), (middle, 1.0 + OVER))
+        let [tip, inner] = self.end_of_arm();
+        let middle = self.middle_of_six();
+        let path = self
+            .over_arm(tip, -OVER, middle)
+            .back(0.0, -OVER, (middle, 1.0 + OVER))
             .line((middle, 1.0 - flat + OVER))
-            .fall((stem, 1.0 - flat + OVER), (stem, 0.650))
-            .line((stem, 0.480))
-            .rise((stem, flat - OVER), (middle, flat - OVER))
-            .fall((inner - self.at(0.030, 0.040), flat - OVER), (inner, end));
+            .back(stem, 1.0 - flat + OVER, (middle, flat - OVER));
+        let path = self.under_arm(path, flat - OVER, inner);
         (path, stem)
     }
 
@@ -690,22 +790,11 @@ impl Strokes {
 /// Shapes, and what can be done with them.
 pub(super) struct Shapes {
     factory: ID2D1Factory,
-    rounding: ID2D1StrokeStyle,
 }
 
 impl Shapes {
-    pub(super) fn new(factory: ID2D1Factory) -> Result<Self> {
-        // SAFETY: The properties live through the call.
-        let rounding = unsafe {
-            factory.CreateStrokeStyle(
-                &D2D1_STROKE_STYLE_PROPERTIES {
-                    lineJoin: D2D1_LINE_JOIN_ROUND,
-                    ..Default::default()
-                },
-                None,
-            )?
-        };
-        Ok(Self { factory, rounding })
+    pub(super) fn new(factory: ID2D1Factory) -> Self {
+        Self { factory }
     }
 
     fn write(
@@ -722,21 +811,6 @@ impl Shapes {
             sink.Close()?;
             Ok(path.cast()?)
         }
-    }
-
-    pub(super) fn polygon(&self, points: &[Point]) -> Result<ID2D1Geometry> {
-        let points: Vec<Vector2> = points.iter().map(|&(x, y)| Vector2::new(x, y)).collect();
-        self.write(D2D1_FILL_MODE_WINDING, |sink| {
-            if let Some((first, rest)) = points.split_first() {
-                // SAFETY: The points live through the calls.
-                unsafe {
-                    sink.BeginFigure(*first, D2D1_FIGURE_BEGIN_FILLED);
-                    sink.AddLines(rest);
-                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-                }
-            }
-            Ok(())
-        })
     }
 
     /// The first of `paths`, without what is inside of the others.
@@ -845,54 +919,45 @@ impl Shapes {
         self.combine(from, what, D2D1_COMBINE_MODE_EXCLUDE)
     }
 
-    /// What two shapes have in common.
-    pub(super) fn common(
-        &self,
-        one: &ID2D1Geometry,
-        other: &ID2D1Geometry,
-    ) -> Result<ID2D1Geometry> {
-        self.combine(one, other, D2D1_COMBINE_MODE_INTERSECT)
-    }
-
-    /// What a round pen `width` wide covers along `line`, as one shape even
-    /// where the line crosses itself.
-    pub(super) fn thick(
-        &self,
-        line: &ID2D1Geometry,
-        width: f32,
-        pen: &ID2D1StrokeStyle,
-    ) -> Result<ID2D1Geometry> {
-        // SAFETY: The geometries and the pen live through the calls.
-        let inked = self.write(D2D1_FILL_MODE_WINDING, |sink| unsafe {
-            line.Widen(width, pen, None, 0.1, sink)
-        })?;
-        self.write(D2D1_FILL_MODE_WINDING, |sink| unsafe {
-            inked.Outline(None, 0.1, sink)
-        })
-    }
-
-    /// What a pen `width` wide covers along the outline.
-    pub(super) fn outline(&self, shape: &ID2D1Geometry, width: f32) -> Result<ID2D1Geometry> {
-        // SAFETY: The geometry and the style live through the call.
-        self.write(D2D1_FILL_MODE_WINDING, |sink| unsafe {
-            shape.Widen(width, &self.rounding, None, TOLERANCE, sink)
-        })
-    }
-
-    /// What is further than `depth` from the outline.
-    fn shrunk(&self, shape: &ID2D1Geometry, depth: f32) -> Result<ID2D1Geometry> {
-        self.cut(shape, &self.outline(shape, depth * 2.0)?)
-    }
-
-    fn grown(&self, shape: &ID2D1Geometry, by: f32) -> Result<ID2D1Geometry> {
-        self.join(shape, &self.outline(shape, by * 2.0)?)
-    }
-
     /// Rounds the corners that point outwards, and the ones that point
     /// inwards.
     fn soften(&self, shape: &ID2D1Geometry, out: f32, inward: f32) -> Result<ID2D1Geometry> {
-        let filled = self.shrunk(&self.grown(shape, inward)?, inward)?;
-        self.grown(&self.shrunk(&filled, out)?, out)
+        super::corners::round(&self.factory, shape, out, inward)
+    }
+
+    /// A six drawn with a pen of this `size`. Its bowl starts behind its back, and
+    /// its back does not show in the bowl.
+    fn pen_six(
+        &self,
+        strokes: &Strokes,
+        size: (f32, f32),
+        cap: D2D1_CAP_STYLE,
+    ) -> Result<ID2D1Geometry> {
+        let lines = strokes.lines(6, 1.0);
+        let [back, bowl] = [&lines[..1], &lines[1..]].map(|part| self.drawn(part, size, cap));
+        let middle = strokes.middle_of_six();
+        let (left, down) = (strokes.stem / 2.0, strokes.flat / 2.0 - OVER);
+        let inside = Path::from((middle, down))
+            .back(left, down, (middle, 1.0 - down))
+            .line((middle, FAR))
+            .line((FAR, FAR))
+            .line((FAR, -FAR))
+            .line((middle, -FAR));
+        // Only as far as its bowl goes on: a cap would stick out.
+        let after = self.paths(&[Path::block(&area(middle + 0.004, 0.66, FAR, FAR))])?;
+        let back = self.cut(&back?, &after)?;
+        let bowl = self.combine(&bowl?, &self.paths(&[inside])?, D2D1_COMBINE_MODE_INTERSECT)?;
+        let at = strokes.bowl_of_six();
+        let hole = area(
+            at.left + size.0 / 2.0,
+            at.top + size.1 / 2.0,
+            at.right - size.0 / 2.0,
+            at.bottom - size.1 / 2.0,
+        );
+        self.cut(
+            &self.join(&back, &bowl)?,
+            &self.paths(&[Path::oval(&hole, HOLE, HOLE)])?,
+        )
     }
 
     /// Turned half way round, in a box `width` wide.
@@ -1000,7 +1065,7 @@ impl Shapes {
         let middle = if digit == 5 {
             strokes.at(0.345, 0.395)
         } else {
-            strokes.at(0.380, 0.432)
+            strokes.middle_of_six()
         };
         let block = |left: f32, top: f32, right: f32, bottom: f32| {
             self.paths(&[Path::block(&area(left, top, right, bottom))])
@@ -1105,16 +1170,35 @@ impl Shapes {
                 }
             }
             LockClockFont::Rounded => {
+                if matches!(digit, 6 | 9) {
+                    let six = self.soften(&self.paths(&strokes.round_six())?, 0.0, nook * 0.6)?;
+                    return self.turned(&strokes, digit, six);
+                }
                 let lines = strokes.lines(digit, 0.0);
                 let shape = self.drawn(&lines, (stem, flat), D2D1_CAP_STYLE_ROUND)?;
                 self.turned(&strokes, digit, shape)
             }
             LockClockFont::Rails => {
-                let lines = strokes.lines(digit, 1.0);
-                let whole = self.drawn(&lines, (stem, flat), D2D1_CAP_STYLE_FLAT)?;
-                let between = (stem * BETWEEN_RAILS, flat * BETWEEN_RAILS);
-                let between = self.drawn(&lines, between, D2D1_CAP_STYLE_SQUARE)?;
+                let space = (stem * BETWEEN_RAILS, flat * BETWEEN_RAILS);
+                let (whole, between) = if matches!(digit, 6 | 9) {
+                    (
+                        self.pen_six(&strokes, (stem, flat), D2D1_CAP_STYLE_FLAT)?,
+                        self.pen_six(&strokes, space, D2D1_CAP_STYLE_SQUARE)?,
+                    )
+                } else {
+                    let lines = strokes.lines(digit, 1.0);
+                    (
+                        self.drawn(&lines, (stem, flat), D2D1_CAP_STYLE_FLAT)?,
+                        self.drawn(&lines, space, D2D1_CAP_STYLE_SQUARE)?,
+                    )
+                };
                 let mut rails = self.cut(&whole, &between)?;
+                if matches!(digit, 6 | 9) {
+                    // The end of its arm is level.
+                    let [_, (_, end)] = strokes.end_of_arm();
+                    let below = area(strokes.middle_of_six(), end, FAR, end + 0.06);
+                    rails = self.cut(&rails, &self.paths(&[Path::block(&below)])?)?;
+                }
                 if digit == 7 {
                     // Its leg is slanted, but it stands on the ground.
                     let ground = area(-FAR, 1.0, FAR, FAR);
@@ -1174,9 +1258,31 @@ pub fn sign_space(cut: Cut) -> f32 {
     Strokes::of(cut).space()
 }
 
+/// The outlines of the typeface in use. Finding one takes longer than drawing
+/// it, and how clear the glass is does not change them.
+#[derive(Clone, Default)]
+pub struct Outlines(RefCell<(Option<Cut>, HashMap<char, ID2D1Geometry>)>);
+
+impl Outlines {
+    /// See [`sign_shape`]; always from the same `factory`.
+    pub fn of(&self, factory: &ID2D1Factory, cut: Cut, sign: char) -> Result<ID2D1Geometry> {
+        let (of, known) = &mut *self.0.borrow_mut();
+        if *of != Some(cut) {
+            known.clear();
+            *of = Some(cut);
+        }
+        if let Some(shape) = known.get(&sign) {
+            return Ok(shape.clone());
+        }
+        let shape = sign_shape(factory, cut, sign)?;
+        known.insert(sign, shape.clone());
+        Ok(shape)
+    }
+}
+
 /// The outline of a digit, or of the colon.
 pub fn sign_shape(factory: &ID2D1Factory, cut: Cut, sign: char) -> Result<ID2D1Geometry> {
-    let shapes = Shapes::new(factory.clone())?;
+    let shapes = Shapes::new(factory.clone());
     match sign.to_digit(10) {
         Some(digit) => shapes.numeral(cut, digit),
         None => shapes.colon(cut),
@@ -1186,18 +1292,11 @@ pub fn sign_shape(factory: &ID2D1Factory, cut: Cut, sign: char) -> Result<ID2D1G
 /// The part of `shape` that shows once it is moved by `by` and laid over
 /// itself: the edges that face the other way.
 pub fn facing(factory: &ID2D1Factory, shape: &ID2D1Geometry, by: Point) -> Result<ID2D1Geometry> {
-    let shapes = Shapes::new(factory.clone())?;
+    let shapes = Shapes::new(factory.clone());
     // SAFETY: The matrix lives through the call.
     let moved =
         unsafe { factory.CreateTransformedGeometry(shape, &Matrix3x2::translation(by.0, by.1))? };
     shapes.cut(shape, &moved.cast()?)
-}
-
-/// The part of `shape` less than `depth` away from its outline.
-pub fn edge(factory: &ID2D1Factory, shape: &ID2D1Geometry, depth: f32) -> Result<ID2D1Geometry> {
-    let shapes = Shapes::new(factory.clone())?;
-    let outline = shapes.outline(shape, depth * 2.0)?;
-    shapes.combine(shape, &outline, D2D1_COMBINE_MODE_INTERSECT)
 }
 
 #[cfg(test)]
@@ -1231,6 +1330,105 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Wherever the slider stands: a shape that lost a part, or filled a hole,
+    /// would jump between two steps.
+    #[test]
+    fn every_step_of_the_thickness_should_be_a_small_one() -> Result<()> {
+        // SAFETY: A private factory; the shapes are only measured.
+        let factory: ID2D1Factory =
+            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+        let mut jumps = Vec::new();
+        for font in LockClockFont::ALL {
+            for sign in "0123456789".chars() {
+                let mut last: Option<f32> = None;
+                for weight in 0..=100 {
+                    let shape = sign_shape(&factory, Cut { font, weight }, sign)?;
+                    // SAFETY: Only measures the shape.
+                    let area = unsafe { shape.ComputeArea(None, 0.1)? };
+                    if let Some(last) = last {
+                        let more = area / last - 1.0;
+                        if !(-0.002..0.07).contains(&more) {
+                            jumps.push(format!("{font:?} {sign} at {weight}: {more:.3}"));
+                        }
+                    }
+                    last = Some(area);
+                }
+            }
+        }
+        assert!(jumps.is_empty(), "{jumps:#?}");
+        Ok(())
+    }
+
+    /// Where its outline is, measured in the two pictures its user sent, a six
+    /// for every font and a nine for the arm of the rounded one, here turned: how
+    /// far down, and then each edge from the left, in parts of its height.
+    #[test]
+    fn six_should_be_the_one_its_user_chose() -> Result<()> {
+        type Rows = [(f32, &'static [f32]); 7];
+        const SIX: Rows = [
+            (0.18, &[0.075, 0.296, 0.498, 0.720]),
+            (0.28, &[0.031, 0.219]),
+            (0.42, &[0.004, 0.185, 0.244, 0.654]),
+            (0.56, &[0.001, 0.245, 0.540, 0.745]),
+            (0.66, &[0.012, 0.210, 0.574, 0.760]),
+            (0.78, &[0.050, 0.249, 0.536, 0.740]),
+            (0.92, &[0.154, 0.640]),
+        ];
+        const ROUNDED_ARM: Rows = [
+            (0.06, &[0.184, 0.613]),
+            (0.10, &[0.135, 0.662]),
+            (0.18, &[0.075, 0.269, 0.516, 0.712]),
+            (0.20, &[0.064, 0.248, 0.537, 0.715]),
+            (0.21, &[0.059, 0.240, 0.546, 0.715]),
+            (0.24, &[0.046, 0.219, 0.571, 0.710]),
+            (0.26, &[0.038, 0.209, 0.592, 0.695]),
+        ];
+        // SAFETY: A private factory; the shape is only measured.
+        let factory: ID2D1Factory =
+            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+        let tall = 1.0 + 2.0 * OVER;
+        for (font, weight, rows) in [
+            (LockClockFont::Standard, 58, SIX),
+            (LockClockFont::Rounded, 50, ROUNDED_ARM),
+        ] {
+            let six = sign_shape(&factory, Cut { font, weight }, '6')?;
+            for (down, edges) in rows {
+                for (at, edge) in edges.iter().enumerate() {
+                    for (beside, filled) in [(-0.008, at % 2 == 1), (0.008, at % 2 == 0)] {
+                        let point =
+                            Vector2::new((edge + beside) * tall * EM, (down * tall - OVER) * EM);
+                        // SAFETY: Only measures the shape.
+                        let found = unsafe { six.FillContainsPoint(point, None, 0.1)? };
+                        assert_eq!(
+                            found.as_bool(),
+                            filled,
+                            "{font:?}: {down} down, beside {edge}"
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn outlines_should_be_kept_until_the_typeface_changes() -> Result<()> {
+        // SAFETY: A private factory; nothing is drawn.
+        let factory: ID2D1Factory =
+            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+        let outlines = Outlines::default();
+        let cut = |weight| Cut {
+            font: LockClockFont::Serif,
+            weight,
+        };
+        let first = outlines.of(&factory, cut(50), '6')?;
+        assert_eq!(outlines.of(&factory, cut(50), '6')?, first);
+        assert_ne!(outlines.of(&factory, cut(50), '9')?, first);
+        assert_ne!(outlines.of(&factory, cut(51), '6')?, first);
+        assert_eq!(outlines.0.borrow().1.len(), 1, "only those in use");
         Ok(())
     }
 

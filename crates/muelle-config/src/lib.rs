@@ -315,25 +315,31 @@ impl ClockSize {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LockClockStyle {
-    /// Tubes of light.
-    Neon,
     /// The cards of a station's departure board, which turn over.
     Flip,
-    /// Constellations.
-    Stars,
-    /// Vessels that fill with water as the hour goes by.
-    Tide,
     /// The sun, or the moon, on its way over the time.
     Horizon,
     /// Toy bricks.
     Bricks,
-    /// A stencil's numerals of frosted glass, as on macOS.
+    /// Numerals of frosted glass.
+    Frosted,
+    /// Numerals of clear glass, as on macOS. Also what a style that is gone
+    /// becomes: neon, stars and tide.
     #[default]
     #[serde(other)]
     Glass,
 }
 
-/// The typeface of the lock-screen clock's glass style.
+impl LockClockStyle {
+    /// Whether the numerals are cut from glass: in a typeface, as thick and as
+    /// clear as the user wants them.
+    #[must_use]
+    pub const fn is_glass(self) -> bool {
+        matches!(self, Self::Glass | Self::Frosted)
+    }
+}
+
+/// The typeface of the lock-screen clock's glass styles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LockClockFont {
@@ -1296,11 +1302,18 @@ mod tests {
         assert_eq!(older.lock_clock_placement, LockClockPlacement::Center);
         assert_eq!(older.lock_clock_size, ClockSize::Medium);
         let chosen: Config = serde_json::from_str(
-            r#"{"lockClock":false,"lockClockPlacement":"bottomLeft","lockClockStyle":"neon"}"#,
+            r#"{"lockClock":false,"lockClockPlacement":"bottomLeft","lockClockStyle":"frosted"}"#,
         )?;
         assert!(!chosen.lock_clock);
-        assert_eq!(chosen.lock_clock_style, LockClockStyle::Neon);
+        assert_eq!(chosen.lock_clock_style, LockClockStyle::Frosted);
         assert_eq!(chosen.lock_clock_placement, LockClockPlacement::BottomLeft);
+        for gone in ["neon", "stars", "tide"] {
+            let older: Config = serde_json::from_str(&format!(
+                r#"{{"lockClockStyle":"{gone}","lockClockSize":"small"}}"#
+            ))?;
+            assert_eq!(older.lock_clock_style, LockClockStyle::Glass, "{gone}");
+            assert_eq!(older.lock_clock_size, ClockSize::Small, "{gone}");
+        }
         let unknown: Config =
             serde_json::from_str(r#"{"lockClockPlacement":"ceiling","lockClockStyle":"cheese"}"#)?;
         assert_eq!(unknown.lock_clock_style, LockClockStyle::Glass);

@@ -49,10 +49,10 @@ use windows::{
 use crate::{assets::Visuals, drop::DropTarget, gfx::Gfx, peek::Peek, thumbnails::Thumbnails};
 
 use super::{
-    APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
-    FOCUS_OMEGA, FOREGROUND_HOOK, HOVER_OMEGA, LAST_FRONT, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK,
-    MAIN_WINDOW, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside, PINS_CHANGED, PreviewOrder, SHELL_HOOK,
-    SNAPSHOT_BYTES, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS,
+    APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CLOCK_LOOKS, CONFIG_CHANGED,
+    DROP_WINDOW, FOCUS_OMEGA, FOREGROUND_HOOK, HOVER_OMEGA, LAST_FRONT, LAUNCH_BOUNCE_LIMIT,
+    LOCATION_HOOK, MAIN_WINDOW, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside, PINS_CHANGED, PreviewOrder,
+    SHELL_HOOK, SNAPSHOT_BYTES, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS,
     TASKBAR_MAX_ATTEMPTS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, UPDATE_AFTER_START,
     UPDATE_EVERY, UPDATE_RETRY, UPDATE_TIMER, WINDOW_CLASS,
     events::{on_win_event, wndproc},
@@ -337,6 +337,7 @@ pub fn run() -> Result<()> {
         let _ = CONFIG_CHANGED.set(RegisterWindowMessageW(
             muelle_shell::dock_link::CONFIG_CHANGED,
         ));
+        let _ = CLOCK_LOOKS.set(RegisterWindowMessageW(muelle_shell::dock_link::CLOCK_LOOKS));
         MAIN_WINDOW.store(visual.0 as isize, Ordering::Relaxed);
         // The dock inherits the "ignore Ctrl+C" attribute from its parent
         // (some tools enable it), so clear it to ensure Ctrl+C is handled.
@@ -582,9 +583,11 @@ impl App {
             unsafe { SetTimer(Some(self.input), SYNC_TIMER, SYNC_DELAY_MS, None) };
         }
         let dt = now.duration_since(self.last_frame).as_secs_f32();
+        self.aim_lock_clock();
         self.focus.step(dt);
         self.amount.step(dt);
         self.slide.step(dt);
+        self.lock_clock.step(dt);
         self.last_frame = now;
         self.step_drawer(dt)?;
         if self
@@ -674,6 +677,7 @@ impl App {
         !self.focus.is_settled()
             || !self.amount.is_settled()
             || !self.slide.is_settled()
+            || self.lock_clock.is_moving()
             || self
                 .drawer
                 .as_ref()

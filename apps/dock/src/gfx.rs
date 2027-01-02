@@ -9,6 +9,8 @@ mod carafe;
 pub mod clock;
 #[path = "gfx/control_center.rs"]
 pub mod control_center;
+#[path = "gfx/corners.rs"]
+mod corners;
 #[path = "gfx/lock_clock.rs"]
 pub mod lock_clock;
 #[path = "gfx/menu.rs"]
@@ -189,6 +191,7 @@ pub struct Gfx {
     on_error: Option<fn(&anyhow::Error)>,
     /// See `Gfx::backdrop`.
     vibrancy: vibrancy::Factories,
+    outlines: numerals::Outlines,
 }
 
 impl Gfx {
@@ -235,6 +238,7 @@ impl Gfx {
             dwrite: unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? },
             on_error: None,
             vibrancy: vibrancy::Factories::default(),
+            outlines: numerals::Outlines::default(),
         })
     }
 

@@ -219,7 +219,7 @@ impl App {
         // Pinned and recent apps, the icons chosen for apps and the desktop
         // clock's place belong to the dock; the settings app only changes the
         // rest.
-        let config = Config {
+        let mut config = Config {
             pinned: self.config.pinned.clone(),
             groups: self.config.groups.clone(),
             recent: self.config.recent.clone(),
@@ -228,6 +228,7 @@ impl App {
             desktop_clock_place: self.config.desktop_clock_place.clone(),
             ..saved
         };
+        self.keep_clock_looks(&mut config);
         if config == self.config {
             return Ok(());
         }

@@ -57,6 +57,16 @@ async fn set_config(
     .map_err(|error| error.to_string())?
 }
 
+/// A slider of the lock-screen clock is on the move: the dock shows it at once,
+/// before it is saved.
+#[tauri::command]
+fn show_clock_looks(weight: Option<u8>, translucency: Option<u8>) {
+    dock_link::show_clock_looks(dock_link::ClockLooks {
+        weight,
+        translucency,
+    });
+}
+
 /// Read-only animation preference for the Settings view. Windows remains
 /// the source of truth; the dock owns status-item preference notifications.
 #[derive(Serialize)]
@@ -452,6 +462,7 @@ fn main() {
             navigation::settings_target,
             default_config,
             set_config,
+            show_clock_looks,
             get_autostart,
             set_autostart,
             windows_preferences,

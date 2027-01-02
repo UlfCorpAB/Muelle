@@ -8,7 +8,9 @@ export type DockPosition = "left" | "bottom" | "right";
 /** By the dock, or in the middle of its display. */
 export type StartMenuPlace = "dock" | "center";
 /** How the lock-screen clock looks, and where it is on the primary display. */
-export type LockClockStyle = "glass" | "neon" | "flip" | "stars" | "tide" | "horizon" | "bricks";
+export type LockClockStyle = "glass" | "frosted" | "flip" | "horizon" | "bricks";
+/** The styles cut from glass: in a typeface, as thick and as clear as wanted. */
+export const isGlassClock = (style: LockClockStyle): style is "glass" | "frosted" => style === "glass" || style === "frosted";
 /** The typeface of the glass one. */
 export type LockClockFont = "standard" | "rounded" | "stencil" | "serif" | "slab" | "rails";
 export type LockClockPlacement = "top" | "center" | "bottomLeft" | "bottomRight";
@@ -149,6 +151,9 @@ export const loadConfig = () => invoke<Config>("get_config");
 export const takeSettingsTarget = () => invoke<"weather" | null>("settings_target");
 export const defaultConfig = () => invoke<Config>("default_config");
 export const saveConfig = (patch: Partial<Config>, previewMascot = false) => invoke<Config>("set_config", { patch, previewMascot });
+/** Shows a moving slider's clock on the desktop at once; it still has to be saved. */
+export const showClockLooks = (weight?: number, translucency?: number) =>
+  invoke<void>("show_clock_looks", { weight: weight ?? null, translucency: translucency ?? null });
 export const getAutostart = () => invoke<boolean>("get_autostart");
 /** Current Windows values for display only; never merge these into Config. */
 export interface WindowsPreferences {

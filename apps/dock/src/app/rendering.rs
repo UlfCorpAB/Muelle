@@ -815,6 +815,7 @@ impl App {
                 self.thumbnails.place(hwnd, slot, corner, opacity);
             }
         }
+        self.lift_lock_clock();
         self.sync_weather();
         Ok(())
     }

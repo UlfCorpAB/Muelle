@@ -371,26 +371,50 @@ cd apps\settings; pnpm test; pnpm build
 
 23. **Lock Screen clock on the desktop** (2026-12-23, from the owner's macOS screenshot): the date
     and the time in large numerals on the primary display, behind every window; clicks go through
-    it. Settings → Clocks: switch, seven styles, four places, three sizes.
+    it. Settings → Clocks: switch, five styles, four places, three sizes.
     - `apps/dock/src/lock_clock.rs` (the window, how signs change), `lock_clock/placement.rs`
       (sizes and places), `app/lock_clock.rs` (life cycle; one timer a minute, no animation in
-      between), `gfx/lock_clock.rs` (`Measures` per style, `line_up`, the glass style),
-      `gfx/lock_styles.rs` (the other six), `gfx/numerals.rs` (the glass stencil numerals),
-      `gfx/strokes.rs` (single-line numerals and constellations). All drawn here: no Apple artwork,
-      and no Apple font (its licence allows mock-ups only).
-    - The glass style has six typefaces (`LockClockFont`: `standard`, `rounded`, `stencil`, `serif`,
+      between), `gfx/lock_clock.rs` (`Measures` per style, `line_up`, the two glass styles),
+      `gfx/lock_styles.rs` (the other three), `gfx/numerals.rs` (the glass numerals). All drawn here:
+      no Apple artwork, and no Apple font (its licence allows mock-ups only).
+    - **In a corner it rises with the dock** (2027-01-02, the owner's choice; `app/lock_clock.rs`): when a
+      hidden bottom dock comes out under it, it goes up by as much as needed to stay `GAP` (24 px on their
+      display) over the dock, in step with it, and settles back. Its margins at rest are as they were.
+      `Spot::rise_over` says how far; the window is tall enough for it and never moves (`lift`). It stays
+      where it is when the dock does not reach it, and jumps when a window covers it.
+    - The glass styles have six typefaces (`LockClockFont`: `standard`, `rounded`, `stencil`, `serif`,
       `slab`, `rails`), a thickness and a translucency, 0-100 each. `numerals.rs` builds the outlines
-      for any thickness from the same few measures; `Design::tone` and `MILK` (`gfx/lock_clock.rs`)
-      hold the material, measured against the owner's macOS screenshot; `Tone` (`gfx/vibrancy.rs`)
-      is its colour matrix. The other styles ignore all three.
+      for any thickness from the same few measures; `Design::tone`, `frost` and `milk` (`gfx/lock_clock.rs`)
+      hold the material; `Tone` (`gfx/vibrancy.rs`) is its colour matrix. The other styles ignore all three.
+    - **Glass** (reworked 2027-01-02) is clear: thin lines where light meets the edge, top left (`LIT`) and
+      bottom right (`SPARK`), and a narrow band along the edges with the wallpaper's own colours (`LENS`).
+      Before, a wide white haze lay along every edge, and past 55% translucency it was all one saw: the owner
+      called it cheap. Keep the edges tight. **Frosted Glass** is matt: always fully frosted, flat, with a
+      hairline; translucency only says how white it is.
+    - **The 6 is the owner's own pick** (2027-01-02): they found mine scuffed, and its first redrawing worse (one big sweep,
+      widest too low: it leaned). They sent a picture of a 6 to copy. Its outline was measured and the curves fitted to
+      it (`Strokes::six`, `WIDEST`, `BACK`, `SWEEP`, `HOLE`); `six_should_be_the_one_its_user_chose` holds the Standard
+      one at 58% thickness to it. The 9 is the 6 upside down. Every font has it; Rails draws it with a pen (`pen_six`).
+      Rounded has an arm of its own (`Strokes::round_six`), from a 9 with a round end that they sent too: a cut and rounded
+      arm looked odd. That 9 is its 50% thickness; the thinner and thicker ones were fitted to it (`around`: light, chosen,
+      heavy) for an even stroke and an even curve. So for a numeral: measure a good example, do not judge by eye, put the
+      two side by side, and look at every digit at several thicknesses after changing a curve.
+    - `gfx/corners.rs` rounds the numerals' corners by cutting each off for an arc. Direct2D's own way (grow and shrink
+      the outline) took a tenth of a second for a time of day, and the pictures are the same.
+    - **The thickness and translucency sliders move the clock at once**: Settings sends each step straight to the dock
+      (`show_clock_looks`, the message `Muelle.ClockLooks` in `dock_link.rs`), which draws only the clock
+      (`App::show_clock_looks`) and takes all steps that wait as one (`take_waiting`). Saving goes on beside it, and
+      does not take the clock back (`keep_clock_looks`). Everything else in Settings is saved 60 ms after the first
+      change of a drag, not the last. The window is as wide as the widest thickness needs (`widest_of_all`), so that it
+      does not move. `native_lock_clock_should_keep_up_with_a_slider` prints how long a step takes.
     - Settings draws the glass numerals itself from `src/assets/clock/numerals.json`, their outlines
       in steps of ten, written by `scripts/Export-ClockStyles.ps1` too: there is no `glass.png`.
-    - Glass and Tide show the wallpaper frosted through the numerals' own shape
-      (`Gfx::shaped_backdrop`); without glass they are drawn milkier.
-    - Styles: `glass`; `neon` (flickers on); `flip` (the cards turn over, `turn_over`); `stars`;
-      `tide` (the water rises from :00 to :59); `horizon` (the sun from 6 to 18, the moon from 18
+    - Both show the wallpaper frosted through the numerals' own shape (`Gfx::shaped_backdrop`, as strong
+      as `paint_frost` says); without glass they are drawn milkier.
+    - Styles: `glass`; `frosted`; `flip` (the cards turn over, `turn_over`); `horizon` (the sun from 6 to 18, the moon from 18
       to 6: fixed hours, not the real sunrise); `bricks` (drop in). They come in only when a digit
-      changes, or when the style is chosen, and only while the clock is in view.
+      changes, or when the style is chosen, and only while the clock is in view. Neon, Constellation and Tide
+      were removed on 2027-01-02 at the owner's wish; a config naming one reads as `glass` (`serde(other)`).
     - A new style: a variant of `LockClockStyle` (`muelle-config`, `apps/settings/src/config.ts`),
       its `Measures`, `paint_under`/`paint_over`/`date_ink`, then `scripts/Export-ClockStyles.ps1`
       (the dock's code draws the pictures of the gallery in Settings: run it after any change of

@@ -25,6 +25,7 @@ import {
   pickClockTarget,
   pickFolder,
   saveConfig,
+  showClockLooks,
   setAutostart,
   takeSettingsTarget,
 } from "./config";
@@ -108,6 +109,7 @@ export function App() {
 
   const flushSettings = useCallback(() => {
     window.clearTimeout(timer.current);
+    timer.current = undefined;
     if (pending.current) {
       writes.current = writes.current.then(async () => {
         // Take the patch when its turn starts. A failed earlier write can then
@@ -241,6 +243,7 @@ export function App() {
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("keydown", onKeyDown);
       window.clearTimeout(timer.current);
+      timer.current = undefined;
       window.clearTimeout(resetTimer.current);
       progress.then((unlisten) => unlisten()).catch(() => { });
       navigation.then((unlisten) => unlisten()).catch(() => { });
@@ -252,7 +255,8 @@ export function App() {
   useEffect(() => { body.current?.scrollTo(0, 0); }, [part, searching]);
 
   // Shows the change at once and saves the latest value shortly after, so a
-  // slider drag does not write the file on every pixel.
+  // slider drag does not write the file on every pixel. A wait that is under way
+  // goes on: begun anew by every move, nothing would be saved during a drag.
   const update = useCallback((patch: Partial<Config>, previewMascot = false) => {
     setConfig((current) => {
       if (!current) return current;
@@ -262,8 +266,12 @@ export function App() {
     });
     pending.current = { ...pending.current, ...patch };
     if ("mascotCharacter" in patch) pendingMascotPreview.current = previewMascot;
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => void flushSettings(), SAVE_DELAY_MS);
+    if ("lockClockWeight" in patch || "lockClockTranslucency" in patch) {
+      // The clock follows its sliders without waiting for that. If it cannot, it
+      // changes once it is saved.
+      showClockLooks(patch.lockClockWeight, patch.lockClockTranslucency).catch(() => { });
+    }
+    timer.current ??= window.setTimeout(() => void flushSettings(), SAVE_DELAY_MS);
   }, [flushSettings]);
 
   const changeAutostart = useCallback((enabled: boolean) => {

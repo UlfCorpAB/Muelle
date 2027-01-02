@@ -5,6 +5,8 @@ export type IslandMaterial = "black" | "frosted";
 export type GenieSpeed = "normal" | "fast" | "faster";
 export type MascotCharacter = "crab" | "capybara" | "olga";
 export type DockPosition = "left" | "bottom" | "right";
+/** By the dock, or in the middle of its display. */
+export type StartMenuPlace = "dock" | "center";
 /** How the lock-screen clock looks, and where it is on the primary display. */
 export type LockClockStyle = "glass" | "neon" | "flip" | "stars" | "tide" | "horizon" | "bricks";
 /** The typeface of the glass one. */
@@ -50,8 +52,9 @@ export interface Config {
   showTrash: boolean;
   showDownloads: boolean;
   pinExplorer: boolean;
-  /** Muelle's own start menu, above the dock. */
+  /** Muelle's own start menu. */
   startMenu?: boolean;
+  startMenuPlace?: StartMenuPlace;
   /** The Windows key alone opens it. */
   startMenuKey?: boolean;
   genie: boolean;

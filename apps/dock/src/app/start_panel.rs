@@ -1,6 +1,7 @@
-//! The start menu's life: it opens above the dock with the Windows key or a
-//! click on the Start icon, and closes when an app is opened or anything else
-//! is clicked. Closed, only the keyboard hook and the counts are left of it.
+//! The start menu's life: it opens above the dock, or in the middle of its
+//! display, with the Windows key or a click on the Start icon, and closes when
+//! an app is opened or anything else is clicked. Closed, only the keyboard hook
+//! and the counts are left of it.
 //!
 //! The list of apps takes Windows most of a second, so it is read on a thread
 //! of its own: a moment after the dock starts, and again each time the menu
@@ -34,6 +35,7 @@ use crate::{
     strings,
 };
 use anyhow::{Context, Result};
+use muelle_config::StartMenuPlace;
 use muelle_core::{apps::Group, frame::DockEdge};
 use muelle_shell::{
     app_counts::{self, Count},
@@ -300,8 +302,10 @@ fn sheet(
 }
 
 /// Where the panel goes on a display: its corner and its size, in pixels,
-/// beside the resting dock (`dock`) and away from the display's edges.
+/// beside the resting dock (`dock`) or in the middle of the display, but
+/// always clear of the dock, of the menu bar and of the display's edges.
 fn place(
+    at: StartMenuPlace,
     screen: RECT,
     work_top: i32,
     dock: Option<(DockEdge, RECT)>,
@@ -326,17 +330,23 @@ fn place(
         (free.bottom - free.top) as f32 / scale,
     ));
     let (width, height) = (px(size.0), px(size.1));
-    let middle = |from: i32, to: i32, size: i32| from + (to - from - size) / 2;
-    let corner = match dock {
-        Some((DockEdge::Left, dock)) => (free.left, along(dock, height, free)),
-        Some((DockEdge::Right, dock)) => (free.right - width, along(dock, height, free)),
-        _ => (
-            dock.map_or(middle(free.left, free.right, width), |(_, dock)| {
-                let left = middle(dock.left, dock.right, width);
-                left.min(free.right - width).max(free.left)
-            }),
-            free.bottom - height,
-        ),
+    // In the middle of something, as far as there is room.
+    let across = |of: RECT| {
+        let left = of.left + (of.right - of.left - width) / 2;
+        left.min(free.right - width).max(free.left)
+    };
+    let along = |of: RECT| {
+        let top = of.top + (of.bottom - of.top - height) / 2;
+        top.min(free.bottom - height).max(free.top)
+    };
+    let corner = match (at, dock) {
+        (StartMenuPlace::Center, _) => (across(screen), along(screen)),
+        (_, Some((DockEdge::Left, dock))) => (free.left, along(dock)),
+        (_, Some((DockEdge::Right, dock))) => (free.right - width, along(dock)),
+        (_, dock) => {
+            let under = dock.map_or(screen, |(_, dock)| dock);
+            (across(under), free.bottom - height)
+        }
     };
     (corner, size)
 }
@@ -348,20 +358,20 @@ struct Beside {
     dock: Option<(DockEdge, RECT)>,
 }
 
-/// Where a panel so large opens from: the middle of its edge at the dock.
-fn opens_from(edge: Option<DockEdge>, (width, height): (i32, i32)) -> (f32, f32) {
+/// Where a panel so large opens from: the middle of its edge at the dock, or
+/// its own in the middle of the display.
+fn opens_from(
+    at: StartMenuPlace,
+    edge: Option<DockEdge>,
+    (width, height): (i32, i32),
+) -> (f32, f32) {
     let (width, height) = (width as f32, height as f32);
-    match edge {
-        Some(DockEdge::Left) => (0.0, height / 2.0),
-        Some(DockEdge::Right) => (width, height / 2.0),
+    match (at, edge) {
+        (StartMenuPlace::Center, _) => (width / 2.0, height / 2.0),
+        (_, Some(DockEdge::Left)) => (0.0, height / 2.0),
+        (_, Some(DockEdge::Right)) => (width, height / 2.0),
         _ => (width / 2.0, height),
     }
-}
-
-/// The top of a panel in the middle of a dock on a side.
-fn along(dock: RECT, height: i32, free: RECT) -> i32 {
-    let top = dock.top + (dock.bottom - dock.top - height) / 2;
-    top.min(free.bottom - height).max(free.top)
 }
 
 impl Open {
@@ -512,8 +522,34 @@ impl App {
         Ok(None)
     }
 
+    /// In the middle of the display the menu has nothing to do with the dock,
+    /// which then hides and comes out as if there were none.
+    fn start_is_apart(&self) -> bool {
+        self.config.start_menu_place == StartMenuPlace::Center
+    }
+
+    /// Whether the dock stays out for the menu it is under.
+    pub(super) fn start_holds_dock(&self) -> bool {
+        self.start_is_open() && !self.start_is_apart()
+    }
+
+    /// Whether the window in front is only the menu in the middle of the
+    /// display: a full-screen app under it still keeps the dock away.
+    pub(super) fn start_is_over_app(&self, front: isize) -> bool {
+        let hand = self
+            .start
+            .leaving
+            .as_ref()
+            .and_then(|one| one.hand.as_ref());
+        self.start_is_apart()
+            && (self.is_start_panel(front) || hand.is_some_and(MenuOwner::is_in_front))
+    }
+
     /// The dock comes out if it is hidden, and stays while the menu is open.
     fn show_dock_for_start(&mut self) -> Result<()> {
+        if self.start_is_apart() {
+            return Ok(());
+        }
         // SAFETY: Our own window's timer.
         unsafe {
             let _ = KillTimer(Some(self.input), HIDE_TIMER);
@@ -532,12 +568,13 @@ impl App {
         self.start.leaving = None;
         let Beside { monitor, dock } = self.beside_dock().context("no display")?;
         let (scale, look) = (monitor.scale, appearance::current());
-        let (corner, size) = place(monitor.screen, monitor.work_top, dock, scale);
+        let at = self.config.start_menu_place;
+        let (corner, size) = place(at, monitor.screen, monitor.work_top, dock, scale);
         let px = |v: f32| (v * scale).round() as i32;
         let edge = dock.map(|(edge, _)| edge);
         let place = view::Place {
             corner: (px(SIDE) as f32, px(SIDE) as f32),
-            from: opens_from(edge, (px(size.0), px(size.1))),
+            from: opens_from(at, edge, (px(size.0), px(size.1))),
         };
         let mut view = View::new(&self.gfx, look, scale, size, place, [&tabs(), &kinds()])?;
         let sheet = self.start_sheet(Page::Home, &Results::default(), size.0);
@@ -682,7 +719,8 @@ impl App {
         let Some(Beside { monitor, dock }) = self.beside_dock() else {
             return;
         };
-        let (_, size) = place(monitor.screen, monitor.work_top, dock, monitor.scale);
+        let at = self.config.start_menu_place;
+        let (_, size) = place(at, monitor.screen, monitor.work_top, dock, monitor.scale);
         let sheet = self.start_sheet(Page::Home, &Results::default(), size.0);
         self.start.pictures.ask(sheet.wanted(monitor.scale));
     }

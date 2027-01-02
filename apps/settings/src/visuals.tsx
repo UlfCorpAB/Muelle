@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import type { AppearanceMode, ClockSize, DockDensity, DockPosition, GenieSpeed, Glass, IslandStyle, LockClockFont, LockClockPlacement, LockClockStyle, MascotCharacter } from "./config";
+import type { AppearanceMode, ClockSize, DockDensity, DockPosition, GenieSpeed, Glass, IslandStyle, LockClockFont, LockClockPlacement, LockClockStyle, MascotCharacter, StartMenuPlace } from "./config";
 import { MASCOT_PALETTE, MASCOT_SPRITES } from "./mascots";
 import bricksClock from "./assets/clock/bricks.png";
 import flipClock from "./assets/clock/flip.png";
@@ -172,6 +172,18 @@ export function LockClockPreview({ style, glass, placement, size, date, wallpape
     <MiniBar />
     <LockClockFace style={style} glass={glass} placement={placement} height={LOCK_CLOCK_SHARE[size]} date={date} />
     <span className="preview-dock" data-position="bottom" style={{ "--mini-icon": "6px" } as CSSProperties}>{MINI_ICONS}</span>
+  </span>;
+}
+
+/** The start menu where it opens. */
+export function StartMenuPreview({ place, position, wallpaper }: { place: StartMenuPlace; position: DockPosition; wallpaper: string | null }) {
+  return <span className="preview-screen preview-wide">
+    {wallpaper ? <img className="preview-wallpaper" src={wallpaper} alt="" /> : null}
+    <MiniBar />
+    <span className="preview-start" data-place={place} data-position={position}>
+      {Array.from({ length: 15 }, (_, index) => <i key={index} />)}
+    </span>
+    <span className="preview-dock" data-position={position} style={{ "--mini-icon": "6px" } as CSSProperties}>{MINI_ICONS}</span>
   </span>;
 }
 

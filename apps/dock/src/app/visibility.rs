@@ -77,7 +77,7 @@ impl App {
             && (self.mascot.is_some()
                 || self.weather_holds_open()
                 || self.menu_open
-                || self.start_is_open()
+                || self.start_holds_dock()
                 || self.press.is_some()
                 || self.drag_over
                 || self.hovering
@@ -451,13 +451,17 @@ impl App {
         };
         let bar_fullscreen = tracker::foreground_is_fullscreen(monitor.screen);
         let mut mirror_fullscreen = false;
-        let fullscreen = self.dock_monitor().map_or(bar_fullscreen, |dock| {
-            if dock.screen == monitor.screen {
-                bar_fullscreen
-            } else {
-                tracker::foreground_is_fullscreen(dock.screen)
-            }
-        });
+        let fullscreen = if self.start_is_over_app(front) {
+            self.fullscreen
+        } else {
+            self.dock_monitor().map_or(bar_fullscreen, |dock| {
+                if dock.screen == monitor.screen {
+                    bar_fullscreen
+                } else {
+                    tracker::foreground_is_fullscreen(dock.screen)
+                }
+            })
+        };
         if let Some(bar) = &mut self.menubar {
             // An auxiliary bar failure must not strand a hidden dock.
             if let Err(error) = bar.set_visible(!bar_fullscreen) {

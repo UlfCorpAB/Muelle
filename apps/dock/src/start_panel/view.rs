@@ -964,7 +964,7 @@ impl View {
         }
     }
 
-    /// Grows up from the dock.
+    /// Grows out of where it opens from.
     pub fn open(&self) -> Result<()> {
         if !system::animations_enabled() {
             return Ok(());
@@ -974,7 +974,7 @@ impl View {
         fade(&self.c, &self.panel, 0.0, 1.0, 170)
     }
 
-    /// Back down to it.
+    /// Back into it.
     pub fn close(&self) -> Result<()> {
         self.grow(1.0, FROM, CLOSE_MS, [(0.4, 0.0), (1.0, 0.7)])?;
         fade(&self.c, &self.panel, 1.0, 0.0, CLOSE_MS - 30)

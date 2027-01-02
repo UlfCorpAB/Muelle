@@ -222,7 +222,7 @@ test("every setting is still there, each in one place", () => {
   assert.deepEqual(all, [
     "dockPosition", "dockDensity", "size", "magnification", "magnifiedSize", "dockEdgeGap", "dockMonitor",
     "dockHidingMode", "dockAutoHideSpeed", "bounceOnOpen", "showIndicators", "showRecents", "jumpLists",
-    "showStart", "pinExplorer", "showDownloads", "showTrash", "startMenu", "startMenuKey",
+    "showStart", "pinExplorer", "showDownloads", "showTrash", "startMenu", "startMenuKey", "startMenuPlace",
     "mascotShow", "mascotCharacter", "mascotAlwaysVisible", "mascotBreak",
     "menuBarShow", "menuBarHidingMode", "islandStyle", "oledNotch", "islandMaterial",
     // The player's own page begins with its switch, too.
@@ -352,7 +352,7 @@ test("the desktop follows the settings as they change", async () => {
 });
 
 test("the desktop can be drawn from a file an older Settings left, and at every size", () => {
-  const missing = Object.fromEntries(["startMenu", "desktopClock", "desktopClockPlace", "lockClock", "lockClockStyle", "lockClockWeight",
+  const missing = Object.fromEntries(["startMenu", "startMenuPlace", "desktopClock", "desktopClockPlace", "lockClock", "lockClockStyle", "lockClockWeight",
     "dockCornerRadius", "transparency", "appearanceMode", "mascotCharacter", "dockEdgeGap", "dockDensity"].map((key) => [key, undefined]));
   for (const config of [missing, { weather: true, mascot: true, pinExplorer: true, iconSize: 24 }, { weather: true, mascot: true, iconSize: 96, magnifiedSize: 160 }]) {
     for (const dockPosition of ["bottom", "left", "right"]) for (const part of parts) {
@@ -1072,6 +1072,27 @@ test("the start menu and its key are on until switched off", async () => {
     await settle();
     assert.deepEqual(view.calls, [{ startMenuKey: false, startMenu: false }]);
   } finally { unmount(); }
+});
+
+test("the start menu opens by the dock until it is wanted in the center", async () => {
+  const view = fixture("start");
+  const unmount = await view.mount();
+  const drawn = () => renderToStaticMarkup(view.render());
+  const panel = (place) => new RegExp(`class="desktop-start" data-place="${place}"`);
+  try {
+    assert.match(renderToStaticMarkup(view.body()), /checked="" value="dock"/);
+    assert.match(drawn(), panel("dock"));
+    view.change(texts.startMenuPlace, "center");
+    assert.match(renderToStaticMarkup(view.body()), /checked="" value="center"/);
+    assert.match(drawn(), panel("center"));
+    view.fire(60);
+    await settle();
+    assert.deepEqual(view.calls, [{ startMenuPlace: "center" }]);
+  } finally { unmount(); }
+  // The words say where the dock is.
+  for (const [dockPosition, words] of [["bottom", texts.startMenuAbove], ["left", texts.startMenuBeside], ["right", texts.startMenuBeside]]) {
+    assert.ok(renderToStaticMarkup(fixture("start", { dockPosition }).body()).includes(words), dockPosition);
+  }
 });
 
 test("returning to Settings reflects dock removals without overwriting local edits", async () => {

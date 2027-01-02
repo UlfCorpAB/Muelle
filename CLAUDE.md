@@ -611,6 +611,10 @@ cd apps\settings; pnpm test; pnpm build
     key alone, or the dock's Start icon, opens a glass panel above the dock: search, group tabs, Most used, and tiles
     of apps. It grows straight up from the dock's middle (`opens_from`), as the owner asked. Ctrl+Esc still opens Windows' own. Settings → Start menu has a switch for it and one for the key
     (`Config::start_menu`, `start_menu_key`, both on).
+    - **Where it opens** (2027-01-02, `Config::start_menu_place`, two pictures in Settings): above the dock (`dock`, the
+      default) or in the centre of the dock's display (`center`), where it grows out of its own middle. Either way
+      `place` keeps it clear of the dock and the menu bar. In the centre it leaves the dock alone, as the owner asked
+      (`start_is_apart`): a hidden dock stays hidden, also over a full-screen app (`start_is_over_app`).
     - **The key** (`crates/muelle-core/src/win_key.rs`: the rule; `crates/muelle-shell/src/win_key.rs`: a keyboard hook on
       its own thread): let go with nothing else pressed, an unused key is sent before it, so Windows' Start stays shut.
       Shortcuts with the key are passed on untouched. With a program running as administrator in front, Windows hides

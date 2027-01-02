@@ -65,7 +65,7 @@ export function Desktop({ config, wallpaper, topic, onPick }: {
     {config.desktopClock ?? true ? <ClockWidget config={config} {...thing("clocks")} /> : null}
     {topic === "windows" ? <span className="desktop-window" {...thing("windows")}><i /><i /><i /></span> : null}
     {config.menuBar ? <Bar config={config} dark={dark} thing={thing} lit={topic === "glass"} /> : null}
-    {topic === "start" && (config.startMenu ?? true) ? <span className="desktop-start" data-position={config.dockPosition}
+    {topic === "start" && (config.startMenu ?? true) ? <span className="desktop-start" data-place={config.startMenuPlace ?? "dock"} data-position={config.dockPosition}
       style={glassStyle("frosted", dark, TRANSPARENCY.usual)} {...thing("start")}>
       {Array.from({ length: 15 }, (_, index) => <i key={index} style={{ background: APPS[(index * 3) % APPS.length] }} />)}
     </span> : null}

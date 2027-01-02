@@ -79,8 +79,10 @@ pub struct Config {
     pub show_downloads: bool,
     /// Keep Explorer pinned; otherwise it appears only while its windows are open.
     pub pin_explorer: bool,
-    /// Muelle's own start menu, above the dock, in place of Windows' own.
+    /// Muelle's own start menu, in place of Windows' own.
     pub start_menu: bool,
+    /// Where on the dock's display it opens.
+    pub start_menu_place: StartMenuPlace,
     /// The Windows key alone opens it.
     pub start_menu_key: bool,
     /// Genie effect when minimizing. On by default; while enabled, the dock
@@ -385,6 +387,18 @@ fn slideshow_minutes<'de, D: serde::Deserializer<'de>>(value: D) -> Result<u32, 
     Ok(value
         .as_f64()
         .map_or(DEFAULT_SLIDESHOW_MINUTES, nearest_slideshow_minutes))
+}
+
+/// Where the start menu opens on the dock's display.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StartMenuPlace {
+    /// In the middle of the display.
+    Center,
+    /// Right above the dock, or beside one on a side.
+    #[default]
+    #[serde(other)]
+    Dock,
 }
 
 /// Where the lock-screen clock is on the primary display.
@@ -808,6 +822,7 @@ impl Default for Config {
             show_downloads: true,
             pin_explorer: true,
             start_menu: true,
+            start_menu_place: StartMenuPlace::Dock,
             start_menu_key: true,
             magnified_size: 77,
             genie: true,
@@ -1348,6 +1363,7 @@ mod tests {
             config.show_start && config.show_trash && config.show_downloads && config.pin_explorer
         );
         assert!(config.start_menu && config.start_menu_key);
+        assert_eq!(config.start_menu_place, StartMenuPlace::Dock);
         assert_eq!(config.dock_density.spacing(), (12.0, 9.0));
         assert_eq!(config.dock_auto_hide_speed.omega(), 24.0);
         Ok(())
@@ -1359,7 +1375,7 @@ mod tests {
         let config: Config = serde_json::from_str(
             r#"{
             "showStart":false,"showTrash":false,"showDownloads":false,"pinExplorer":false,
-            "startMenu":false,"startMenuKey":false,
+            "startMenu":false,"startMenuKey":false,"startMenuPlace":"center",
             "dockDensity":"compact","dockAutoHideSpeed":"fast"
         }"#,
         )?;
@@ -1370,14 +1386,17 @@ mod tests {
                 && !config.pin_explorer
         );
         assert!(!config.start_menu && !config.start_menu_key);
+        assert_eq!(config.start_menu_place, StartMenuPlace::Center);
         assert_eq!(config.dock_density.spacing(), (8.0, 6.0));
         assert_eq!(config.dock_auto_hide_speed.omega(), 36.0);
         assert_eq!(
             serde_json::from_str::<Config>(&serde_json::to_string(&config)?)?,
             config
         );
-        let unknown: Config =
-            serde_json::from_str(r#"{"dockDensity":"future","dockAutoHideSpeed":"future"}"#)?;
+        let unknown: Config = serde_json::from_str(
+            r#"{"dockDensity":"future","dockAutoHideSpeed":"future","startMenuPlace":"future"}"#,
+        )?;
+        assert_eq!(unknown.start_menu_place, StartMenuPlace::Dock);
         assert_eq!(unknown.dock_density, DockDensity::Normal);
         assert_eq!(unknown.dock_auto_hide_speed, DockAutoHideSpeed::Normal);
         Ok(())

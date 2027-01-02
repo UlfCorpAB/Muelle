@@ -14,7 +14,7 @@ use muelle_config::LockClockStyle;
 use windows::{
     UI::Composition::{
         CompositionClip, CompositionSurfaceBrush, ContainerVisual, Desktop::DesktopWindowTarget,
-        SpriteVisual,
+        InsetClip, SpriteVisual,
     },
     Win32::{
         Foundation::{HWND, RECT},
@@ -29,17 +29,26 @@ use crate::{
     clock::{create_window, destroy, fade, move_window, settling},
     gfx::{
         Gfx,
-        lock_clock::{Design, Piece, date_over_middle, line_up, lock_room, measures},
+        lock_clock::{
+            Design,
+            faces::{Align, Block, Part, Piece},
+            lock_room, measures,
+        },
     },
 };
 
 pub mod placement;
-use placement::{Align, Spot};
+use placement::Spot;
 
 /// How long each half of a card takes to turn over.
 const FLIP: Duration = Duration::from_millis(230);
 /// A brick falling into place.
 const DROP: Duration = Duration::from_millis(520);
+/// A plain sign comes up from a little below its place, and the one before it
+/// goes on up: of their height.
+const ROLL: f32 = 0.085;
+/// The line in the time that shows how much of the hour has passed.
+const PASS: Duration = Duration::from_millis(700);
 
 /// What the clock says.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,21 +60,29 @@ pub struct Reading {
 }
 
 impl Reading {
-    pub fn now() -> Self {
+    /// With the date as a style writes it. It can have two lines.
+    pub fn now(style: LockClockStyle) -> Self {
+        use muelle_shell::system::{DateForm, date_text};
         let now = chrono::Local::now().time();
+        let date = match style {
+            LockClockStyle::Hour => [DateForm::Weekday, DateForm::Day].map(date_text).join("\n"),
+            LockClockStyle::Stack => date_text(DateForm::ShortWeekday),
+            style if style.is_plain() => date_text(DateForm::Long),
+            _ => date_text(DateForm::Short),
+        };
         Self {
             time: muelle_shell::system::time_digits(),
-            date: muelle_shell::system::short_date(),
+            date,
             minute: (now.num_seconds_from_midnight() / 60) as u16,
         }
     }
 }
 
-/// A digit or the colon, in its place.
+/// A part of the time, in its place.
 struct Sign {
     piece: Piece,
     /// Of its drawing, in the window.
-    x: f32,
+    at: Vector3,
     shadow: ContainerVisual,
     body: ContainerVisual,
     /// The top of the body, and what is on it.
@@ -81,6 +98,22 @@ struct Turning {
     halves: [SpriteVisual; 3],
 }
 
+/// A line of the date, and where in its drawing it starts.
+struct Line {
+    sprite: SpriteVisual,
+    /// Of its drawing, in the window, once it has a place.
+    at: Option<Vector3>,
+    start: f32,
+    wide: f32,
+    baseline: f32,
+}
+
+/// The ring around the time.
+struct Ring {
+    passed: SpriteVisual,
+    now: SpriteVisual,
+}
+
 pub struct LockClock {
     window: HWND,
     _target: DesktopWindowTarget,
@@ -90,9 +123,15 @@ pub struct LockClock {
     /// Under every sign: none throws its shadow on the next one.
     shadows: ContainerVisual,
     bodies: ContainerVisual,
+    /// Over the signs, and cut off where the hour has not got to yet.
+    passed: ContainerVisual,
+    until: InsetClip,
     dates: ContainerVisual,
     signs: Vec<Sign>,
     date: Option<ContainerVisual>,
+    lines: Vec<Line>,
+    ring: Option<Ring>,
+    block: Block,
     /// Faded out, or about to be.
     leaving: Vec<(ContainerVisual, ContainerVisual)>,
     turning: Vec<Turning>,
@@ -120,21 +159,28 @@ impl LockClock {
                 root.Children()?.InsertAtTop(&layer)?;
                 Ok(layer)
             };
-            let layers = (layer()?, layer()?, layer()?, layer()?);
+            let layers = (layer()?, layer()?, layer()?, layer()?, layer()?);
+            let until = c.CreateInsetClip()?;
+            layers.3.SetClip(&until)?;
             target.SetRoot(&root)?;
-            Ok((target, root, layers))
+            Ok((target, root, layers, until))
         };
         match make() {
-            Ok((target, root, (skies, shadows, bodies, dates))) => Ok(Self {
+            Ok((target, root, (skies, shadows, bodies, passed, dates), until)) => Ok(Self {
                 window,
                 _target: target,
                 root,
                 skies,
                 shadows,
                 bodies,
+                passed,
+                until,
                 dates,
                 signs: Vec::new(),
                 date: None,
+                lines: Vec::new(),
+                ring: None,
+                block: Block::default(),
                 leaving: Vec::new(),
                 turning: Vec::new(),
                 spot,
@@ -167,35 +213,28 @@ impl LockClock {
         Ok(())
     }
 
-    /// Where its numerals and its date are on screen, when it is not lifted.
+    /// Where all of it is on screen, when it is not lifted.
     pub fn card(&self) -> RECT {
         let height = self.spot.height as f32;
-        let Design { style, .. } = self.spot.design;
-        let (left, width) = self.extent(line_up(self.spot.design, &self.reading.time).1);
-        let left = self.spot.window.left + left as i32;
+        let measures = measures(self.spot.design.style);
+        let left = self.spot.window.left + self.left() as i32;
         let numerals = self.spot.window.top + self.spot.top;
         RECT {
             left,
-            top: numerals - (height * measures(style).over) as i32,
-            right: left + width as i32,
-            bottom: numerals + self.spot.height,
+            top: numerals - (height * measures.over) as i32,
+            right: left + (self.block.width * height) as i32,
+            bottom: numerals + (height * (1.0 + measures.under)) as i32,
         }
-    }
-
-    /// Where numerals `width` times as wide as they are tall start in the
-    /// window, and their width there.
-    fn extent(&self, width: f32) -> (f32, f32) {
-        let width = width * self.spot.height as f32;
-        (self.start(width), width)
     }
 
     fn room(&self) -> f32 {
         lock_room(self.spot.design.style, self.spot.height as f32)
     }
 
-    /// Where something `width` pixels wide starts in the window.
-    fn start(&self, width: f32) -> f32 {
+    /// Where the clock starts in the window.
+    fn left(&self) -> f32 {
         let room = self.room();
+        let width = self.block.width * self.spot.height as f32;
         let whole = (self.spot.window.right - self.spot.window.left) as f32;
         match self.spot.align {
             Align::Left => room,
@@ -205,8 +244,16 @@ impl LockClock {
     }
 
     /// Moves it, and draws it again if it is another size, or of another style
-    /// or material. As in `tell`, says whether something is still fading out.
-    pub fn arrange(&mut self, gfx: &Gfx, spot: Spot, glass: bool, animate: bool) -> Result<bool> {
+    /// or material, with a `reading` for that style. As in `tell`, says whether
+    /// something is still fading out.
+    pub fn arrange(
+        &mut self,
+        gfx: &Gfx,
+        spot: Spot,
+        glass: bool,
+        reading: Reading,
+        animate: bool,
+    ) -> Result<bool> {
         if spot == self.spot && glass == self.glass {
             return Ok(false);
         }
@@ -225,14 +272,22 @@ impl LockClock {
         }
         (self.spot, self.glass) = (spot, glass);
         if redraw {
-            let reading = std::mem::take(&mut self.reading);
-            for layer in [&self.skies, &self.shadows, &self.bodies, &self.dates] {
+            self.reading = Reading::default();
+            for layer in [
+                &self.skies,
+                &self.shadows,
+                &self.bodies,
+                &self.passed,
+                &self.dates,
+            ] {
                 layer.Children()?.RemoveAll()?;
             }
             self.signs.clear();
             self.leaving.clear();
             self.turning.clear();
             self.date = None;
+            self.lines.clear();
+            self.ring = None;
             return self.tell(gfx, reading, animate);
         }
         Ok(false)
@@ -246,15 +301,22 @@ impl LockClock {
             return Ok(false);
         }
         self.forget_faded()?;
-        let Design { style, .. } = self.spot.design;
-        let wide = |time: &str| line_up(self.spot.design, time).1;
-        let wider = wide(&reading.time) != wide(&self.reading.time);
-        if (&reading.time, reading.minute) != (&self.reading.time, self.reading.minute) {
-            self.tell_time(gfx, &reading, animate)?;
-            self.tell_sky(gfx, &reading)?;
+        if reading.date != self.reading.date {
+            self.write_date(gfx, &reading.date, animate)?;
         }
-        if reading.date != self.reading.date || wider && date_over_middle(style) {
-            self.tell_date(gfx, &reading, animate)?;
+        let height = self.spot.height as f32;
+        let widths: Vec<f32> = self.lines.iter().map(|line| line.wide / height).collect();
+        let first = self.signs.is_empty();
+        self.block = self
+            .spot
+            .design
+            .block(self.spot.align, &reading.time, &widths);
+        self.place_date(gfx, animate)?;
+        if (&reading.time, reading.minute) != (&self.reading.time, self.reading.minute) {
+            self.tell_time(gfx, animate)?;
+            self.tell_sky(gfx, &reading)?;
+            self.tell_ring(gfx, reading.minute % 60, animate)?;
+            self.tell_passed(gfx, reading.minute % 60, animate && !first)?;
         }
         self.reading = reading;
         if !animate {
@@ -263,30 +325,38 @@ impl LockClock {
         Ok(!self.leaving.is_empty() || !self.turning.is_empty())
     }
 
-    fn tell_time(&mut self, gfx: &Gfx, reading: &Reading, animate: bool) -> Result<()> {
+    /// Shows the time that the clock is laid out for.
+    fn tell_time(&mut self, gfx: &Gfx, animate: bool) -> Result<()> {
         let height = self.spot.height as f32;
+        let (left, top) = (self.left(), self.spot.top as f32);
         let room = self.room();
-        let (places, width) = line_up(self.spot.design, &reading.time);
-        let (left, _) = self.extent(width);
-        // From the right: at ten o'clock the minutes are still the minutes.
         let mut before: Vec<Sign> = std::mem::take(&mut self.signs);
-        let mut signs = Vec::with_capacity(places.len());
-        for (place, (sign, start)) in places.into_iter().rev().enumerate() {
-            let x = (left + start * height).round() - room;
-            let piece = Piece { sign, place };
-            let old = before.pop();
+        let mut signs = Vec::with_capacity(self.block.signs.len());
+        // From the right: at ten o'clock the minutes are still the minutes.
+        let placed: Vec<_> = self.block.signs.iter().rev().copied().collect();
+        for placed in placed {
+            let piece = placed.piece;
+            let at = Vector3::new(
+                (left + placed.x * height).round() - room,
+                (top + placed.y * height).round() - room,
+                0.0,
+            );
+            let old = before
+                .iter()
+                .position(|old| old.piece.stands_for(piece))
+                .map(|index| before.swap_remove(index));
             signs.push(match old {
                 Some(mut same) if same.piece == piece => {
-                    if same.x != x {
+                    if same.at != at {
                         for part in [&same.shadow, &same.body] {
-                            slide(gfx, part, Vector3::new(x, self.top(), 0.0), animate)?;
+                            slide(gfx, part, at, animate)?;
                         }
-                        same.x = x;
+                        same.at = at;
                     }
                     same
                 }
                 old => {
-                    let new = self.draw_sign(gfx, piece, x)?;
+                    let new = self.draw_sign(gfx, piece, at)?;
                     if animate {
                         self.enter(gfx, &new, old)?;
                     } else if let Some(old) = old {
@@ -304,12 +374,7 @@ impl LockClock {
         Ok(())
     }
 
-    /// Of the signs' drawings, in the window.
-    fn top(&self) -> f32 {
-        self.spot.top as f32 - self.room()
-    }
-
-    fn draw_sign(&self, gfx: &Gfx, piece: Piece, x: f32) -> Result<Sign> {
+    fn draw_sign(&self, gfx: &Gfx, piece: Piece, at: Vector3) -> Result<Sign> {
         let c = &gfx.compositor;
         let design = self.spot.design;
         let height = self.spot.height as f32;
@@ -330,14 +395,27 @@ impl LockClock {
         }
         let face = picture(gfx, &art.light, size)?;
         body.Children()?.InsertAtTop(&face)?;
-        let shadow: ContainerVisual = picture(gfx, &art.shadow, size)?.cast()?;
-        for (part, layer) in [(&shadow, &self.shadows), (&body, &self.bodies)] {
-            part.SetOffset(Vector3::new(x, self.top(), 0.0))?;
-            layer.Children()?.InsertAtTop(part)?;
+        let shadow: ContainerVisual = match &art.shadow {
+            Some(shadow) => picture(gfx, shadow, size)?.cast()?,
+            None => c.CreateContainerVisual()?,
+        };
+        let bodies = match piece.part {
+            Part::Passed => &self.passed,
+            Part::Whole | Part::Shared(_) => &self.bodies,
+        };
+        // What two signs share lies over both of them, whichever is drawn first.
+        let over = matches!(piece.part, Part::Shared(_));
+        for (part, layer) in [(&shadow, &self.shadows), (&body, bodies)] {
+            part.SetOffset(at)?;
+            if over || !self.spot.design.style.is_plain() {
+                layer.Children()?.InsertAtTop(part)?;
+            } else {
+                layer.Children()?.InsertAtBottom(part)?;
+            }
         }
         Ok(Sign {
             piece,
-            x,
+            at,
             shadow,
             body,
             face,
@@ -362,14 +440,29 @@ impl LockClock {
         }
         if self.spot.design.style == LockClockStyle::Bricks {
             for part in [&new.shadow, &new.body] {
-                let to = Vector3::new(new.x, self.top(), 0.0);
-                fall(gfx, part, to, self.spot.height as f32)?;
+                fall(gfx, part, new.at, self.spot.height as f32)?;
             }
         }
+        if self.rolls() {
+            new.body.SetOffset(beside(new, 1.0)?)?;
+            slide(gfx, &new.body, new.at, true)?;
+        }
         match old {
-            Some(old) => self.leave(gfx, old, true),
+            Some(old) => {
+                if self.rolls() {
+                    slide(gfx, &old.body, beside(&old, -1.0)?, true)?;
+                }
+                self.leave(gfx, old, true)
+            }
             None => Ok(()),
         }
+    }
+
+    /// Whether the signs move up as they change. Where they lie over each other
+    /// they only fade: what they share would not fit meanwhile.
+    fn rolls(&self) -> bool {
+        let Design { style, .. } = self.spot.design;
+        style.is_plain() && style != LockClockStyle::Layers
     }
 
     fn leave(&mut self, gfx: &Gfx, old: Sign, animate: bool) -> Result<()> {
@@ -428,15 +521,18 @@ impl LockClock {
     /// Where the sun or the moon is. It moves too little in a minute to be
     /// animated.
     fn tell_sky(&mut self, gfx: &Gfx, reading: &Reading) -> Result<()> {
-        let height = self.spot.height as f32;
         let Design { style, .. } = self.spot.design;
-        let (left, width) = self.extent(line_up(self.spot.design, &reading.time).1);
-        let sky = gfx.lock_sky(style, reading.minute, width, height)?;
+        if style != LockClockStyle::Horizon {
+            return Ok(());
+        }
+        let height = self.spot.height as f32;
+        let (start, wide) = self.block.time;
+        let sky = gfx.lock_sky(style, reading.minute, wide * height, height)?;
         self.skies.Children()?.RemoveAll()?;
         if let Some(sky) = sky {
             let sprite = picture(gfx, &sky.brush, Vector2::new(sky.width, sky.height))?;
             sprite.SetOffset(Vector3::new(
-                left.round() - sky.room,
+                self.left() + start * height - sky.room,
                 (self.spot.top as f32 - sky.over).round(),
                 0.0,
             ))?;
@@ -445,35 +541,131 @@ impl LockClock {
         Ok(())
     }
 
-    fn tell_date(&mut self, gfx: &Gfx, reading: &Reading, animate: bool) -> Result<()> {
+    /// The ring of minutes. The mark of the one that was is already white under
+    /// its colour, which fades away; the colour comes in on the next.
+    fn tell_ring(&mut self, gfx: &Gfx, minute: u16, animate: bool) -> Result<()> {
         let height = self.spot.height as f32;
-        let Design { style, .. } = self.spot.design;
-        let art = gfx.lock_date(style, &reading.date, height)?;
-        let sprite = picture(gfx, &art.brush, Vector2::new(art.width, art.height))?;
-        let width = art.width - art.room * 2.0;
-        let left = if date_over_middle(style) {
-            let (left, numerals) = self.extent(line_up(self.spot.design, &reading.time).1);
-            (left + (numerals - width) / 2.0).round()
-        } else {
-            self.start(width)
+        let Some(art) = gfx.lock_ring(self.spot.design, minute, height)? else {
+            return Ok(());
         };
-        let baseline = self.spot.top as f32 - height * measures(style).gap;
-        sprite.SetOffset(Vector3::new(
-            left - art.room,
-            (baseline - art.baseline).round(),
-            0.0,
-        ))?;
-        self.dates.Children()?.InsertAtTop(&sprite)?;
-        let new: ContainerVisual = sprite.cast()?;
-        if let Some(old) = self.date.replace(new.clone()) {
+        let (left, top) = (
+            self.left() - art.room,
+            (self.spot.top as f32 - art.over).round(),
+        );
+        let children = self.skies.Children()?;
+        let size = Vector2::new(art.width, art.height);
+        let passed = picture(gfx, &art.passed, size)?;
+        passed.SetOffset(Vector3::new(left, top, 0.0))?;
+        let now = picture(gfx, &art.now, Vector2::new(art.side, art.side))?;
+        now.SetOffset(Vector3::new(left + art.at.0, top + art.at.1, 0.0))?;
+        let old = self.ring.take();
+        let Some(old) = old else {
+            let still = picture(gfx, &art.still, size)?;
+            still.SetOffset(Vector3::new(left, top, 0.0))?;
+            for part in [&still, &passed, &now] {
+                children.InsertAtTop(part)?;
+                if animate {
+                    part.SetOpacity(0.0)?;
+                    fade(gfx, &part.cast()?, 1.0)?;
+                }
+            }
+            self.ring = Some(Ring { passed, now });
+            return Ok(());
+        };
+        children.InsertAbove(&passed, &old.passed)?;
+        children.InsertAtTop(&now)?;
+        if animate {
+            now.SetOpacity(0.0)?;
+            fade(gfx, &now.cast()?, 1.0)?;
+            let gone: ContainerVisual = old.now.cast()?;
+            fade(gfx, &gone, 0.0)?;
+            self.leaving.push((gone.clone(), gone));
+        } else {
+            children.Remove(&old.now)?;
+        }
+        if animate && minute == 0 {
+            // A new hour: all of them go together.
+            let gone: ContainerVisual = old.passed.cast()?;
+            fade(gfx, &gone, 0.0)?;
+            self.leaving.push((gone.clone(), gone));
+        } else {
+            children.Remove(&old.passed)?;
+        }
+        self.ring = Some(Ring { passed, now });
+        Ok(())
+    }
+
+    /// How far the time is filled.
+    fn tell_passed(&self, gfx: &Gfx, minute: u16, animate: bool) -> Result<()> {
+        if self.spot.design.style != LockClockStyle::Passing {
+            return Ok(());
+        }
+        let window = self.spot.window;
+        let whole = (window.right - window.left) as f32;
+        self.passed
+            .SetSize(Vector2::new(whole, (window.bottom - window.top) as f32))?;
+        let height = self.spot.height as f32;
+        let (start, wide) = self.block.time;
+        let part = f32::from(minute) / 60.0;
+        let free = whole - (self.left() + (start + wide * part) * height);
+        self.until.StopAnimation(h!("RightInset"))?;
+        if !animate {
+            self.until.SetRightInset(free)?;
+            return Ok(());
+        }
+        let pass = gfx.compositor.CreateScalarKeyFrameAnimation()?;
+        pass.InsertKeyFrameWithEasingFunction(1.0, free, &settling(gfx)?)?;
+        pass.SetDuration(PASS.into())?;
+        self.until.StartAnimation(h!("RightInset"), &pass)?;
+        Ok(())
+    }
+
+    /// Draws the lines of the date, to be placed.
+    fn write_date(&mut self, gfx: &Gfx, date: &str, animate: bool) -> Result<()> {
+        let all = gfx.compositor.CreateContainerVisual()?;
+        self.lines.clear();
+        for art in gfx.lock_date(self.spot.design, date, self.spot.height as f32)? {
+            let sprite = picture(gfx, &art.brush, Vector2::new(art.width, art.height))?;
+            all.Children()?.InsertAtTop(&sprite)?;
+            self.lines.push(Line {
+                sprite,
+                at: None,
+                start: art.start,
+                wide: art.wide,
+                baseline: art.baseline,
+            });
+        }
+        self.dates.Children()?.InsertAtTop(&all)?;
+        if let Some(old) = self.date.replace(all.clone()) {
             if animate {
                 fade(gfx, &old, 0.0)?;
             }
             self.leaving.push((old.clone(), old));
         }
         if animate {
-            new.SetOpacity(0.0)?;
-            fade(gfx, &new, 1.0)?;
+            all.SetOpacity(0.0)?;
+            fade(gfx, &all, 1.0)?;
+        }
+        Ok(())
+    }
+
+    /// Puts the lines of the date where they belong in the clock as it is laid
+    /// out. The time under them may be wider or narrower than it was.
+    fn place_date(&mut self, gfx: &Gfx, animate: bool) -> Result<()> {
+        let height = self.spot.height as f32;
+        let (left, top) = (self.left(), self.spot.top as f32);
+        for (line, place) in self.lines.iter_mut().zip(&self.block.lines) {
+            let at = Vector3::new(
+                (left + place.x * height - line.start).round(),
+                (top + place.baseline * height - line.baseline).round(),
+                0.0,
+            );
+            if line.at != Some(at) {
+                // There is nothing to slide from if it has just been written.
+                let animate = animate && line.at.is_some();
+                slide(gfx, &line.sprite.cast()?, at, animate)?;
+                line.at = Some(at);
+            }
         }
         Ok(())
     }
@@ -540,6 +732,12 @@ fn fall(gfx: &Gfx, visual: &ContainerVisual, to: Vector3, height: f32) -> Result
     Ok(())
 }
 
+/// A little under a sign's place, or over it.
+fn beside(sign: &Sign, way: f32) -> Result<Vector3> {
+    let by = sign.face.Size()?.Y * ROLL * way;
+    Ok(Vector3::new(sign.at.X, sign.at.Y + by, 0.0))
+}
+
 fn slide(gfx: &Gfx, visual: &ContainerVisual, to: Vector3, animate: bool) -> Result<()> {
     if !animate {
         visual.StopAnimation(h!("Offset"))?;
@@ -593,9 +791,14 @@ pub(crate) mod tests {
                 &monitor,
             )
         };
-        let reading = |time: &str, minute| Reading {
+        let reading = |style: LockClockStyle, time: &str, minute| Reading {
             time: time.into(),
-            date: "Thu Apr 23".into(),
+            date: match style {
+                LockClockStyle::Hour => "Thursday\nApril 23",
+                style if style.is_plain() => "Thursday, April 23",
+                _ => "Thu Apr 23",
+            }
+            .into(),
             minute,
         };
         let mut clock = LockClock::new(&gfx, spot(LockClockStyle::Glass), true)?;
@@ -609,38 +812,60 @@ pub(crate) mod tests {
             ("flip", LockClockStyle::Flip),
             ("horizon", LockClockStyle::Horizon),
             ("bricks", LockClockStyle::Bricks),
+            ("hour", LockClockStyle::Hour),
+            ("stack", LockClockStyle::Stack),
+            ("passing", LockClockStyle::Passing),
+            ("ring", LockClockStyle::Ring),
+            ("layers", LockClockStyle::Layers),
+            ("tall", LockClockStyle::Tall),
         ] {
             let spot = spot(style);
             let (width, height) = (
                 spot.window.right - spot.window.left,
                 spot.window.bottom - spot.window.top,
             );
-            clock.arrange(&gfx, spot, true, false)?;
-            clock.tell(&gfx, reading("12:21", 741), false)?;
-            assert_eq!(clock.signs.len(), 5, "{name}");
-            pump(Duration::from_millis(250));
-            let keep = |clock: &LockClock, frame: &str| -> Result<Vec<u8>> {
-                let pixels = picture_of(clock.window, width, height)?;
-                if let Some(folder) = &folder {
-                    let file = format!("{name}_{frame}_{width}x{height}.bgra");
-                    std::fs::write(folder.join(file), &pixels)?;
-                }
-                Ok(pixels)
+            let minute = (reading(style, "12:21", 741), reading(style, "12:22", 742));
+            // One sign more, and everything about the hour starts over.
+            let hour = (reading(style, "9:59", 599), reading(style, "10:00", 600));
+            clock.arrange(&gfx, spot, true, minute.0.clone(), false)?;
+            clock.tell(&gfx, minute.0.clone(), false)?;
+            let signs = match style {
+                LockClockStyle::Hour | LockClockStyle::Stack => 4,
+                LockClockStyle::Layers => 4 + 3,
+                LockClockStyle::Passing => 5 * 2,
+                _ => 5,
             };
-            let before = keep(&clock, "before")?;
-            assert!(clock.tell(&gfx, reading("12:22", 742), true)?, "{name}");
-            let started = Instant::now();
-            for frame in 1..=10 {
-                pump((started + Duration::from_millis(frame * 50)).duration_since(Instant::now()));
-                keep(&clock, &format!("{:03}", frame * 50))?;
+            assert_eq!(clock.signs.len(), signs, "{name}");
+            for (what, (before, after)) in [("", minute), ("hour_", hour)] {
+                if !what.is_empty() && !style.is_plain() {
+                    continue;
+                }
+                clock.tell(&gfx, before, false)?;
+                pump(Duration::from_millis(250));
+                let keep = |clock: &LockClock, frame: &str| -> Result<Vec<u8>> {
+                    let pixels = picture_of(clock.window, width, height)?;
+                    if let Some(folder) = &folder {
+                        let file = format!("{name}_{what}{frame}_{width}x{height}.bgra");
+                        std::fs::write(folder.join(file), &pixels)?;
+                    }
+                    Ok(pixels)
+                };
+                let before = keep(&clock, "before")?;
+                assert!(clock.tell(&gfx, after, true)?, "{name}");
+                let started = Instant::now();
+                for frame in 1..=10 {
+                    let next = started + Duration::from_millis(frame * 50);
+                    pump(next.duration_since(Instant::now()));
+                    keep(&clock, &format!("{:03}", frame * 50))?;
+                }
+                pump(Duration::from_millis(100));
+                clock.forget_faded()?;
+                pump(Duration::from_millis(100));
+                let after = keep(&clock, "after")?;
+                assert!(clock.leaving.is_empty() && clock.turning.is_empty());
+                assert_ne!(before, after, "{name}: the new time should show");
+                assert!(before.iter().any(|&byte| byte != 0), "{name}: blank");
             }
-            pump(Duration::from_millis(100));
-            clock.forget_faded()?;
-            pump(Duration::from_millis(100));
-            let after = keep(&clock, "after")?;
-            assert!(clock.leaving.is_empty() && clock.turning.is_empty());
-            assert_ne!(before, after, "{name}: the new time should show");
-            assert!(before.iter().any(|&byte| byte != 0), "{name}: blank");
         }
         Ok(())
     }
@@ -757,13 +982,13 @@ pub(crate) mod tests {
                 date: "Sat 2 Jan".into(),
                 minute: 418,
             };
-            clock.tell(&gfx, reading, false)?;
+            clock.tell(&gfx, reading.clone(), false)?;
             let mut took = |steps: &mut dyn Iterator<Item = Spot>| -> Result<(f32, f32)> {
                 let (mut all, mut longest, mut count) = (0.0, 0.0_f32, 0.0);
                 for spot in steps {
                     assert_eq!(spot.window, clock.spot().window, "{font:?}");
                     let start = std::time::Instant::now();
-                    clock.arrange(&gfx, spot, true, true)?;
+                    clock.arrange(&gfx, spot, true, reading.clone(), true)?;
                     let took = start.elapsed().as_secs_f32() * 1000.0;
                     (all, longest, count) = (all + took, longest.max(took), count + 1.0);
                     pump(Duration::from_millis(4));

@@ -620,10 +620,19 @@ input:focus-visible {
 .preview-start i:nth-child(5n) { background: #d68093; }
 .preview-lock .lock-clock, .desktop .lock-clock { position: absolute; width: auto; overflow: visible; filter: drop-shadow(0 1px 2px #0004); }
 .preview-lock-style .lock-clock[data-placement] { inset: 15% 13%; width: 74%; height: 70%; transform: none; }
-.preview-lock-style .lock-clock[data-style="horizon"] { inset: 9% 6%; width: 88%; height: 80%; }
+.preview-lock-style .lock-clock:is([data-style="horizon"], [data-style="stack"], [data-style="ring"], [data-style="tall"]) { inset: 9% 6%; width: 88%; height: 80%; }
 .lock-glass { fill: #fff; stroke: #fffc; stroke-width: 14; stroke-linejoin: round; }
 .lock-clock text { fill: #fff; font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-weight: 600; }
 .lock-clock[data-style="glass"] .lock-glass { stroke: #fffc; stroke-width: 13; }
+/* In one plain ink, without a shadow. The minute it is, is the one in colour. */
+.lock-clock[data-ink] { --ink: #fff; fill: var(--ink); stroke: none; }
+.lock-clock[data-ink="dark"] { --ink: #1d1d1f; }
+.preview-lock .lock-clock[data-ink], .desktop .lock-clock[data-ink] { filter: none; }
+.lock-clock[data-ink] text { fill: var(--ink); }
+.lock-marks { fill: none; stroke: var(--ink); stroke-linecap: round; }
+.lock-marks[data-kind="toCome"] { stroke-opacity: .3; }
+.lock-marks[data-kind="now"] { stroke: #ff9f0a; }
+.lock-clock[data-ink="dark"] .lock-marks[data-kind="now"] { stroke: #ff8a00; }
 .lock-clock[data-style="horizon"] text { font-weight: 350; }
 .lock-clock[data-style="bricks"] text { font-weight: 700; }
 .lock-clock[data-placement="top"] { left: 50%; top: 9%; transform: translateX(-50%); }

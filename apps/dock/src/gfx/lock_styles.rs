@@ -17,14 +17,6 @@ use windows::Win32::Graphics::{
 /// Where the two dots of a colon are, down from the top.
 const DOTS: [f32; 2] = [0.29, 0.71];
 
-/// A sign, and its place in the time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Piece {
-    pub sign: char,
-    /// From the right, where the minutes always are.
-    pub place: usize,
-}
-
 /// A sign's place in its drawing.
 #[derive(Clone, Copy)]
 pub(super) struct Cell {
@@ -158,7 +150,7 @@ pub(super) fn paint_under(page: &Page, style: LockClockStyle, piece: Piece) -> R
         LockClockStyle::Flip => flip_shadow(page, piece),
         LockClockStyle::Horizon => thin_shadow(page, piece),
         LockClockStyle::Bricks => brick_shadow(page, piece),
-        LockClockStyle::Glass | LockClockStyle::Frosted => Ok(()),
+        _ => Ok(()),
     }
 }
 
@@ -168,7 +160,7 @@ pub(super) fn paint_over(page: &Page, style: LockClockStyle, piece: Piece) -> Re
         LockClockStyle::Flip => flip_card(page, piece),
         LockClockStyle::Horizon => thin_sign(page, piece, page.dc, white(0.97)),
         LockClockStyle::Bricks => bricks(page, piece),
-        LockClockStyle::Glass | LockClockStyle::Frosted => Ok(()),
+        _ => Ok(()),
     }
 }
 
@@ -807,7 +799,7 @@ pub(super) fn date_ink(style: LockClockStyle) -> DateInk {
             shadow: 0.45,
             ..plain
         },
-        LockClockStyle::Flip | LockClockStyle::Glass | LockClockStyle::Frosted => plain,
+        _ => plain,
     }
 }
 

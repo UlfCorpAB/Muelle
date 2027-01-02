@@ -41,6 +41,12 @@ export function clockStyle({ config, update, wallpaper }: Page): Cards {
           options={([
             ["glass", t.lockClockGlass, t.lockClockGlassHint],
             ["frosted", t.lockClockFrosted, t.lockClockFrostedHint],
+            ["hour", t.lockClockHour, t.lockClockHourHint],
+            ["stack", t.lockClockStack, t.lockClockStackHint],
+            ["passing", t.lockClockPassing, t.lockClockPassingHint],
+            ["ring", t.lockClockRing, t.lockClockRingHint],
+            ["layers", t.lockClockLayers, t.lockClockLayersHint],
+            ["tall", t.lockClockTall, t.lockClockTallHint],
             ["flip", t.lockClockFlip, t.lockClockFlipHint],
             ["horizon", t.lockClockHorizon, t.lockClockHorizonHint],
             ["bricks", t.lockClockBricks, t.lockClockBricksHint],

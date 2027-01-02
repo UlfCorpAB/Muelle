@@ -1,10 +1,12 @@
 import type { CSSProperties, ReactNode } from "react";
-import type { AppearanceMode, ClockSize, DockDensity, DockPosition, GenieSpeed, Glass, IslandStyle, LockClockFont, LockClockPlacement, LockClockStyle, MascotCharacter, StartMenuPlace } from "./config";
+import type { AppearanceMode, ClockSize, DockDensity, DockPosition, GenieSpeed, Glass, IslandStyle, LockClockFont, LockClockPlacement, LockClockStyle, MascotCharacter, PlainClock, StartMenuPlace } from "./config";
 import { isGlassClock } from "./config";
+import { type Area, isBright, useLight } from "./light";
 import { MASCOT_PALETTE, MASCOT_SPRITES } from "./mascots";
 import bricksClock from "./assets/clock/bricks.png";
 import flipClock from "./assets/clock/flip.png";
 import horizonClock from "./assets/clock/horizon.png";
+import clockFaces from "./assets/clock/faces.json";
 import clockLayouts from "./assets/clock/styles.json";
 import glassNumerals from "./assets/clock/numerals.json";
 import claudeLogo from "./assets/usage/claude.svg";
@@ -106,7 +108,22 @@ export function ThemePreview({ glass, mode, transparency, corner, wallpaper }: {
 /** Drawn by the dock itself: `scripts/Export-ClockStyles.ps1`. */
 const LOCK_CLOCKS = {
   flip: flipClock, horizon: horizonClock, bricks: bricksClock,
-} satisfies Record<Exclude<LockClockStyle, "glass" | "frosted">, string>;
+} satisfies Record<Exclude<LockClockStyle, "glass" | "frosted" | PlainClock>, string>;
+
+/** A style in one plain ink as the dock lays it out at 9:41, in thousandths of
+ * its numerals' height: shapes, or lines as thick as `line`. */
+interface FaceSide {
+  width: number;
+  parts: { d: string; ink?: number; line?: number; kind?: string }[];
+  texts: { x: number; y: number; text: string; quiet: boolean }[];
+}
+interface Face {
+  scale: number; over: number; under: number; date: number;
+  /** Only Stack is another one in the corners. */
+  sides: { center: FaceSide; left?: FaceSide; right?: FaceSide };
+}
+const PLAIN_CLOCKS: Record<PlainClock, Face> = clockFaces;
+const isPlainClock = (style: LockClockStyle): style is PlainClock => style in PLAIN_CLOCKS;
 
 /** Shares of the display's height, as in `lock_clock/placement.rs`. */
 export const LOCK_CLOCK_SHARE = { small: 12, medium: 18, large: 26 } satisfies Record<ClockSize, number>;
@@ -122,12 +139,42 @@ function glassWhite(style: "glass" | "frosted", translucency: number) {
   return clear < .6 ? .97 - (clear / .6) * .67 : .3 - ((clear - .6) / .4) * .22;
 }
 
+/** Where a clock is on the display, from how tall it is there and its shape. */
+function clockArea(placement: LockClockPlacement, tall: number, shape: number): Area {
+  const wide = (tall * shape * 9) / 16;
+  const left = placement === "bottomLeft" ? .04 : placement === "bottomRight" ? .96 - wide : (1 - wide) / 2;
+  const top = placement === "top" ? .09 : placement === "center" ? .44 - tall / 2 : .84 - tall;
+  return { left, top, right: left + wide, bottom: top + tall };
+}
+
+/** A lock-screen clock in white, or in dark where the wallpaper under it is
+ * bright. */
+function PlainClockFace({ style, placement, height, wallpaper }: {
+  style: PlainClock; placement: LockClockPlacement; height?: number; wallpaper: string | null;
+}) {
+  const light = useLight(wallpaper);
+  const { scale, over, under, date, sides } = PLAIN_CLOCKS[style];
+  const { width, parts, texts } = (placement === "bottomLeft" ? sides.left : placement === "bottomRight" ? sides.right : null) ?? sides.center;
+  const whole = over + 1000 + under;
+  const tall = height ? (height * scale * whole) / 1000 : undefined;
+  // Close by it is in the middle of the picture, whatever its place.
+  const area = tall ? clockArea(placement, tall / 100, width / whole) : { left: .13, top: .15, right: .87, bottom: .85 };
+  return <svg className="lock-clock" data-style={style} data-placement={placement} data-ink={light && isBright(light, area) ? "dark" : "white"}
+    viewBox={`0 ${-over} ${width} ${whole}`} style={tall ? { height: `${tall}%` } : undefined}>
+    {parts.map(({ d, ink, line, kind }, index) => line
+      ? <path key={index} className="lock-marks" data-kind={kind} d={d} strokeWidth={line} />
+      : <path key={index} d={d} fillOpacity={ink} />)}
+    {texts.map(({ x, y, text, quiet }) => <text key={text} x={x} y={y} fontSize={date} fillOpacity={quiet ? .7 : undefined}>{text}</text>)}
+  </svg>;
+}
+
 /** The lock-screen clock at 9:41, in thousandths of its numerals' height. The
  * date is written here; without one, only the
  * time is shown. */
-export function LockClockFace({ style, glass, placement, height, date }: {
-  style: LockClockStyle; glass: GlassNumerals; placement: LockClockPlacement; height?: number; date?: string;
+export function LockClockFace({ style, glass, placement, height, date, wallpaper }: {
+  style: LockClockStyle; glass: GlassNumerals; placement: LockClockPlacement; height?: number; date?: string; wallpaper: string | null;
 }) {
+  if (isPlainClock(style)) return <PlainClockFace style={style} placement={placement} height={height} wallpaper={wallpaper} />;
   const { scale, gap, date: letters } = clockLayouts[style];
   const over = date ? clockLayouts[style].over : 0;
   let width: number;
@@ -158,7 +205,7 @@ export function LockClockStylePreview({ style, glass, date, wallpaper }: {
 }) {
   return <span className="preview-screen preview-lock preview-lock-style">
     {wallpaper ? <img className="preview-wallpaper" src={wallpaper} alt="" /> : null}
-    <LockClockFace style={style} glass={glass} placement="center" date={date} />
+    <LockClockFace style={style} glass={glass} placement="center" date={date} wallpaper={wallpaper} />
   </span>;
 }
 
@@ -169,7 +216,7 @@ export function LockClockPreview({ style, glass, placement, size, date, wallpape
   return <span className="preview-screen preview-lock">
     {wallpaper ? <img className="preview-wallpaper" src={wallpaper} alt="" /> : null}
     <MiniBar />
-    <LockClockFace style={style} glass={glass} placement={placement} height={LOCK_CLOCK_SHARE[size]} date={date} />
+    <LockClockFace style={style} glass={glass} placement={placement} height={LOCK_CLOCK_SHARE[size]} date={date} wallpaper={wallpaper} />
     <span className="preview-dock" data-position="bottom" style={{ "--mini-icon": "6px" } as CSSProperties}>{MINI_ICONS}</span>
   </span>;
 }

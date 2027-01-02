@@ -2,7 +2,7 @@
 //! the date over them. All measures are fractions of the numerals' height, so
 //! the clock looks the same at any size. The glass ones are drawn here, and
 //! the other styles in `styles`.
-use super::numerals::{Cut, EM, facing, sign_space, sign_width};
+use super::numerals::{Cut, EM, facing, sign_width};
 use super::{vibrancy::Tone, *};
 use muelle_config::{Config, LockClockStyle};
 use std::mem::ManuallyDrop;
@@ -10,21 +10,27 @@ use windows::Win32::Graphics::Direct2D::{
     CLSID_D2D1GaussianBlur, Common::D2D1_COMPOSITE_MODE_SOURCE_OVER,
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION,
     D2D1_IMAGE_BRUSH_PROPERTIES, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LAYER_PARAMETERS1,
-    D2D1_PROPERTY_TYPE_FLOAT, ID2D1Brush, ID2D1Geometry, ID2D1Image,
+    D2D1_PROPERTY_TYPE_FLOAT, ID2D1Brush, ID2D1Factory, ID2D1Geometry, ID2D1Image,
 };
 
+#[path = "lock_faces.rs"]
+pub mod faces;
+#[path = "lock_plain.rs"]
+mod plain;
 #[path = "lock_styles.rs"]
 mod styles;
-pub use styles::Piece;
+use faces::Piece;
 use styles::{Cell, Page};
 
 /// What the user chose for the clock: a style, and for the glass ones also how
-/// they are cut and how clear they are, from 0 to 100.
+/// they are cut and how clear they are, from 0 to 100. The plain ones are dark
+/// where the wallpaper is bright.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Design {
     pub style: LockClockStyle,
     pub cut: Cut,
     pub translucency: u8,
+    pub dark: bool,
 }
 
 impl Design {
@@ -44,6 +50,16 @@ impl Design {
                 weight: glass.lock_clock_weight,
             },
             translucency: glass.lock_clock_translucency,
+            dark: false,
+        }
+    }
+
+    /// On a wallpaper that is bright where the clock is, or is not.
+    #[must_use]
+    pub const fn on(self, bright: bool) -> Self {
+        Self {
+            dark: bright && self.style.is_plain(),
+            ..self
         }
     }
 
@@ -70,6 +86,17 @@ impl Design {
                 gain: 1.14,
                 lift: 0.030,
             },
+            // The colours stay, for the ink that lies on them.
+            style if style.is_plain() && self.dark => Tone {
+                vibrancy: 1.25,
+                gain: 0.92,
+                lift: 0.0,
+            },
+            style if style.is_plain() => Tone {
+                vibrancy: 1.25,
+                gain: 1.175,
+                lift: 0.060,
+            },
             // As on macOS, it shines through brighter than it is.
             _ => Tone {
                 vibrancy: 1.0,
@@ -89,23 +116,6 @@ impl Design {
             0.95 + (MILK - 0.95) * clear / CLEARER
         } else {
             MILK + (0.045 - MILK) * (clear - CLEARER) / (1.0 - CLEARER)
-        }
-    }
-
-    /// Of a digit, or of the colon, for numerals of height one.
-    fn sign_width(self, sign: char) -> f32 {
-        let measures = measures(self.style);
-        match self.style {
-            LockClockStyle::Glass | LockClockStyle::Frosted => sign_width(self.cut, sign),
-            _ if sign.is_ascii_digit() => measures.digit,
-            _ => measures.colon,
-        }
-    }
-
-    fn space(self) -> f32 {
-        match self.style {
-            LockClockStyle::Glass | LockClockStyle::Frosted => sign_space(self.cut),
-            style => measures(style).space,
         }
     }
 }
@@ -129,8 +139,12 @@ pub struct Measures {
     pub date: f32,
     /// From the date's baseline down to the numerals.
     pub gap: f32,
-    /// From the numerals up to the top of all that is over them.
+    /// From the numerals up to the top of all that is over them, and as far down
+    /// under them.
     pub over: f32,
+    pub under: f32,
+    /// How wide a line of the date can be. Longer ones are written smaller.
+    pub broad: f32,
     /// Room around everything for its shadow, or its light.
     room: f32,
 }
@@ -145,6 +159,8 @@ pub const fn measures(style: LockClockStyle) -> Measures {
         date: 0.285,
         gap: 0.200,
         over: 0.400,
+        under: 0.0,
+        broad: 0.0,
         room: 0.16,
     };
     match style {
@@ -167,6 +183,7 @@ pub const fn measures(style: LockClockStyle) -> Measures {
             gap: 0.315,
             over: styles::SKY,
             room: 0.17,
+            ..glass
         },
         LockClockStyle::Bricks => Measures {
             digit: 4.0 / 7.0,
@@ -175,54 +192,64 @@ pub const fn measures(style: LockClockStyle) -> Measures {
             date: 0.27,
             ..glass
         },
+        LockClockStyle::Hour => Measures {
+            scale: 1.32,
+            space: 0.055,
+            date: 0.163,
+            gap: 0.0,
+            over: 0.0,
+            broad: 1.14,
+            room: 0.10,
+            ..glass
+        },
+        LockClockStyle::Stack => Measures {
+            scale: 0.98,
+            space: 0.060,
+            date: 0.219,
+            gap: 0.168,
+            over: 0.326,
+            under: faces::ROW,
+            broad: 2.35,
+            ..glass
+        },
+        LockClockStyle::Passing => Measures {
+            space: 0.070,
+            date: 0.225,
+            gap: 0.270,
+            over: 0.440,
+            broad: 3.10,
+            ..glass
+        },
+        LockClockStyle::Ring => Measures {
+            scale: 0.70,
+            space: 0.070,
+            date: 0.271,
+            gap: 0.229,
+            // The date and the time are in the middle of the ring together.
+            over: 1.095,
+            under: faces::RING.1 - 1.0 - 1.095,
+            broad: faces::RING.0 - 0.80,
+            ..glass
+        },
+        LockClockStyle::Layers => Measures {
+            scale: 1.06,
+            space: -0.135,
+            date: 0.212,
+            gap: 0.255,
+            over: 0.415,
+            broad: 2.90,
+            ..glass
+        },
+        LockClockStyle::Tall => Measures {
+            scale: 1.66,
+            date: 0.1295,
+            gap: 0.145,
+            over: 0.241,
+            broad: 1.87,
+            room: 0.09,
+            ..glass
+        },
     }
-}
-
-/// How wide the widest time is.
-#[must_use]
-pub fn widest(design: Design) -> f32 {
-    let digit = ('0'..='9')
-        .map(|digit| design.sign_width(digit))
-        .fold(0.0, f32::max);
-    digit * 4.0 + design.sign_width(':') + design.space() * 4.0
-}
-
-/// The same at any thickness. The window is that wide, so that it stays where it
-/// is while the thickness changes: Windows moves a window a frame before what
-/// changed inside of it shows.
-#[must_use]
-pub fn widest_of_all(design: Design) -> f32 {
-    let at = |weight| {
-        let cut = Cut {
-            weight,
-            ..design.cut
-        };
-        widest(Design { cut, ..design })
-    };
-    widest(design).max(at(0)).max(at(100))
-}
-
-/// Where each sign of a time such as "9:41" starts, and how wide it all is.
-#[must_use]
-pub fn line_up(design: Design, time: &str) -> (Vec<(char, f32)>, f32) {
-    let space = design.space();
-    let mut end = 0.0;
-    let signs = time
-        .chars()
-        .map(|sign| {
-            let start = if end > 0.0 { end + space } else { 0.0 };
-            end = start + design.sign_width(sign);
-            (sign, start)
-        })
-        .collect();
-    (signs, end)
-}
-
-/// Whether the date belongs to the numerals, in the middle over them, however
-/// the clock is aligned.
-#[must_use]
-pub const fn date_over_middle(style: LockClockStyle) -> bool {
-    matches!(style, LockClockStyle::Horizon)
 }
 
 const SHADOW: f32 = 0.050;
@@ -254,12 +281,14 @@ struct Slope {
     alpha: f32,
 }
 
-/// The date, with `room` around it.
+/// A line of the date, with `room` around it.
 pub struct DateArt {
     pub brush: CompositionSurfaceBrush,
     pub width: f32,
     pub height: f32,
-    pub room: f32,
+    /// Where the line starts in the drawing, and how wide it is.
+    pub start: f32,
+    pub wide: f32,
     /// From the top of the drawing.
     pub baseline: f32,
 }
@@ -267,7 +296,7 @@ pub struct DateArt {
 /// A sign of the time as the layers it is made of. All have the same size,
 /// with `room` around the numeral.
 pub struct SignArt {
-    pub shadow: CompositionSurfaceBrush,
+    pub shadow: Option<CompositionSurfaceBrush>,
     /// Where the wallpaper shows through, frosted.
     pub glass: Option<CompositionSurfaceBrush>,
     /// The light on the glass, or the whole sign without glass.
@@ -304,44 +333,63 @@ struct Sign {
 
 impl Sign {
     fn new(gfx: &Gfx, cut: Cut, sign: char, height: f32) -> Result<Self> {
-        // SAFETY: The device is live, and the matrix through its call.
-        unsafe {
-            let factory = gfx._d2d.GetFactory()?;
-            let shape = gfx.outlines.of(&factory, cut, sign)?;
-            let scale = height / EM;
-            let room = lock_room(LockClockStyle::Glass, height);
-            let place = Matrix3x2 {
-                M11: scale,
-                M12: 0.0,
-                M21: 0.0,
-                M22: scale,
-                M31: room,
-                M32: room,
-            };
-            Ok(Self {
-                shape: factory.CreateTransformedGeometry(&shape, &place)?.cast()?,
-                cell: Cell {
-                    width: sign_width(cut, sign) * height,
-                    height,
-                    room,
-                },
-            })
-        }
+        // SAFETY: The device is live.
+        let factory = unsafe { gfx._d2d.GetFactory()? };
+        let cell = Cell {
+            width: sign_width(cut, sign) * height,
+            height,
+            room: lock_room(LockClockStyle::Glass, height),
+        };
+        Self::cut(&factory, &gfx.outlines.of(&factory, cut, sign)?, cell)
+    }
+
+    /// From an outline an `EM` tall.
+    fn cut(factory: &ID2D1Factory, outline: &ID2D1Geometry, cell: Cell) -> Result<Self> {
+        let scale = cell.height / EM;
+        let place = Matrix3x2 {
+            M11: scale,
+            M12: 0.0,
+            M21: 0.0,
+            M22: scale,
+            M31: cell.room,
+            M32: cell.room,
+        };
+        // SAFETY: The matrix lives through the call.
+        let shape = unsafe { factory.CreateTransformedGeometry(outline, &place)? };
+        Ok(Self {
+            shape: shape.cast()?,
+            cell,
+        })
     }
 }
 
-/// The date as it lies in its drawing.
+/// A line of the date as it lies in its drawing.
 struct DateLine {
     layout: IDWriteTextLayout,
     width: f32,
     height: f32,
     room: f32,
     baseline: f32,
+    /// What its letters cover: from where on, and how wide it is.
+    ink: (f32, f32),
 }
 
 impl DateLine {
-    /// To go over numerals `height` pixels tall.
+    /// To go with numerals `height` pixels tall.
     fn new(gfx: &Gfx, style: LockClockStyle, date: &str, height: f32) -> Result<Self> {
+        let Measures {
+            date: size, broad, ..
+        } = measures(style);
+        let line = Self::sized(gfx, style, date, height, size * height)?;
+        let over = line.ink.1 / (broad * height);
+        if style.is_plain() && over > 1.0 {
+            return Self::sized(gfx, style, date, height, size * height / over);
+        }
+        Ok(line)
+    }
+
+    fn sized(gfx: &Gfx, style: LockClockStyle, date: &str, height: f32, size: f32) -> Result<Self> {
+        const ROOM: f32 = 4096.0;
         let font = if muelle_shell::system::is_windows_11() {
             w!("Segoe UI Variable Display")
         } else {
@@ -356,24 +404,29 @@ impl DateLine {
                 styles::date_ink(style).weight,
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
-                height * measures(style).date,
+                size,
                 w!(""),
             )?;
             set_text_direction(&format, date)?;
-            let layout = gfx
-                .dwrite
-                .CreateTextLayout(&text, &format, 4096.0, 1024.0)?;
+            let layout = gfx.dwrite.CreateTextLayout(&text, &format, ROOM, 1024.0)?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics)?;
             let mut lines = [DWRITE_LINE_METRICS::default()];
             let mut count = 0;
             layout.GetLineMetrics(Some(&mut lines), &mut count)?;
+            let ink = if style.is_plain() && !text.is_empty() {
+                let past = layout.GetOverhangMetrics()?;
+                (-past.left, ROOM + past.right + past.left)
+            } else {
+                (0.0, metrics.width)
+            };
             Ok(Self {
                 layout,
                 width: metrics.width,
                 height: metrics.height,
                 room: lock_room(style, height),
                 baseline: lines[0].baseline,
+                ink,
             })
         }
     }
@@ -387,21 +440,29 @@ impl DateLine {
 }
 
 impl Gfx {
-    /// The date to go over numerals `height` pixels tall.
-    pub fn lock_date(&self, style: LockClockStyle, date: &str, height: f32) -> Result<DateArt> {
-        let line = DateLine::new(self, style, date, height)?;
-        let (width, tall) = line.whole();
-        Ok(DateArt {
-            brush: self.draw(width, tall, |dc| paint_date(dc, style, &line, height))?,
-            width: width as f32,
-            height: tall as f32,
-            room: line.room,
-            baseline: line.room + line.baseline,
-        })
+    /// The lines of the date, to go with numerals `height` pixels tall.
+    pub fn lock_date(&self, design: Design, date: &str, height: f32) -> Result<Vec<DateArt>> {
+        date.lines()
+            .enumerate()
+            .map(|(index, date)| {
+                let line = DateLine::new(self, design.style, date, height)?;
+                let (width, tall) = line.whole();
+                Ok(DateArt {
+                    brush: self.draw(width, tall, |dc| {
+                        paint_date(dc, design, index, &line, height)
+                    })?,
+                    width: width as f32,
+                    height: tall as f32,
+                    start: line.room + line.ink.0,
+                    wide: line.ink.1,
+                    baseline: line.room + line.baseline,
+                })
+            })
+            .collect()
     }
 
-    /// A digit or the colon, `height` pixels tall. `glass`: the wallpaper can
-    /// show through it, frosted.
+    /// A part of the time, for numerals `height` pixels tall. `glass`: the
+    /// wallpaper can show through it, frosted.
     pub fn lock_sign(
         &self,
         design: Design,
@@ -410,13 +471,26 @@ impl Gfx {
         glass: bool,
     ) -> Result<SignArt> {
         let style = design.style;
+        if style.is_plain() {
+            let (sign, ink, glass) = plain::plain_sign(self, design, piece, height, glass)?;
+            let (width, tall) = sign.cell.whole();
+            return Ok(SignArt {
+                shadow: None,
+                glass: glass
+                    .then(|| self.draw(width, tall, |dc| fill(dc, &sign.shape, white(1.0))))
+                    .transpose()?,
+                light: self.draw(width, tall, |dc| fill(dc, &sign.shape, design.ink(ink)))?,
+                width: width as f32,
+                height: tall as f32,
+            });
+        }
         if style.is_glass() {
             let sign = Sign::new(self, design.cut, piece.sign, height)?;
             // Without glass behind it, only as clear as it can be read.
             let milk = if glass { design.milk() } else { 0.93 };
             let (width, tall) = sign.cell.whole();
             return Ok(SignArt {
-                shadow: self.draw(width, tall, |dc| paint_sign_shadow(dc, &sign))?,
+                shadow: Some(self.draw(width, tall, |dc| paint_sign_shadow(dc, &sign))?),
                 glass: glass
                     .then(|| self.draw(width, tall, |dc| paint_frost(dc, &sign, design)))
                     .transpose()?,
@@ -428,9 +502,9 @@ impl Gfx {
         let cell = cell_of(style, piece.sign, height);
         let (width, tall) = cell.whole();
         Ok(SignArt {
-            shadow: self.draw(width, tall, |dc| {
+            shadow: Some(self.draw(width, tall, |dc| {
                 styles::paint_under(&Page::new(self, dc, cell)?, style, piece)
-            })?,
+            })?),
             glass: None,
             light: self.draw(width, tall, |dc| {
                 styles::paint_over(&Page::new(self, dc, cell)?, style, piece)
@@ -644,13 +718,15 @@ fn paint_sign_shadow(dc: &ID2D1DeviceContext, sign: &Sign) -> Result<()> {
     })
 }
 
+/// A line of the date, and which one it is.
 fn paint_date(
     dc: &ID2D1DeviceContext,
-    style: LockClockStyle,
+    design: Design,
+    index: usize,
     line: &DateLine,
     height: f32,
 ) -> Result<()> {
-    let ink = styles::date_ink(style);
+    let ink = styles::date_ink(design.style);
     let write = |dc: &ID2D1DeviceContext, color| {
         // SAFETY: The brush and the layout live through the calls.
         unsafe {
@@ -660,6 +736,9 @@ fn paint_date(
         }
         anyhow::Ok(())
     };
+    if design.style.is_plain() {
+        return write(dc, design.date_ink(index));
+    }
     paint_shadow(dc, height * SHADOW * 0.7, |dc| {
         write(dc, rgb(0.0, 0.0, 0.0, ink.shadow))
     })?;
@@ -786,6 +865,7 @@ pub fn private_gfx() -> Result<(windows::System::DispatcherQueueController, Gfx)
 
 #[cfg(test)]
 mod tests {
+    use super::faces::{Align, Block, Part, widest};
     use super::*;
     use muelle_config::LockClockFont;
     use std::{cell::RefCell, rc::Rc};
@@ -804,13 +884,29 @@ mod tests {
         D2D1_PROPERTY_TYPE_MATRIX_5X4, D2D1CreateFactory, ID2D1Bitmap1, ID2D1Factory,
     };
 
-    const STYLES: [LockClockStyle; 5] = [
+    const STYLES: [LockClockStyle; 11] = [
         LockClockStyle::Glass,
         LockClockStyle::Frosted,
         LockClockStyle::Flip,
         LockClockStyle::Horizon,
         LockClockStyle::Bricks,
+        LockClockStyle::Hour,
+        LockClockStyle::Stack,
+        LockClockStyle::Passing,
+        LockClockStyle::Ring,
+        LockClockStyle::Layers,
+        LockClockStyle::Tall,
     ];
+
+    /// A day, as the style writes it.
+    fn example(style: LockClockStyle) -> &'static str {
+        match style {
+            LockClockStyle::Hour => "Thursday\nApril 23",
+            LockClockStyle::Stack => "Thu, April 23",
+            style if style.is_plain() => "Thursday, April 23",
+            _ => "Thu Apr 23",
+        }
+    }
 
     fn design(style: LockClockStyle) -> Design {
         Design::of(&Config {
@@ -867,24 +963,135 @@ mod tests {
 
     #[test]
     fn signs_should_follow_each_other_with_the_same_space_between() {
-        for style in designs() {
-            let (signs, width) = line_up(style, "9:41");
-            let order: String = signs.iter().map(|(sign, _)| *sign).collect();
-            assert_eq!(order, "9:41");
-            let wide = |sign: &str| line_up(style, sign).1;
-            assert!((signs[1].1 - wide("9") - style.space()).abs() < 1e-4);
-            assert!((width - signs[3].1 - wide("1")).abs() < 1e-4);
-            assert_eq!(line_up(style, "").1, 0.0);
+        for design in designs() {
+            let block = design.block(Align::Left, "9:41", &[]);
+            let whole: Vec<_> = block
+                .signs
+                .iter()
+                .filter(|placed| placed.piece.part == Part::Whole)
+                .collect();
+            let order: String = whole.iter().map(|placed| placed.piece.sign).collect();
+            let plain = match design.style {
+                LockClockStyle::Hour | LockClockStyle::Stack | LockClockStyle::Layers => "941",
+                _ => "9:41",
+            };
+            assert_eq!(order, plain, "{design:?}");
+            // The last two are side by side in every style.
+            let [.., four, one] = whole[..] else {
+                panic!("{design:?}: {order}");
+            };
+            let step = design.step(four.piece.sign, four.piece.place);
+            assert!((one.x - four.x - step).abs() < 1e-4, "{design:?}");
+            assert_eq!(one.y, four.y);
+            assert_eq!(design.block(Align::Left, "", &[]).signs, []);
         }
     }
 
     #[test]
     fn no_time_should_be_wider_than_the_widest() {
-        for style in designs() {
+        for design in designs() {
+            let date = [measures(design.style).broad; 2];
             for minute in 0..24 * 60 {
                 let time = format!("{}:{:02}", minute / 60, minute % 60);
-                assert!(line_up(style, &time).1 <= widest(style) + 1e-4, "{style:?}");
+                for lines in [&date[..], &[]] {
+                    let width = design.block(Align::Left, &time, lines).width;
+                    assert!(width <= widest(design) + 1e-4, "{design:?}");
+                }
             }
+        }
+    }
+
+    #[test]
+    fn nothing_should_reach_out_of_the_clock() {
+        let near = |one: f32, other: f32| (one - other).abs() < 1e-4;
+        for design in designs() {
+            for align in [Align::Left, Align::Middle, Align::Right] {
+                for (time, date) in [("11:11", 1.1), ("20:08", 0.3), ("4:07", 0.8)] {
+                    let told = format!("{design:?} {align:?} {time}");
+                    let block = design.block(align, time, &[date, date / 2.0]);
+                    let end = |sign: &faces::Placed| {
+                        sign.x + design.sign_width(sign.piece.sign, sign.piece.place)
+                    };
+                    let start = block.signs.iter().map(|sign| sign.x);
+                    let (left, right) = (
+                        start.fold(f32::MAX, f32::min),
+                        block.signs.iter().map(end).fold(0.0, f32::max),
+                    );
+                    assert!(left >= -1e-4 && right <= block.width + 1e-4, "{told}");
+                    if !design.style.is_plain() {
+                        assert!(near(left, 0.0) && near(right, block.width), "{told}");
+                        continue;
+                    }
+                    // What is wider, the time or its date, sets how wide it is.
+                    for (line, wide) in block.lines.iter().zip([date, date / 2.0]) {
+                        assert!(line.x >= 0.0 && line.x + wide <= block.width + 1e-4);
+                    }
+                    let (start, wide) = block.time;
+                    assert!(start <= left + 1e-4 && right <= start + wide + 1e-4);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stacked_rows_should_end_where_the_clock_is_held() {
+        let design = design(LockClockStyle::Stack);
+        let ends = |align| {
+            let block = design.block(align, "9:41", &[1.2]);
+            let of = |place: usize| {
+                let sign = block.signs.iter().find(|sign| sign.piece.place == place);
+                sign.map_or(f32::NAN, |sign| sign.x)
+            };
+            let wide = |sign, place| design.sign_width(sign, place);
+            let (hour, first, last) = (of(3), of(1), of(0));
+            (
+                hour,
+                first,
+                hour + wide('9', 3),
+                last + wide('1', 0),
+                block.width,
+            )
+        };
+        let near = |one: f32, other: f32| assert!((one - other).abs() < 1e-4, "{one} {other}");
+        let (hour, minutes, ..) = ends(Align::Left);
+        near(hour, 0.0);
+        near(minutes, 0.0);
+        let (.., hour, minutes, width) = ends(Align::Right);
+        near(hour, width);
+        near(minutes, width);
+        let (from, _, to, _, width) = ends(Align::Middle);
+        near(from, width - to);
+    }
+
+    #[test]
+    fn only_a_plain_clock_should_turn_dark_on_a_bright_wallpaper() {
+        for style in STYLES {
+            let design = design(style);
+            assert_eq!(design.on(true) != design, style.is_plain(), "{style:?}");
+            assert_eq!(design.on(false), design);
+        }
+    }
+
+    #[test]
+    fn the_marks_should_go_around_clockwise_equally_far_from_each_other() {
+        let (wide, tall) = faces::RING;
+        let at = |minute| faces::mark(minute).0;
+        let near = |(x, y): (f32, f32), to: (f32, f32)| (x - to.0).hypot(y - to.1) < 1e-3;
+        let edge = faces::MARK.0 / 2.0;
+        assert!(near(at(0), (wide / 2.0, edge)));
+        assert!(near(at(15), (wide - edge, tall / 2.0)));
+        assert!(near(at(30), (wide / 2.0, tall - edge)));
+        assert!(near(at(45), (edge, tall / 2.0)));
+        let far = |one: (f32, f32), other: (f32, f32)| (one.0 - other.0).hypot(one.1 - other.1);
+        let step = far(at(0), at(1));
+        for minute in 0..60 {
+            // Around a corner the straight way is a little shorter.
+            let next = far(at(minute), at(minute + 1));
+            assert!((step * 0.97..step * 1.001).contains(&next), "{minute}");
+            // Each of them points away from the middle.
+            let ((x, y), turn) = faces::mark(minute);
+            let out = (x - wide / 2.0) * turn.sin() - (y - tall / 2.0) * turn.cos();
+            assert!(out > tall / 2.0 - edge - 1e-3, "{minute}");
         }
     }
 
@@ -937,78 +1144,120 @@ mod tests {
             }
         }
 
+        /// How a clock with numerals `tall` pixels tall is laid out.
+        fn lay(
+            &self,
+            design: Design,
+            align: Align,
+            (time, date): (&str, &str),
+            tall: f32,
+        ) -> Result<(Block, Vec<DateLine>)> {
+            let lines = date
+                .lines()
+                .map(|line| DateLine::new(self.gfx, design.style, line, tall))
+                .collect::<Result<Vec<_>>>()?;
+            let widths: Vec<f32> = lines.iter().map(|line| line.ink.1 / tall).collect();
+            Ok((design.block(align, time, &widths), lines))
+        }
+
         /// Draws a whole clock as the window puts it together. `frost`: what
         /// shows through glass.
         fn clock(
             &self,
             design: Design,
-            (time, minute, date): (&str, u16, &str),
+            (block, lines): &(Block, Vec<DateLine>),
+            minute: u16,
             (left, top): (f32, f32),
             tall: f32,
             frost: Option<&windows::Win32::Graphics::Direct2D::ID2D1ImageBrush>,
         ) -> Result<()> {
             let dc = &self.dc;
             let style = design.style;
-            let (signs, width) = line_up(design, time);
             let room = lock_room(style, tall);
             let to = |x: f32, y: f32| {
                 // SAFETY: The matrix lives through the call.
                 unsafe { dc.SetTransform(&Matrix3x2::translation(x.round(), y.round())) };
             };
+            let (start, wide) = (left + block.time.0 * tall, block.time.1 * tall);
             if style == LockClockStyle::Horizon {
-                to(left - room, top - room - tall * styles::SKY);
-                let (cell, _) = sky_cell(style, width * tall, tall);
+                to(start - room, top - room - tall * styles::SKY);
+                let (cell, _) = sky_cell(style, wide, tall);
                 styles::paint_sky(&Page::new(self.gfx, dc, cell)?, minute)?;
             }
-            let count = signs.len();
+            if style == LockClockStyle::Ring {
+                to(left, top - measures(style).over * tall);
+                let (past, all) = (minute % 60, (0.0, 0.0));
+                plain::paint_marks(dc, 0..60, all, tall, design.to_come())?;
+                plain::paint_marks(dc, 0..past, all, tall, design.ink(1.0))?;
+                plain::paint_marks(dc, past..past + 1, all, tall, design.now())?;
+            }
             for over in [false, true] {
-                for (index, &(sign, start)) in signs.iter().enumerate() {
-                    let (x, y) = ((left + start * tall).round() - room, top - room);
-                    to(x, y);
-                    let piece = Piece {
-                        sign,
-                        place: count - 1 - index,
-                    };
-                    let shape;
-                    let cell;
+                // What two signs share goes over both.
+                let (shared, others): (Vec<_>, Vec<_>) = block
+                    .signs
+                    .iter()
+                    .partition(|sign| matches!(sign.piece.part, Part::Shared(_)));
+                for &faces::Placed { piece, x, y } in others.into_iter().chain(shared) {
+                    let at = ((left + x * tall).round() - room, top + y * tall - room);
+                    to(at.0, at.1);
+                    if style.is_plain() {
+                        if !over {
+                            continue;
+                        }
+                        let (sign, ink, glass) =
+                            plain::plain_sign(self.gfx, design, piece, tall, frost.is_some())?;
+                        if let (Some(frost), true) = (frost, glass) {
+                            self.frosted(&sign, design, frost, (at.0.round(), at.1.round()))?;
+                        }
+                        if piece.part == Part::Passed {
+                            let until = start + wide * f32::from(minute % 60) / 60.0;
+                            // SAFETY: The structure lives through the call.
+                            unsafe {
+                                dc.PushAxisAlignedClip(
+                                    &D2D_RECT_F {
+                                        left: 0.0,
+                                        top: 0.0,
+                                        right: until - at.0,
+                                        bottom: tall * 2.0,
+                                    },
+                                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                );
+                            }
+                        }
+                        fill(dc, &sign.shape, design.ink(ink))?;
+                        if piece.part == Part::Passed {
+                            // SAFETY: Takes the clip above off again.
+                            unsafe { dc.PopAxisAlignedClip() };
+                        }
+                        continue;
+                    }
                     if style.is_glass() {
-                        let sign = Sign::new(self.gfx, design.cut, sign, tall)?;
+                        let sign = Sign::new(self.gfx, design.cut, piece.sign, tall)?;
                         if !over {
                             paint_sign_shadow(dc, &sign)?;
                             continue;
                         }
-                        (shape, cell) = (Some(sign.shape), sign.cell);
-                    } else {
-                        cell = cell_of(style, sign, tall);
-                        let page = Page::new(self.gfx, dc, cell)?;
-                        if !over {
-                            styles::paint_under(&page, style, piece)?;
-                            continue;
+                        if let Some(frost) = frost {
+                            self.frosted(&sign, design, frost, (at.0.round(), at.1.round()))?;
                         }
-                        shape = None;
+                        let milk = if frost.is_some() { design.milk() } else { 0.93 };
+                        paint_light(dc, &sign, style, milk)?;
+                        continue;
                     }
-                    match shape {
-                        Some(shape) => {
-                            let sign = Sign { shape, cell };
-                            if let Some(frost) = frost {
-                                self.frosted(&sign, design, frost, (x.round(), y.round()))?;
-                            }
-                            let milk = if frost.is_some() { design.milk() } else { 0.93 };
-                            paint_light(dc, &sign, style, milk)?;
-                        }
-                        None => {
-                            styles::paint_over(&Page::new(self.gfx, dc, cell)?, style, piece)?;
-                        }
+                    let page = Page::new(self.gfx, dc, cell_of(style, piece.sign, tall))?;
+                    if over {
+                        styles::paint_over(&page, style, piece)?;
+                    } else {
+                        styles::paint_under(&page, style, piece)?;
                     }
                 }
             }
-            if !date.is_empty() {
-                let line = DateLine::new(self.gfx, style, date, tall)?;
+            for (index, (line, place)) in lines.iter().zip(&block.lines).enumerate() {
                 to(
-                    left + (width * tall - line.width) / 2.0 - line.room,
-                    top - tall * measures(style).gap - line.room - line.baseline,
+                    left + place.x * tall - line.room - line.ink.0,
+                    top + place.baseline * tall - line.room - line.baseline,
                 );
-                paint_date(dc, style, &line, tall)?;
+                paint_date(dc, design, index, line, tall)?;
             }
             to(0.0, 0.0);
             Ok(())
@@ -1024,7 +1273,13 @@ mod tests {
             at: (f32, f32),
         ) -> Result<()> {
             let dc = &self.dc;
-            let mask = blurred(dc, 0.0, |dc| paint_frost(dc, sign, design))?;
+            let mask = blurred(dc, 0.0, |dc| {
+                if design.style.is_plain() {
+                    fill(dc, &sign.shape, white(1.0))
+                } else {
+                    paint_frost(dc, sign, design)
+                }
+            })?;
             let (width, height) = sign.cell.whole();
             let whole = D2D_RECT_F {
                 left: 0.0,
@@ -1092,8 +1347,11 @@ mod tests {
     }
 
     /// "flip", or "glass:serif:75:60" with a typeface, a weight and a
-    /// translucency.
+    /// translucency. "tall!" is as on a bright wallpaper.
     fn design_named(name: &str) -> Result<Design> {
+        if let Some(name) = name.strip_suffix('!') {
+            return Ok(design_named(name)?.on(true));
+        }
         let mut parts = name.split(':');
         let mut config = Config {
             lock_clock_style: serde_json::from_value(serde_json::json!(parts.next()))?,
@@ -1113,7 +1371,9 @@ mod tests {
 
     /// Draws `MUELLE_LOCK_LINES` ("glass 12:21|flip 9:41", see `design_named`)
     /// over a picture and writes the pixels (BGRA) to `MUELLE_LOCK_PREVIEW` to look at them. The
-    /// picture is pixels too, `MUELLE_LOCK_SIZE` ("1210x710") of them.
+    /// picture is pixels too, `MUELLE_LOCK_SIZE` ("1210x710") of them. With
+    /// `MUELLE_LOCK_CORNER` they are in the bottom right corner instead of the
+    /// middle of their part of it, that far from the edges.
     #[test]
     #[ignore = "writes a preview of the lock-screen clock"]
     fn preview_lock_clock() -> Result<()> {
@@ -1125,7 +1385,9 @@ mod tests {
         let (width, height) = size.split_once('x').context("size")?;
         let lines = var("MUELLE_LOCK_LINES").unwrap_or_else(|| "glass 12:21".into());
         let tall: f32 = var("MUELLE_LOCK_HEIGHT").map_or(Ok(185.0), |tall| tall.parse())?;
-        let date = var("MUELLE_LOCK_DATE").unwrap_or_default();
+        let corner: Option<f32> = var("MUELLE_LOCK_CORNER")
+            .map(|far| far.parse())
+            .transpose()?;
         let (_queue, gfx) = private_gfx()?;
         let easel = Easel::new(&gfx, width.parse()?, height.parse()?)?;
         let wallpaper = std::fs::read(back)?;
@@ -1191,16 +1453,21 @@ mod tests {
             // Or just some digits.
             let (hours, minutes) = time.split_once(':').unwrap_or(("0", "0"));
             let minute = hours.parse::<u16>()? * 60 + minutes.parse::<u16>()?;
-            let left = (width as f32 - line_up(design, time).1 * tall) / 2.0;
-            let over = measures(design.style).over * tall;
-            let top = each * (index as f32 + 0.5) - (tall + over) / 2.0 + over;
-            easel.clock(
-                design,
-                (time, minute, &date),
-                (left, top),
-                tall,
-                Some(&toned(design)?),
-            )?;
+            let measures = measures(design.style);
+            let tall = tall * measures.scale;
+            let align = corner.map_or(Align::Middle, |_| Align::Right);
+            let laid = easel.lay(design, align, (time, example(design.style)), tall)?;
+            let (wide, over) = (laid.0.width * tall, measures.over * tall);
+            let foot = tall * (1.0 + measures.under);
+            let (left, top) = match corner {
+                Some(far) => (width as f32 - far - wide, height as f32 - far - foot),
+                None => (
+                    (width as f32 - wide) / 2.0,
+                    each * (index as f32 + 0.5) - (foot + over) / 2.0 + over,
+                ),
+            };
+            let frost = toned(design)?;
+            easel.clock(design, &laid, minute, (left, top), tall, Some(&frost))?;
         }
         std::fs::write(&out, easel.finish()?)?;
         Ok(())
@@ -1226,14 +1493,15 @@ mod tests {
                     cut: Cut { font, weight },
                     ..design(LockClockStyle::Glass)
                 };
-                let (places, wide) = line_up(design, TIME);
+                let block = design.block(Align::Left, TIME, &[]);
                 let mut path = String::new();
-                for (sign, start) in places {
+                for placed in &block.signs {
+                    let sign = placed.piece.sign;
                     let shape = crate::gfx::numerals::sign_shape(&factory, design.cut, sign)?;
-                    path += &svg_path(&shape, start * 1000.0)?;
+                    path += &svg_path(&shape, placed.x * 1000.0)?;
                 }
                 weights.push(serde_json::json!({
-                    "width": (wide * 1000.0).round() as i32, "path": path,
+                    "width": (block.width * 1000.0).round() as i32, "path": path,
                 }));
             }
             let named = serde_json::to_value(font)?;
@@ -1335,20 +1603,142 @@ mod tests {
         }
     }
 
+    /// The plain styles, which Settings draws itself too, in thousandths of the
+    /// numerals' height: the shapes of the time and what goes with it, and the
+    /// lines of the date.
+    #[test]
+    #[ignore = "writes the shapes of the plain styles for Settings"]
+    fn export_lock_faces() -> Result<()> {
+        const TALL: f32 = 200.0;
+        const MINUTE: u16 = 41;
+        let Ok(folder) = std::env::var("MUELLE_LOCK_EXPORT") else {
+            return Ok(());
+        };
+        let part = |of: f32| (of * 1000.0).round() as i32;
+        let (_queue, gfx) = private_gfx()?;
+        let easel = Easel::new(&gfx, 8, 8)?;
+        // SAFETY: The device is live.
+        let factory = unsafe { gfx._d2d.GetFactory()? };
+        let moved = |shape: &ID2D1Geometry, (x, y): (f32, f32)| -> Result<ID2D1Geometry> {
+            // From where it is in its drawing, back to an `EM`.
+            let scale = EM / TALL;
+            let place = Matrix3x2 {
+                M11: scale,
+                M12: 0.0,
+                M21: 0.0,
+                M22: scale,
+                M31: x * EM,
+                M32: y * EM,
+            };
+            // SAFETY: The matrix lives through the call.
+            Ok(unsafe { factory.CreateTransformedGeometry(shape, &place)? }.cast()?)
+        };
+        let mut faces = serde_json::Map::new();
+        for style in STYLES.into_iter().filter(|style| style.is_plain()) {
+            let design = design(style);
+            let measures = measures(style);
+            let lay = |align| -> Result<serde_json::Value> {
+                let (block, lines) = easel.lay(design, align, ("9:41", example(style)), TALL)?;
+                let mut parts = Vec::new();
+                if style == LockClockStyle::Ring {
+                    let marks = |minutes: std::ops::Range<u16>| -> String {
+                        minutes
+                            .map(|minute| {
+                                let ((x, y), turn) = faces::mark(minute);
+                                let y = y - measures.over;
+                                let half = (faces::MARK.0 - faces::MARK.1) / 2.0;
+                                let (out, up) = (turn.sin() * half, turn.cos() * half);
+                                let [left, top, right, bottom] =
+                                    [x + out, y - up, x - out, y + up].map(part);
+                                format!("M{left} {top}L{right} {bottom}")
+                            })
+                            .collect()
+                    };
+                    let line = part(faces::MARK.1);
+                    for (minutes, kind) in [
+                        (MINUTE + 1..60, "toCome"),
+                        (0..MINUTE, "solid"),
+                        (MINUTE..MINUTE + 1, "now"),
+                    ] {
+                        parts.push(serde_json::json!({
+                            "line": line, "d": marks(minutes), "kind": kind,
+                        }));
+                    }
+                }
+                let (start, wide) = block.time;
+                let until = (start + wide * f32::from(MINUTE) / 60.0) * EM;
+                for placed in &block.signs {
+                    let (sign, ink, _) =
+                        plain::plain_sign(&gfx, design, placed.piece, TALL, false)?;
+                    let room = sign.cell.room / TALL;
+                    let shape = moved(&sign.shape, (placed.x - room, placed.y - room))?;
+                    // Settings has no way to cut it off.
+                    let shape = if placed.piece.part == Part::Passed {
+                        crate::gfx::numerals::up_to(&factory, &shape, until)?
+                    } else {
+                        shape
+                    };
+                    let d = svg_path(&shape, 0.0)?;
+                    if !d.is_empty() {
+                        let ink = (f64::from(ink) * 100.0).round() / 100.0;
+                        parts.push(serde_json::json!({ "d": d, "ink": ink }));
+                    }
+                }
+                let texts: Vec<_> = lines
+                    .iter()
+                    .zip(&block.lines)
+                    .zip(example(style).lines())
+                    .enumerate()
+                    .map(|(index, ((line, place), text))| {
+                        serde_json::json!({
+                            "x": part(place.x - line.ink.0 / TALL),
+                            "y": part(place.baseline), "text": text, "quiet": index > 0,
+                        })
+                    })
+                    .collect();
+                Ok(serde_json::json!({
+                    "width": part(block.width), "parts": parts, "texts": texts,
+                }))
+            };
+            let named = serde_json::to_value(style)?;
+            let name = named.as_str().context("a style without a name")?;
+            // Only the rows over each other are not the same wherever they are.
+            let mut sides = serde_json::Map::new();
+            sides.insert("center".into(), lay(Align::Middle)?);
+            if style == LockClockStyle::Stack {
+                sides.insert("left".into(), lay(Align::Left)?);
+                sides.insert("right".into(), lay(Align::Right)?);
+            }
+            let scale = (f64::from(measures.scale) * 100.0).round() / 100.0;
+            faces.insert(
+                name.into(),
+                serde_json::json!({
+                    "scale": scale, "over": part(measures.over), "under": part(measures.under),
+                    "date": part(measures.date), "sides": sides,
+                }),
+            );
+        }
+        std::fs::write(
+            std::path::Path::new(&folder).join("faces.json"),
+            serde_json::to_string(&faces)?,
+        )?;
+        Ok(())
+    }
+
     /// Draws each of the other styles on nothing, for the pictures in Settings:
     /// see `scripts/Export-ClockStyles.ps1`, which turns them into PNG files.
     #[test]
     #[ignore = "writes the pictures of the styles for Settings"]
     fn export_lock_styles() -> Result<()> {
         const TALL: f32 = 160.0;
-        const TIME: (&str, u16, &str) = ("9:41", 9 * 60 + 41, "");
+        const TIME: (&str, u16) = ("9:41", 9 * 60 + 41);
         let Ok(folder) = std::env::var("MUELLE_LOCK_EXPORT") else {
             return Ok(());
         };
         let folder = std::path::PathBuf::from(folder);
         let mut described = serde_json::Map::new();
         let (_queue, gfx) = private_gfx()?;
-        for style in STYLES {
+        for style in STYLES.into_iter().filter(|style| !style.is_plain()) {
             let named = serde_json::to_value(style)?;
             let name = named.as_str().context("a style without a name")?;
             let Measures {
@@ -1370,7 +1760,8 @@ mod tests {
                 continue;
             }
             let design = design(style);
-            let (room, wide) = (lock_room(style, TALL), line_up(design, TIME.0).1);
+            let block = design.block(Align::Left, TIME.0, &[]);
+            let (room, wide) = (lock_room(style, TALL), block.width);
             // The date is not in the picture: Settings writes it.
             let above = if style == LockClockStyle::Horizon {
                 over
@@ -1380,7 +1771,8 @@ mod tests {
             let width = (wide * TALL + room * 2.0).ceil();
             let height = ((1.0 + above) * TALL + room * 2.0).ceil();
             let easel = Easel::new(&gfx, width as u32, height as u32)?;
-            easel.clock(design, TIME, (room, room + above * TALL), TALL, None)?;
+            let at = (room, room + above * TALL);
+            easel.clock(design, &(block, Vec::new()), TIME.1, at, TALL, None)?;
             std::fs::write(folder.join(format!("{name}.bgra")), easel.finish()?)?;
             described.insert(
                 name.into(),

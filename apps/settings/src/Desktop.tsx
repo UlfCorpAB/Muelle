@@ -60,7 +60,8 @@ export function Desktop({ config, wallpaper, topic, onPick }: {
     {wallpaper ? <img className="preview-wallpaper" src={wallpaper} alt="" /> : null}
     {clock.on ? <span className="desktop-clock" {...thing("clocks")}
       style={config.dockPosition === "bottom" ? undefined : { [config.dockPosition]: DOCK - 10 }}>
-      <LockClockFace style={clock.style} glass={clock.glass} placement={clock.placement} height={LOCK_CLOCK_SHARE[clock.size]} date={EXAMPLE_DATE} />
+      <LockClockFace style={clock.style} glass={clock.glass} placement={clock.placement} height={LOCK_CLOCK_SHARE[clock.size]}
+        date={EXAMPLE_DATE} wallpaper={wallpaper} />
     </span> : null}
     {config.desktopClock ?? true ? <ClockWidget config={config} {...thing("clocks")} /> : null}
     {topic === "windows" ? <span className="desktop-window" {...thing("windows")}><i /><i /><i /></span> : null}

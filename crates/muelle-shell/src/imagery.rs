@@ -1,13 +1,17 @@
 //! Bounded Windows image decoding for small UI previews, off the UI thread.
 use crate::icons::IconImage;
-use windows::Win32::{
-    Graphics::Imaging::{
-        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
-        WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
-        WICDecodeMetadataCacheOnDemand,
+use windows::{
+    Win32::{
+        Foundation::RECT,
+        Graphics::Imaging::{
+            CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
+            WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
+            WICDecodeMetadataCacheOnDemand,
+        },
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
+        UI::Shell::{IDesktopWallpaper, SHCreateMemStream},
     },
-    System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
-    UI::Shell::SHCreateMemStream,
+    core::{PCWSTR, PWSTR},
 };
 
 /// Caller initializes COM. Limits are checked before decoding pixels; only a
@@ -216,20 +220,39 @@ pub fn circular(image: IconImage) -> IconImage {
 /// small decoded preview leaves this function; its local path is not exposed.
 #[must_use]
 pub fn wallpaper_preview(window: isize) -> Option<IconImage> {
-    use windows::{
-        Win32::{
-            Foundation::{HWND, RPC_E_CHANGED_MODE},
-            Graphics::Gdi::{
-                GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-            },
-            System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
-            UI::HiDpi::{
+    use windows::Win32::{
+        Foundation::HWND,
+        Graphics::Gdi::{
+            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        },
+    };
+    with_wallpapers(|desktop| {
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: Read-only monitor query; the structure lives for the call.
+        let known = unsafe {
+            let monitor = MonitorFromWindow(HWND(window as *mut _), MONITOR_DEFAULTTONEAREST);
+            GetMonitorInfoW(monitor, &mut info).as_bool()
+        };
+        let path = known.then(|| wallpaper_path(desktop, info.rcMonitor))??;
+        wallpaper_picture(desktop, &path)
+    })
+}
+
+/// Asks Windows about its wallpapers. Blocks: not for the UI thread.
+pub(crate) fn with_wallpapers<T>(ask: impl FnOnce(&IDesktopWallpaper) -> Option<T>) -> Option<T> {
+    use windows::Win32::{
+        Foundation::RPC_E_CHANGED_MODE,
+        System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
+        UI::{
+            HiDpi::{
                 DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
                 SetThreadDpiAwarenessContext,
             },
-            UI::Shell::{DesktopWallpaper, IDesktopWallpaper},
+            Shell::DesktopWallpaper,
         },
-        core::{PCWSTR, PWSTR},
     };
     struct Apartment(bool);
     impl Drop for Apartment {
@@ -240,7 +263,6 @@ pub fn wallpaper_preview(window: isize) -> Option<IconImage> {
             }
         }
     }
-    struct Text(PWSTR);
     struct DpiContext(DPI_AWARENESS_CONTEXT);
     impl Drop for DpiContext {
         fn drop(&mut self) {
@@ -252,14 +274,7 @@ pub fn wallpaper_preview(window: isize) -> Option<IconImage> {
             }
         }
     }
-    impl Drop for Text {
-        fn drop(&mut self) {
-            // SAFETY: GetWallpaper/GetMonitorDevicePathAt allocate with COM.
-            unsafe { CoTaskMemFree(Some(self.0.0.cast())) };
-        }
-    }
-    // SAFETY: Read-only monitor/desktop queries; allocated strings and COM
-    // objects are scoped inside the apartment. No shell thumbnail handlers.
+    // SAFETY: The COM object is scoped inside the apartment.
     unsafe {
         let initialized = CoInitializeEx(None, COINIT_MULTITHREADED);
         if initialized.is_err() && initialized != RPC_E_CHANGED_MODE {
@@ -271,53 +286,66 @@ pub fn wallpaper_preview(window: isize) -> Option<IconImage> {
         let _dpi = DpiContext(SetThreadDpiAwarenessContext(
             DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         ));
-        let desktop: IDesktopWallpaper = CoCreateInstance(
-            &DesktopWallpaper,
-            None,
-            windows::Win32::System::Com::CLSCTX_ALL,
-        )
-        .ok()?;
-        let monitor = MonitorFromWindow(HWND(window as *mut _), MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
-            return None;
-        }
-        let monitor_count = desktop.GetMonitorDevicePathCount().ok()?;
-        let mut path = None;
-        for index in 0..monitor_count.min(64) {
+        let desktop: IDesktopWallpaper =
+            CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL).ok()?;
+        ask(&desktop)
+    }
+}
+
+struct Text(PWSTR);
+impl Drop for Text {
+    fn drop(&mut self) {
+        // SAFETY: GetWallpaper/GetMonitorDevicePathAt allocate with COM.
+        unsafe { CoTaskMemFree(Some(self.0.0.cast())) };
+    }
+}
+
+/// The file shown on the display with these bounds. Empty: it has none, and
+/// shows the background colour.
+pub(crate) fn wallpaper_path(desktop: &IDesktopWallpaper, screen: RECT) -> Option<String> {
+    // SAFETY: Read-only desktop queries; allocated strings are freed by `Text`.
+    unsafe {
+        for index in 0..desktop.GetMonitorDevicePathCount().ok()?.min(64) {
             let id = Text(desktop.GetMonitorDevicePathAt(index).ok()?);
             if id.0.is_null() {
                 continue;
             }
-            if desktop.GetMonitorRECT(PCWSTR(id.0.0)).ok()? == info.rcMonitor {
+            if desktop.GetMonitorRECT(PCWSTR(id.0.0)).ok()? == screen {
                 let wallpaper = Text(desktop.GetWallpaper(PCWSTR(id.0.0)).ok()?);
-                if !wallpaper.0.is_null() {
-                    path = wallpaper.0.to_string().ok();
+                if wallpaper.0.is_null() {
+                    return Some(String::new());
                 }
-                break;
+                return wallpaper.0.to_string().ok();
             }
         }
-        let path = path.filter(|path| !path.is_empty())?;
-        if let Some(image) = read_wallpaper_image(std::path::Path::new(&path)) {
-            return Some(image);
-        }
-        // Windows can retain a displayed image after its original was removed.
-        // Its shared local cache is only safe for a single or unified wallpaper;
-        // never substitute another monitor's image or a solid-color desktop.
-        let shared = monitor_count == 1 || {
-            let wallpaper = Text(desktop.GetWallpaper(PCWSTR::null()).ok()?);
-            !wallpaper.0.is_null() && wallpaper.0.to_string().ok()?.eq_ignore_ascii_case(&path)
-        };
-        if !shared {
-            return None;
-        }
-        let cached = std::path::PathBuf::from(std::env::var_os("APPDATA")?)
-            .join("Microsoft/Windows/Themes/TranscodedWallpaper");
-        read_wallpaper_image(&cached)
     }
+    None
+}
+
+/// A small copy of it. No shell thumbnail handlers.
+pub(crate) fn wallpaper_picture(desktop: &IDesktopWallpaper, path: &str) -> Option<IconImage> {
+    if path.is_empty() {
+        return None;
+    }
+    if let Some(image) = read_wallpaper_image(std::path::Path::new(path)) {
+        return Some(image);
+    }
+    // Windows can retain a displayed image after its original was removed.
+    // Its shared local cache is only safe for a single or unified wallpaper;
+    // never substitute another monitor's image or a solid-color desktop.
+    // SAFETY: Read-only desktop queries; the allocated string is freed by `Text`.
+    let shared = unsafe {
+        desktop.GetMonitorDevicePathCount().ok()? == 1 || {
+            let wallpaper = Text(desktop.GetWallpaper(PCWSTR::null()).ok()?);
+            !wallpaper.0.is_null() && wallpaper.0.to_string().ok()?.eq_ignore_ascii_case(path)
+        }
+    };
+    if !shared {
+        return None;
+    }
+    let cached = std::path::PathBuf::from(std::env::var_os("APPDATA")?)
+        .join("Microsoft/Windows/Themes/TranscodedWallpaper");
+    read_wallpaper_image(&cached)
 }
 
 /// Best-effort local file only: never follow a network wallpaper path. COM must

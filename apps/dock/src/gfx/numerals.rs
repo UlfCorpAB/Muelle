@@ -9,7 +9,7 @@
 //! as they get heavier.
 use super::*;
 use muelle_config::LockClockFont;
-use std::{cell::RefCell, collections::HashMap};
+use std::cell::RefCell;
 use windows::Win32::Graphics::Direct2D::{
     Common::{
         D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN, D2D1_FILL_MODE, D2D1_FILL_MODE_ALTERNATE,
@@ -19,6 +19,9 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_COMBINE_MODE, D2D1_COMBINE_MODE_EXCLUDE, D2D1_COMBINE_MODE_INTERSECT,
     D2D1_COMBINE_MODE_UNION, ID2D1Factory, ID2D1Geometry,
 };
+
+#[path = "tall.rs"]
+mod tall;
 
 /// The height of a numeral. Everything else here is a part of it.
 pub const EM: f32 = 1000.0;
@@ -57,6 +60,20 @@ pub struct Cut {
     pub font: LockClockFont,
     /// From 0 to 100.
     pub weight: u8,
+}
+
+/// What numerals are cut from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    Cut(Cut),
+    /// Much taller than they are wide, for the clock's style of that name.
+    Tall,
+}
+
+impl From<Cut> for Face {
+    fn from(cut: Cut) -> Self {
+        Self::Cut(cut)
+    }
 }
 
 /// Where a path goes next.
@@ -1239,7 +1256,11 @@ impl Shapes {
 /// How wide a sign of a time is, a digit or the colon, for numerals of height
 /// one.
 #[must_use]
-pub fn sign_width(cut: Cut, sign: char) -> f32 {
+pub fn sign_width(face: impl Into<Face>, sign: char) -> f32 {
+    let cut = match face.into() {
+        Face::Cut(cut) => cut,
+        Face::Tall => return tall::width(sign),
+    };
     let strokes = Strokes::of(cut);
     let Some(digit) = sign.to_digit(10) else {
         return strokes.dot();
@@ -1254,39 +1275,82 @@ pub fn sign_width(cut: Cut, sign: char) -> f32 {
 
 /// The space between two signs.
 #[must_use]
-pub fn sign_space(cut: Cut) -> f32 {
-    Strokes::of(cut).space()
+pub fn sign_space(face: impl Into<Face>) -> f32 {
+    match face.into() {
+        Face::Cut(cut) => Strokes::of(cut).space(),
+        Face::Tall => tall::SPACE,
+    }
 }
 
-/// The outlines of the typeface in use. Finding one takes longer than drawing
-/// it, and how clear the glass is does not change them.
+/// The outlines in use. Finding one takes longer than drawing it, and how clear
+/// the glass is does not change them.
 #[derive(Clone, Default)]
-pub struct Outlines(RefCell<(Option<Cut>, HashMap<char, ID2D1Geometry>)>);
+pub struct Outlines(RefCell<Vec<(Face, char, ID2D1Geometry)>>);
 
 impl Outlines {
+    /// Enough for the signs of the styles that mix two weights. A slider goes
+    /// through far more on its way.
+    const MOST: usize = 48;
+
     /// See [`sign_shape`]; always from the same `factory`.
-    pub fn of(&self, factory: &ID2D1Factory, cut: Cut, sign: char) -> Result<ID2D1Geometry> {
-        let (of, known) = &mut *self.0.borrow_mut();
-        if *of != Some(cut) {
-            known.clear();
-            *of = Some(cut);
-        }
-        if let Some(shape) = known.get(&sign) {
+    pub fn of(
+        &self,
+        factory: &ID2D1Factory,
+        face: impl Into<Face>,
+        sign: char,
+    ) -> Result<ID2D1Geometry> {
+        let face = face.into();
+        let known = &mut *self.0.borrow_mut();
+        if let Some((.., shape)) = known
+            .iter()
+            .find(|(of, drawn, _)| (*of, *drawn) == (face, sign))
+        {
             return Ok(shape.clone());
         }
-        let shape = sign_shape(factory, cut, sign)?;
-        known.insert(sign, shape.clone());
+        let shape = sign_shape(factory, face, sign)?;
+        if known.len() == Self::MOST {
+            known.clear();
+        }
+        known.push((face, sign, shape.clone()));
         Ok(shape)
     }
 }
 
 /// The outline of a digit, or of the colon.
-pub fn sign_shape(factory: &ID2D1Factory, cut: Cut, sign: char) -> Result<ID2D1Geometry> {
+pub fn sign_shape(
+    factory: &ID2D1Factory,
+    face: impl Into<Face>,
+    sign: char,
+) -> Result<ID2D1Geometry> {
     let shapes = Shapes::new(factory.clone());
-    match sign.to_digit(10) {
-        Some(digit) => shapes.numeral(cut, digit),
-        None => shapes.colon(cut),
+    match (face.into(), sign.to_digit(10)) {
+        (Face::Tall, _) => shapes.tall(sign),
+        (Face::Cut(cut), Some(digit)) => shapes.numeral(cut, digit),
+        (Face::Cut(cut), None) => shapes.colon(cut),
     }
+}
+
+/// What two shapes have in common, with the second one moved to the right `by`.
+pub fn shared(
+    factory: &ID2D1Factory,
+    one: &ID2D1Geometry,
+    other: &ID2D1Geometry,
+    by: f32,
+) -> Result<ID2D1Geometry> {
+    let shapes = Shapes::new(factory.clone());
+    // SAFETY: The matrix lives through the call.
+    let moved =
+        unsafe { factory.CreateTransformedGeometry(other, &Matrix3x2::translation(by, 0.0))? };
+    shapes.combine(one, &moved.cast()?, D2D1_COMBINE_MODE_INTERSECT)
+}
+
+/// What is left of a shape up to `right`.
+#[cfg(test)]
+pub fn up_to(factory: &ID2D1Factory, shape: &ID2D1Geometry, right: f32) -> Result<ID2D1Geometry> {
+    let shapes = Shapes::new(factory.clone());
+    let all = area(-FAR, -FAR, right / EM, FAR);
+    let page = shapes.paths(&[Path::block(&all)])?;
+    shapes.combine(shape, &page, D2D1_COMBINE_MODE_INTERSECT)
 }
 
 /// The part of `shape` that shows once it is moved by `by` and laid over
@@ -1328,6 +1392,22 @@ mod tests {
                         assert!(near(bounds.bottom, EM), "{told}");
                     }
                 }
+            }
+        }
+        for sign in "0123456789:".chars() {
+            let shape = sign_shape(&factory, Face::Tall, sign)?;
+            // SAFETY: Only measures the shape.
+            let bounds = unsafe { shape.GetBounds(None)? };
+            let told = format!("{sign}: {bounds:?}");
+            let near = |found: f32, expected: f32| (found - expected).abs() < 8.0;
+            assert!(near(bounds.left, 0.0), "{told}");
+            assert!(
+                near(bounds.right, sign_width(Face::Tall, sign) * EM),
+                "{told}"
+            );
+            if sign != ':' {
+                assert!(near(bounds.top, 0.0), "{told}");
+                assert!(near(bounds.bottom, EM), "{told}");
             }
         }
         Ok(())
@@ -1415,7 +1495,7 @@ mod tests {
     }
 
     #[test]
-    fn outlines_should_be_kept_until_the_typeface_changes() -> Result<()> {
+    fn outlines_should_be_kept_and_not_pile_up() -> Result<()> {
         // SAFETY: A private factory; nothing is drawn.
         let factory: ID2D1Factory =
             unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
@@ -1428,7 +1508,12 @@ mod tests {
         assert_eq!(outlines.of(&factory, cut(50), '6')?, first);
         assert_ne!(outlines.of(&factory, cut(50), '9')?, first);
         assert_ne!(outlines.of(&factory, cut(51), '6')?, first);
-        assert_eq!(outlines.0.borrow().1.len(), 1, "only those in use");
+        // Those of two weights are kept side by side, and never too many.
+        assert_eq!(outlines.of(&factory, cut(50), '6')?, first);
+        for weight in 0..100 {
+            outlines.of(&factory, cut(weight), '1')?;
+            assert!(outlines.0.borrow().len() <= Outlines::MOST);
+        }
         Ok(())
     }
 

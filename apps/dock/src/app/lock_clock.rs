@@ -3,7 +3,7 @@
 //! `crate::lock_clock`.
 use super::{
     App,
-    desktop::{set_timer, stop_timer},
+    desktop::{post, set_timer, stop_timer},
     millis,
 };
 use crate::{
@@ -14,10 +14,20 @@ use anyhow::Result;
 use chrono::Timelike;
 use muelle_config::Config;
 use muelle_core::{clock::until_next_minute, frame::DockEdge, layout::Rect, spring::Spring};
-use muelle_shell::{desktop_layer, dock_link::ClockLooks, system};
-use std::time::{Duration, Instant};
-use windows::Win32::Foundation::RECT;
+use muelle_shell::{desktop_layer, dock_link::ClockLooks, system, wallpaper_light};
+use std::{
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::WM_APP};
 
+/// It is known how bright the wallpaper is under the clock.
+pub(super) const LIGHT: u32 = WM_APP + 131;
+/// Until the dock has had the time to hear it.
+pub(super) const LIGHT_TIMER: usize = 47;
+const LIGHT_MS: u32 = 10;
+/// The last answer, with the ticket of its question.
+static HEARD: Mutex<Option<(Answer, u32)>> = Mutex::new(None);
 /// The next minute.
 pub(super) const MINUTE_TIMER: usize = 33;
 /// What the last minute left has faded out.
@@ -27,8 +37,69 @@ const FADED_MS: u32 = 600;
 /// what it showed.
 const MOVING: Duration = Duration::from_secs(1);
 
+/// What a clock of one plain ink stands on. Reading the wallpaper takes a
+/// while, so it is done on a thread.
+#[derive(Default)]
+struct Ground {
+    /// Where it was last asked for: a display, and the clock's part of it.
+    place: Option<(RECT, RECT)>,
+    ticket: u32,
+    answer: Option<Answer>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    Dark,
+    Bright,
+    /// Windows did not say. It may a little later, as when it has just started.
+    Unknown,
+}
+
+impl Answer {
+    const fn of(bright: Option<bool>) -> Self {
+        match bright {
+            Some(false) => Self::Dark,
+            Some(true) => Self::Bright,
+            None => Self::Unknown,
+        }
+    }
+}
+
+impl Ground {
+    /// Whether it is bright there, as far as is known. Asks if it has not been
+    /// asked for that place.
+    fn is_bright(&mut self, screen: RECT, area: RECT) -> Option<bool> {
+        if self.place != Some((screen, area)) {
+            self.place = Some((screen, area));
+            self.ticket = self.ticket.wrapping_add(1);
+            let ticket = self.ticket;
+            std::thread::spawn(move || {
+                let answer = Answer::of(wallpaper_light::is_bright(screen, area));
+                let mut heard = HEARD.lock().unwrap_or_else(PoisonError::into_inner);
+                keep_latest(&mut heard, answer, ticket);
+                post(LIGHT, 0, 0);
+            });
+        }
+        self.answer.map(|answer| answer == Answer::Bright)
+    }
+
+    /// Takes an answer, if it is to the last question. Says whether it is news.
+    fn hear(&mut self, answer: Answer, ticket: u32) -> bool {
+        if ticket != self.ticket {
+            return false;
+        }
+        // What was known before is a better guess than none.
+        let known = match (answer, self.answer) {
+            (Answer::Unknown, Some(Answer::Bright | Answer::Dark)) => self.answer,
+            _ => Some(answer),
+        };
+        std::mem::replace(&mut self.answer, known) != known
+    }
+}
+
 pub(super) struct State {
     view: Option<LockClock>,
+    ground: Ground,
     /// How far it stands over its place, in pixels, for the dock that came up
     /// under it. The same spring as the dock's slide: they move as one.
     lift: Spring,
@@ -42,6 +113,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             view: None,
+            ground: Ground::default(),
             lift: Spring::at(0.0, 1.0),
             drawn: 0.0,
             shown: None,
@@ -123,7 +195,10 @@ impl App {
     }
 
     pub(super) fn remove_lock_clock(&mut self) {
-        self.lock_clock = State::default();
+        self.lock_clock = State {
+            ground: std::mem::take(&mut self.lock_clock.ground),
+            ..State::default()
+        };
         stop_timer(MINUTE_TIMER);
         stop_timer(FADED_TIMER);
     }
@@ -133,24 +208,33 @@ impl App {
             // No display for now.
             return Ok(());
         };
-        let spot = spot(
+        let mut spot = spot(
             Design::of(&self.config),
             self.config.lock_clock_placement,
             self.config.lock_clock_size,
             &monitor,
         );
+        if spot.design.style.is_plain() {
+            let ground = &mut self.lock_clock.ground;
+            let Some(bright) = ground.is_bright(monitor.screen, spot.area()) else {
+                // What there was stays until it is known, which is soon.
+                return Ok(());
+            };
+            spot.design = spot.design.on(bright);
+        }
         let glass = crate::appearance::current().glass;
         let animate = self.lock_clock_can_animate();
         let moved = self.lock_clock.view.as_ref().map(LockClock::spot) != Some(spot);
         match &mut self.lock_clock.view {
             Some(clock) => {
-                if clock.arrange(&self.gfx, spot, glass, animate)? {
+                let reading = Reading::now(spot.design.style);
+                if clock.arrange(&self.gfx, spot, glass, reading, animate)? {
                     set_timer(FADED_TIMER, FADED_MS);
                 }
             }
             None => {
                 let mut clock = LockClock::new(&self.gfx, spot, glass)?;
-                clock.tell(&self.gfx, Reading::now(), false)?;
+                clock.tell(&self.gfx, Reading::now(spot.design.style), false)?;
                 self.lock_clock.view = Some(clock);
                 self.lock_clock.drawn = 0.0;
             }
@@ -163,6 +247,30 @@ impl App {
         }
         wait_for_the_next_minute();
         Ok(())
+    }
+
+    /// The wallpaper may be another one.
+    pub(super) fn look_under_lock_clock(&mut self) {
+        let ground = &mut self.lock_clock.ground;
+        if ground.place.take().is_none() {
+            return;
+        }
+        if self.config.lock_clock && self.config.lock_clock_style.is_plain() {
+            self.sync_lock_clock();
+        } else {
+            // To be asked again when it matters.
+            ground.answer = None;
+        }
+    }
+
+    pub(super) fn look_at_the_light(&mut self) {
+        stop_timer(LIGHT_TIMER);
+        let heard = HEARD.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some((answer, ticket)) = heard
+            && self.lock_clock.ground.hear(answer, ticket)
+        {
+            self.sync_desktop();
+        }
     }
 
     /// How far the clock has to be over its place for the dock as it is, or as
@@ -224,15 +332,21 @@ impl App {
     /// Brings the clock up to date. Behind other windows it is without the
     /// fade, so that it is right as soon as they are gone.
     pub(super) fn update_lock_clock(&mut self) -> Result<()> {
-        let Some(clock) = &self.lock_clock.view else {
+        if self.lock_clock.view.is_none() {
             return Ok(());
-        };
+        }
         if self.desktop.locked {
             stop_timer(MINUTE_TIMER);
             return Ok(());
         }
         wait_for_the_next_minute();
-        let reading = Reading::now();
+        if self.lock_clock.ground.answer == Some(Answer::Unknown) {
+            self.look_under_lock_clock();
+        }
+        let Some(clock) = &self.lock_clock.view else {
+            return Ok(());
+        };
+        let reading = Reading::now(clock.spot().design.style);
         if reading == *clock.reading() {
             return Ok(());
         }
@@ -270,6 +384,19 @@ impl App {
     }
 }
 
+/// Of two that wait to be heard, the one to the last question: an earlier one
+/// can take longer.
+fn keep_latest(heard: &mut Option<(Answer, u32)>, answer: Answer, ticket: u32) {
+    if heard.is_none_or(|(_, other)| other <= ticket) {
+        *heard = Some((answer, ticket));
+    }
+}
+
+/// Called even while the dock is busy: the timer goes on until it is not.
+pub(super) fn light_is_known() {
+    set_timer(LIGHT_TIMER, LIGHT_MS);
+}
+
 fn wait_for_the_next_minute() {
     let now = chrono::Local::now().time();
     let seconds = f64::from(now.num_seconds_from_midnight()) + f64::from(now.nanosecond()) / 1e9;
@@ -288,6 +415,29 @@ mod tests {
     use anyhow::Context as _;
     use muelle_config::{ClockSize, LockClockPlacement};
     use system::Monitor;
+
+    #[test]
+    fn only_the_last_answer_about_the_wallpaper_should_count() {
+        let mut ground = Ground {
+            ticket: 7,
+            ..Ground::default()
+        };
+        assert!(!ground.hear(Answer::Bright, 6), "of another place");
+        assert_eq!(ground.answer, None);
+        assert!(ground.hear(Answer::Unknown, 7));
+        assert!(ground.hear(Answer::Bright, 7));
+        assert!(!ground.hear(Answer::Bright, 7), "nothing new");
+        // Without an answer it stays as it was.
+        assert!(!ground.hear(Answer::Unknown, 7));
+        assert_eq!(ground.answer, Some(Answer::Bright));
+
+        let mut heard = None;
+        keep_latest(&mut heard, Answer::Bright, 3);
+        keep_latest(&mut heard, Answer::Dark, 2);
+        assert_eq!(heard, Some((Answer::Bright, 3)), "a late answer");
+        keep_latest(&mut heard, Answer::Dark, 4);
+        assert_eq!(heard, Some((Answer::Dark, 4)));
+    }
 
     /// A dock and a clock past the edge of the displays: none of it is shown.
     #[test]

@@ -371,12 +371,25 @@ cd apps\settings; pnpm test; pnpm build
 
 23. **Lock Screen clock on the desktop** (2026-12-23, from the owner's macOS screenshot): the date
     and the time in large numerals on the primary display, behind every window; clicks go through
-    it. Settings → Clocks: switch, five styles, four places, three sizes.
+    it. Settings → Clocks: switch, eleven styles, four places, three sizes.
     - `apps/dock/src/lock_clock.rs` (the window, how signs change), `lock_clock/placement.rs`
       (sizes and places), `app/lock_clock.rs` (life cycle; one timer a minute, no animation in
-      between), `gfx/lock_clock.rs` (`Measures` per style, `line_up`, the two glass styles),
-      `gfx/lock_styles.rs` (the other three), `gfx/numerals.rs` (the glass numerals). All drawn here:
-      no Apple artwork, and no Apple font (its licence allows mock-ups only).
+      between), `gfx/lock_clock.rs` (`Measures` per style, the two glass styles), `gfx/lock_faces.rs`
+      (`Design::block`: where every sign and line of the date goes, for all styles), `gfx/lock_plain.rs`
+      (the six in one plain ink), `gfx/lock_styles.rs` (Flip, Horizon, Bricks), `gfx/numerals.rs` (the
+      numerals) and `gfx/tall.rs` (Tall's own). All drawn here: no Apple artwork, and no Apple font (its
+      licence allows mock-ups only).
+    - **The six plain styles** (2027-01-02; the owner asked for "posh" ones, turned down serif and metal, and meant
+      what Apple itself would approve of): `hour` (Big Hour), `stack`, `passing` (Passing Hour: filled as far as the
+      hour has gone), `ring` (Minute Ring: a mark a minute, the one in orange is now), `layers`, `tall`. The rules they
+      follow: sans-serif, medium to bold, no shadow, frame or ornament, one colour at most and only with a meaning;
+      what matters less is frosted glass in the same shape. `LockClockStyle::is_plain` tells them apart.
+    - **Their ink** is white, or nearly black where the wallpaper is bright under the clock (`Design::dark`), by itself.
+      `crates/muelle-shell/src/wallpaper_light.rs` measures it on a thread (`Ground` in `app/lock_clock.rs`) when the
+      wallpaper, the place or the size changes; from a mean of 0.62 on it is dark. `light_of_a_folder` (ignored test)
+      prints it for pictures. Settings measures its own small wallpaper the same way (`src/light.ts`).
+    - A sign of the time is a `Piece` with a `Part`: `Passed` is the solid copy that Passing Hour cuts off with a clip,
+      `Shared` what two sheets of Layers have in common.
     - **In a corner it rises with the dock** (2027-01-02, the owner's choice; `app/lock_clock.rs`): when a
       hidden bottom dock comes out under it, it goes up by as much as needed to stay `GAP` (24 px on their
       display) over the dock, in step with it, and settles back. Its margins at rest are as they were.
@@ -408,18 +421,18 @@ cd apps\settings; pnpm test; pnpm build
       change of a drag, not the last. The window is as wide as the widest thickness needs (`widest_of_all`), so that it
       does not move. `native_lock_clock_should_keep_up_with_a_slider` prints how long a step takes.
     - Settings draws the glass numerals itself from `src/assets/clock/numerals.json`, their outlines
-      in steps of ten, written by `scripts/Export-ClockStyles.ps1` too: there is no `glass.png`.
+      in steps of ten, and the plain styles from `faces.json`; both written by `scripts/Export-ClockStyles.ps1` too.
     - Both show the wallpaper frosted through the numerals' own shape (`Gfx::shaped_backdrop`, as strong
       as `paint_frost` says); without glass they are drawn milkier.
-    - Styles: `glass`; `frosted`; `flip` (the cards turn over, `turn_over`); `horizon` (the sun from 6 to 18, the moon from 18
+    - The others: `flip` (the cards turn over, `turn_over`); `horizon` (the sun from 6 to 18, the moon from 18
       to 6: fixed hours, not the real sunrise); `bricks` (drop in). They come in only when a digit
       changes, or when the style is chosen, and only while the clock is in view. Neon, Constellation and Tide
       were removed on 2027-01-02 at the owner's wish; a config naming one reads as `glass` (`serde(other)`).
     - A new style: a variant of `LockClockStyle` (`muelle-config`, `apps/settings/src/config.ts`),
-      its `Measures`, `paint_under`/`paint_over`/`date_ink`, then `scripts/Export-ClockStyles.ps1`
+      its `Measures`, its place in `block`, `paint_under`/`paint_over`/`date_ink` (or `is_plain`), then `scripts/Export-ClockStyles.ps1`
       (the dock's code draws the pictures of the gallery in Settings: run it after any change of
       looks), `LOCK_CLOCKS` in `visuals.tsx`, the gallery in `pages/clocks.tsx`, and its name in `en.json`.
-    - To look at one over a picture: the ignored test `preview_lock_clock`. To see a digit change:
+    - To look at one over a picture: the ignored test `preview_lock_clock` ("tall! 9:41" is in dark ink). To see a digit change:
       `native_lock_clock_changes_in_every_style` does it in a real window past the edge of the
       displays, and writes the frames (BGRA) to `MUELLE_LOCK_FRAMES`.
     - Config: `lockClock` (on), `lockClockStyle` (`glass`), `lockClockPlacement` (`center`),

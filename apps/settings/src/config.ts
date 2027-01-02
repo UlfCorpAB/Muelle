@@ -8,7 +8,9 @@ export type DockPosition = "left" | "bottom" | "right";
 /** By the dock, or in the middle of its display. */
 export type StartMenuPlace = "dock" | "center";
 /** How the lock-screen clock looks, and where it is on the primary display. */
-export type LockClockStyle = "glass" | "frosted" | "flip" | "horizon" | "bricks";
+/** In one plain ink: white, or dark on a bright wallpaper. */
+export type PlainClock = "hour" | "stack" | "passing" | "ring" | "layers" | "tall";
+export type LockClockStyle = "glass" | "frosted" | "flip" | "horizon" | "bricks" | PlainClock;
 /** The styles cut from glass: in a typeface, as thick and as clear as wanted. */
 export const isGlassClock = (style: LockClockStyle): style is "glass" | "frosted" => style === "glass" || style === "frosted";
 /** The typeface of the glass one. */

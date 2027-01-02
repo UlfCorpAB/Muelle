@@ -734,6 +734,7 @@ pub(super) unsafe extern "system" fn wndproc(
             BACKDROP_PENDING.store(false, Ordering::Relaxed);
             with_app("cristal del fondo de pantalla", |app| {
                 app.wallpaper_changed();
+                app.look_under_lock_clock();
                 app.refresh_backdrops()
             });
         }
@@ -939,6 +940,11 @@ pub(super) unsafe extern "system" fn wndproc(
         super::start_panel::KEY => with_app_then("menú de inicio", App::start_key),
         super::start_panel::READ => with_app_then("menú de inicio", App::start_read),
         super::start_panel::PICTURES => with_app("menú de inicio", App::start_pictures),
+        super::lock_clock::LIGHT => super::lock_clock::light_is_known(),
+        WM_TIMER if w.0 == super::lock_clock::LIGHT_TIMER => with_app("reloj de bloqueo", |app| {
+            app.look_at_the_light();
+            Ok(())
+        }),
         super::start_panel::FILES => with_app("menú de inicio", App::start_files),
         WM_TIMER if w.0 == super::start_panel::TIMER => with_app("menú de inicio", |app| {
             app.start_timer();

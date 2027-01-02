@@ -5,7 +5,11 @@ use muelle_config::{ClockSize, LockClockPlacement};
 use muelle_shell::system::Monitor;
 use windows::Win32::Foundation::RECT;
 
-use crate::gfx::lock_clock::{Design, lock_room, measures, widest, widest_of_all};
+use crate::gfx::lock_clock::{
+    Design,
+    faces::{Align, widest, widest_of_all},
+    lock_room, measures,
+};
 
 /// Over the date's capitals, for numerals of height one: accents and other
 /// scripts reach over them.
@@ -24,14 +28,6 @@ const GAP: f32 = 0.3;
 /// enough for the largest dock.
 const RISE: f32 = 0.16;
 
-/// Which side of the clock stays in place while its width changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Align {
-    Left,
-    Middle,
-    Right,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
     /// Large enough for any time, with room for the shadow.
@@ -39,6 +35,8 @@ pub struct Spot {
     /// Of the numerals, in pixels, and how far down in the window they are.
     pub height: i32,
     pub top: i32,
+    /// From their top down to the end of all that is under them.
+    pub foot: i32,
     pub align: Align,
     pub design: Design,
     /// Kept to a dock that comes up under it, and how far there is room in the
@@ -48,6 +46,17 @@ pub struct Spot {
 }
 
 impl Spot {
+    /// All that the clock can take at rest, whatever the time.
+    pub fn area(&self) -> RECT {
+        let over = self.height as f32 * measures(self.design.style).over;
+        let numerals = self.window.top + self.top;
+        RECT {
+            top: numerals - over as i32,
+            bottom: numerals + self.foot,
+            ..self.window
+        }
+    }
+
     /// How far the clock has to rise to stay clear of `dock`, which is up; 0
     /// where the dock does not reach it.
     #[must_use]
@@ -55,7 +64,7 @@ impl Spot {
         // The widest time, so that it does not depend on what time it is.
         let room = lock_room(self.design.style, self.height as f32) as i32;
         let top = self.window.top + self.top;
-        let bottom = top + self.height;
+        let bottom = top + self.foot;
         let beside = dock.right <= self.window.left + room || dock.left >= self.window.right - room;
         if beside || dock.bottom <= top {
             return 0;
@@ -92,20 +101,21 @@ pub fn spot(
     let (work_top, work_bottom) = (monitor.work_top as f32, monitor.work_bottom as f32);
     let height = (tall * share(size) * measures.scale)
         .min((wide - margin * 2.0) / widest(design))
-        .min((work_bottom - work_top) / (1.0 + measures.over) - 1.0)
+        .min((work_bottom - work_top) / (1.0 + measures.over + measures.under) - 1.0)
         .floor();
     let over = height * measures.over;
+    let foot = height * (1.0 + measures.under);
     let numerals = match placement {
         LockClockPlacement::Top => screen.top as f32 + tall * TOP + over,
         LockClockPlacement::Center => {
-            screen.top as f32 + tall * MIDDLE - (height + over) / 2.0 + over
+            screen.top as f32 + tall * MIDDLE - (foot + over) / 2.0 + over
         }
         LockClockPlacement::BottomLeft | LockClockPlacement::BottomRight => {
-            work_bottom - margin - height
+            work_bottom - margin - foot
         }
     }
     // The bar at the top, and the dock at the bottom, if they keep their place.
-    .min(work_bottom - height)
+    .min(work_bottom - foot)
     .max(work_top + over);
     let align = match placement {
         LockClockPlacement::Top | LockClockPlacement::Center => Align::Middle,
@@ -134,8 +144,9 @@ pub fn spot(
             left,
             top: numerals - top,
             right: left + whole as i32,
-            bottom: numerals + (height + room) as i32,
+            bottom: numerals + (foot + room) as i32,
         },
+        foot: foot as i32,
         height: height as i32,
         top,
         align,
@@ -175,12 +186,18 @@ mod tests {
     ];
     const SIZES: [ClockSize; 3] = [ClockSize::Small, ClockSize::Medium, ClockSize::Large];
 
-    const STYLES: [LockClockStyle; 5] = [
+    const STYLES: [LockClockStyle; 11] = [
         LockClockStyle::Glass,
         LockClockStyle::Frosted,
         LockClockStyle::Flip,
         LockClockStyle::Horizon,
         LockClockStyle::Bricks,
+        LockClockStyle::Hour,
+        LockClockStyle::Stack,
+        LockClockStyle::Passing,
+        LockClockStyle::Ring,
+        LockClockStyle::Layers,
+        LockClockStyle::Tall,
     ];
 
     fn design(style: LockClockStyle) -> Design {
@@ -206,7 +223,7 @@ mod tests {
     /// Where the numerals start and end on screen, up and down.
     fn numerals(spot: Spot) -> (i32, i32) {
         let top = spot.window.top + spot.top;
-        (top, top + spot.height)
+        (top, top + spot.foot)
     }
 
     #[test]

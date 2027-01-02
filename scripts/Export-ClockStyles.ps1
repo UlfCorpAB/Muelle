@@ -5,8 +5,9 @@ Draws the styles of the lock-screen clock for their gallery in Settings.
 .DESCRIPTION
 The dock's own drawing code makes the pictures, so run this again after changing
 how a style looks or adding one: it writes a PNG for each style, how it is laid
-out (styles.json), and the outlines of the glass numerals in every typeface and
-eleven thicknesses (numerals.json), to apps/settings/src/assets/clock.
+out (styles.json), the outlines of the glass numerals in every typeface and
+eleven thicknesses (numerals.json), and the shapes of the styles in one plain ink
+(faces.json), to apps/settings/src/assets/clock.
 #>
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
@@ -33,7 +34,9 @@ try {
         $file = [IO.File]::Create((Join-Path $assets "$($style.Name).png"))
         try { $encoder.Save($file) } finally { $file.Close() }
     }
-    Copy-Item (Join-Path $work "styles.json"), (Join-Path $work "numerals.json") $assets
+    foreach ($file in "styles", "numerals", "faces") {
+        Copy-Item (Join-Path $work "$file.json") $assets
+    }
     Get-ChildItem $assets | Select-Object Name, Length
 }
 finally {

@@ -37,7 +37,8 @@ const base = {
 /** Every page: a topic, or one of its tabs. */
 const parts = ["dock", "behavior", "items", "start", "mascot", "weather", "notch", "contents", "music", "clocks", "numerals",
   "placement", "glass", "wallpaper", "windows", "muelle"];
-const clockStyles = ["glass", "frosted", "flip", "horizon", "bricks"];
+const plainClocks = ["hour", "stack", "passing", "ring", "layers", "tall"];
+const clockStyles = ["glass", "frosted", ...plainClocks, "flip", "horizon", "bricks"];
 const clockFonts = ["standard", "rounded", "stencil", "serif", "slab", "rails"];
 const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 function* elements(node) {
@@ -140,6 +141,7 @@ function fixture(section = "notch", config = {}, save = async () => {}, galleryN
   function find(predicate) { const node = [...elements(render())].find(predicate); assert.ok(node); return node; }
   return {
     calls, timers, render, themes: nativeWindow.themes, wallpaperCalls, wallpaperPreviews, clockPicks, mascotPreviews, weatherCalls, spotifyCalls, clockLooks,
+    load: (name) => load(path.join(source, name)),
     external(patch) { Object.assign(loaded, patch); },
     async focus() { listeners.get("focus")?.(); await settle(); },
     async weatherTarget() { settingsTarget = "weather"; nativeEvents.get("settings-navigation")?.(); await settle(); },
@@ -498,7 +500,7 @@ test("the gallery draws every style of the lock-screen clock, and the chosen one
     for (const style of clockStyles) {
       assert.equal(drawn(gallery, style), 1, `${chosen}: ${style}`);
       assert.equal(drawn(places, style), style === chosen ? 4 : 0, `${chosen}: ${style}`);
-      if (style === "glass" || style === "frosted") continue;
+      if (["glass", "frosted", ...plainClocks].includes(style)) continue;
       const [picture] = gallery.match(new RegExp(`[^"]*/clock/${style}\\.png`));
       assert.ok(readFileSync(new URL(picture)).length > 1000);
     }
@@ -510,6 +512,34 @@ test("the gallery draws every style of the lock-screen clock, and the chosen one
     assert.ok(html.includes(texts[name]) && html.includes(texts[`${name}Hint`]), `${style}`);
   }
   assert.doesNotMatch(html, /undefined|Invalid Date/);
+});
+
+test("a clock in one ink is drawn by Settings, white until the wallpaper is known to be bright", () => {
+  for (const style of plainClocks) {
+    const html = renderToStaticMarkup(fixture("placement", { lockClockStyle: style }).body());
+    const clocks = html.match(new RegExp(`<svg class="lock-clock" data-style="${style}".*?</svg>`, "g"));
+    assert.equal(clocks.length, 4);
+    for (const clock of clocks) {
+      assert.match(clock, /data-ink="white"/);
+      assert.ok(clock.includes("Thursday") || style === "stack" && clock.includes("Thu, April 23"), style);
+      assert.match(clock, /<path /);
+    }
+    // Only its rows end on the side it is on.
+    assert.equal(new Set(clocks.map((clock) => clock.match(/<path .*<\/text>/)[0])).size, style === "stack" ? 3 : 1, style);
+    assert.equal(html.includes('data-kind="now"'), style === "ring");
+  }
+});
+
+test("dark ink is for where the wallpaper is bright", () => {
+  const { isBright } = fixture().load("light.ts");
+  // Bright on the right half alone.
+  const light = Array.from({ length: 64 * 36 }, (_, cell) => cell % 64 < 32 ? .2 : .9);
+  const at = (left, right) => isBright(light, { left, top: .2, right, bottom: .6 });
+  assert.equal(at(0, .5), false);
+  assert.equal(at(.5, 1), true);
+  assert.equal(at(.25, .75), false, "white stays as long as it can be read");
+  assert.equal(at(.9, 1.4), true, "past the edge");
+  assert.equal(isBright(light, { left: .99, top: .99, right: .99, bottom: .99 }), true);
 });
 
 test("only the glass clocks have a typeface, a thickness and a translucency, each saved alone", async () => {

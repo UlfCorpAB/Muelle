@@ -47,6 +47,7 @@ pub mod tracker;
 pub mod tray_icons;
 pub mod unfading;
 pub mod updates;
+pub mod wallpaper_light;
 pub mod watch;
 pub mod win_key;
 pub mod window_move;

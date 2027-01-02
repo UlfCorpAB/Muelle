@@ -321,6 +321,18 @@ pub enum LockClockStyle {
     Horizon,
     /// Toy bricks.
     Bricks,
+    /// The hour large, and the minutes and the date small beside it.
+    Hour,
+    /// The hours over the minutes.
+    Stack,
+    /// The time fills up as the hour passes.
+    Passing,
+    /// A mark for every minute of the hour around the time.
+    Ring,
+    /// Signs of frosted glass that lie over each other.
+    Layers,
+    /// Numerals much taller than they are wide.
+    Tall,
     /// Numerals of frosted glass.
     Frosted,
     /// Numerals of clear glass, as on macOS. Also what a style that is gone
@@ -336,6 +348,16 @@ impl LockClockStyle {
     #[must_use]
     pub const fn is_glass(self) -> bool {
         matches!(self, Self::Glass | Self::Frosted)
+    }
+
+    /// Whether it is written in one plain ink without a shadow: white, or dark
+    /// where the wallpaper is bright.
+    #[must_use]
+    pub const fn is_plain(self) -> bool {
+        matches!(
+            self,
+            Self::Hour | Self::Stack | Self::Passing | Self::Ring | Self::Layers | Self::Tall
+        )
     }
 }
 
@@ -1291,6 +1313,30 @@ mod tests {
         };
         assert_eq!(edited.sanitized().wallpaper_slideshow_minutes, 45);
         Ok(())
+    }
+
+    #[test]
+    fn every_lock_clock_style_should_be_read_back_by_its_name() {
+        let styles = [
+            ("glass", LockClockStyle::Glass),
+            ("frosted", LockClockStyle::Frosted),
+            ("flip", LockClockStyle::Flip),
+            ("horizon", LockClockStyle::Horizon),
+            ("bricks", LockClockStyle::Bricks),
+            ("hour", LockClockStyle::Hour),
+            ("stack", LockClockStyle::Stack),
+            ("passing", LockClockStyle::Passing),
+            ("ring", LockClockStyle::Ring),
+            ("layers", LockClockStyle::Layers),
+            ("tall", LockClockStyle::Tall),
+        ];
+        for (index, (name, style)) in styles.into_iter().enumerate() {
+            let json = format!("\"{name}\"");
+            assert_eq!(serde_json::to_string(&style).ok(), Some(json.clone()));
+            assert_eq!(serde_json::from_str(&json).ok(), Some(style));
+            // The glass ones have choices of their own, the plain ones one ink.
+            assert_eq!(style.is_plain(), index >= 5, "{name}");
+        }
     }
 
     #[test]

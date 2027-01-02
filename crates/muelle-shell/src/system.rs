@@ -535,10 +535,24 @@ fn hours_and_minutes(text: &str) -> Option<String> {
         .then(|| format!("{hours}:{minutes}"))
 }
 
-/// The weekday, the day and the month, short and in the order of the user's
-/// region: "Thu Apr 23", "Thu 23 Apr".
+/// What a date shows, always in the order of the user's region.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateForm {
+    /// "Thu Apr 23", "Thu 23 Apr".
+    Short,
+    /// "Thursday, April 23", "Thursday 23 April".
+    Long,
+    /// "Thu, April 23", "Thu 23 April".
+    ShortWeekday,
+    /// "Thursday".
+    Weekday,
+    /// "April 23", "23 April".
+    Day,
+}
+
+/// Today.
 #[must_use]
-pub fn short_date() -> String {
+pub fn date_text(form: DateForm) -> String {
     use windows::Win32::Globalization::{GetDateFormatEx, GetLocaleInfoEx, LOCALE_SMONTHDAY};
     use windows::core::{HSTRING, PCWSTR};
     let mut order = [0u16; 80];
@@ -548,7 +562,7 @@ pub fn short_date() -> String {
     unsafe {
         let written = GetLocaleInfoEx(PCWSTR::null(), LOCALE_SMONTHDAY, Some(&mut order));
         let order = String::from_utf16_lossy(&order[..(written - 1).max(0) as usize]);
-        let pattern = HSTRING::from(date_pattern(&order));
+        let pattern = HSTRING::from(date_pattern_of(form, &order));
         let written = GetDateFormatEx(
             None,
             Default::default(),
@@ -557,8 +571,20 @@ pub fn short_date() -> String {
             Some(&mut date),
             None,
         );
-        String::from_utf16_lossy(&date[..(written - 1).max(0) as usize])
+        let text = String::from_utf16_lossy(&date[..(written - 1).max(0) as usize]);
+        match form {
+            DateForm::Short => text,
+            _ => capitalized(&text),
+        }
     }
+}
+
+/// Many languages write weekdays in small letters, but not at the start.
+fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 /// A time of day as the user's region writes it: "21:10", "9:10 PM".
@@ -634,9 +660,30 @@ fn date_pattern(month_and_day: &str) -> String {
     format!("ddd {short}")
 }
 
+/// The same for any form. In a long date a comma follows the weekday where the
+/// month comes first, as in "Thursday, April 23".
+fn date_pattern_of(form: DateForm, month_and_day: &str) -> String {
+    let day = if month_and_day.contains('M') && month_and_day.contains('d') {
+        month_and_day.replace("dd", "d")
+    } else {
+        "d MMMM".into()
+    };
+    let comma = if day.starts_with("MMM") { "," } else { "" };
+    match form {
+        DateForm::Short => date_pattern(month_and_day),
+        DateForm::Long => format!("dddd{comma} {day}"),
+        DateForm::ShortWeekday => format!("ddd{comma} {day}"),
+        DateForm::Weekday => "dddd".into(),
+        DateForm::Day => day,
+    }
+}
+
 #[cfg(test)]
 mod lock_clock_tests {
-    use super::{date_pattern, day_text, hours_and_minutes, short_date, time_digits, time_text};
+    use super::{
+        DateForm, capitalized, date_pattern, date_pattern_of, date_text, day_text,
+        hours_and_minutes, time_digits, time_text,
+    };
 
     #[test]
     fn a_moment_should_be_written_whatever_the_region() {
@@ -674,9 +721,26 @@ mod lock_clock_tests {
     }
 
     #[test]
+    fn a_long_date_should_read_as_its_region_writes_it() {
+        let long = |order| date_pattern_of(DateForm::Long, order);
+        assert_eq!(long("MMMM d"), "dddd, MMMM d");
+        assert_eq!(long("d MMMM"), "dddd d MMMM");
+        assert_eq!(long("M月d日"), "dddd M月d日");
+        assert_eq!(long(""), "dddd d MMMM");
+        let stacked = date_pattern_of(DateForm::ShortWeekday, "MMMM dd");
+        assert_eq!(stacked, "ddd, MMMM d");
+        assert_eq!(date_pattern_of(DateForm::Day, "MMMM dd"), "MMMM d");
+        assert_eq!(capitalized("söndag 3 januari"), "Söndag 3 januari");
+        assert_eq!(capitalized("ärlig"), "Ärlig");
+        assert_eq!(capitalized(""), "");
+    }
+
+    #[test]
     fn windows_should_give_a_time_and_a_date() {
         assert!(hours_and_minutes(&time_digits()).is_some());
-        assert!(short_date().chars().any(|sign| sign.is_ascii_digit()));
+        let digits = |form| date_text(form).chars().any(|sign| sign.is_ascii_digit());
+        assert!(digits(DateForm::Short) && digits(DateForm::Long) && digits(DateForm::Day));
+        assert!(!digits(DateForm::Weekday) && !date_text(DateForm::Weekday).is_empty());
     }
 }
 
